@@ -21,6 +21,7 @@ import {
 import type { NoteFolder, NoteRecord, NotesSidebarSection, TagMeta } from '../types';
 import type { TagTreeNode } from '../utils/markdownEngine';
 import { getTagGlyph, type NotesThemePreset } from '../utils/tagIconsCatalog';
+import { ItemContextMenu, type SidebarListContextTarget } from './ItemContextMenu';
 
 interface NotesSidebarProps {
   notes: NoteRecord[];
@@ -44,6 +45,14 @@ interface NotesSidebarProps {
   onCreateNoteInFolder?: (folderId: string | null) => Promise<void>;
   onSelectNote?: (note: NoteRecord) => void;
   onCreateSubpage?: (parentId: string) => void;
+  onTogglePinNote?: (note: NoteRecord) => Promise<void>;
+  onDuplicateNote?: (note: NoteRecord) => Promise<void>;
+  onExportNote?: (note: NoteRecord) => void;
+  onToggleReadOnlyNote?: (note: NoteRecord) => Promise<void>;
+  onToggleArchiveNote?: (note: NoteRecord) => Promise<void>;
+  onTrashNote?: (note: NoteRecord) => Promise<void>;
+  onRestoreNote?: (note: NoteRecord) => Promise<void>;
+  onDeleteNotePermanently?: (note: NoteRecord) => Promise<void>;
   onAppendSearchToken: (tok: string) => void;
   onCustomizeTag: (tagPath: string) => void;
   onOpenSettings: () => void;
@@ -88,6 +97,14 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onCreateNoteInFolder,
   onSelectNote,
   onCreateSubpage,
+  onTogglePinNote,
+  onDuplicateNote,
+  onExportNote,
+  onToggleReadOnlyNote,
+  onToggleArchiveNote,
+  onTrashNote,
+  onRestoreNote,
+  onDeleteNotePermanently,
   onAppendSearchToken,
   onCustomizeTag,
   onOpenSettings,
@@ -101,6 +118,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
   const [dragTargetFolder, setDragTargetFolder] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<SidebarListContextTarget | null>(null);
 
   const activeNotes = notes.filter((n) => !n.is_trashed && !n.is_archived);
   const pinnedTags = Object.values(tagMetas).filter((m) => m.pinned);
@@ -199,6 +217,11 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             }}
             onDragLeave={() => setDragTargetFolder((cur) => (cur === f.id ? null : cur))}
             onDrop={(e) => { void handleDropNoteToFolder(e, f.id); }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu({ kind: 'folder', x: e.clientX, y: e.clientY, folder: f });
+            }}
             className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer transition-colors"
             style={{
               paddingLeft: `${6 + depth * 12}px`,
@@ -359,6 +382,11 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
       return (
         <div key={n.id}>
           <div
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu({ kind: 'note', x: e.clientX, y: e.clientY, note: n });
+            }}
             className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer"
             style={{
               paddingLeft: `${6 + depth * 12}px`,
@@ -743,6 +771,44 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           Sauvegarde carnet (.zip)
         </button>
       </div>
+
+      <ItemContextMenu
+        target={contextMenu}
+        theme={theme}
+        folders={folders}
+        onClose={() => setContextMenu(null)}
+        onOpenFolder={(fid) => {
+          onSelectTag(null);
+          onSelectSection('all');
+          onSelectFolder?.(fid);
+        }}
+        onCreateNoteInFolder={onCreateNoteInFolder}
+        onCreateSubfolder={(pid) => {
+          setExpanded((p) => ({ ...p, [`fld_${pid}`]: true }));
+          setCreatingFolderParentId(pid);
+          setNewFolderDraft('');
+        }}
+        onRenameFolder={(folder) => {
+          setRenamingFolderId(folder.id);
+          setRenameFolderDraft(folder.name);
+        }}
+        onDeleteFolder={onDeleteFolder}
+        onOpenNote={onSelectNote}
+        onCreateSubpage={onCreateSubpage}
+        onTogglePinNote={onTogglePinNote}
+        onDuplicateNote={onDuplicateNote}
+        onMoveNoteToFolder={
+          onMoveNotesToFolder
+            ? (noteId, folderId) => onMoveNotesToFolder([noteId], folderId)
+            : undefined
+        }
+        onExportNote={onExportNote}
+        onToggleReadOnlyNote={onToggleReadOnlyNote}
+        onToggleArchiveNote={onToggleArchiveNote}
+        onTrashNote={onTrashNote}
+        onRestoreNote={onRestoreNote}
+        onDeleteNotePermanently={onDeleteNotePermanently}
+      />
     </aside>
   );
 };

@@ -15,6 +15,7 @@ import {
 import type { NoteFolder, NoteRecord, NotesSidebarSection } from '../types';
 import { extractHighlightedSnippet } from '../utils/wikiFeatures';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { ItemContextMenu, type SidebarListContextTarget } from './ItemContextMenu';
 
 export interface FlattenedFolderOption {
   id: string;
@@ -74,6 +75,15 @@ interface NotesListColumnProps {
   onDeleteFolder: (id: string) => Promise<void>;
   onMoveNotesToFolder: (noteIds: string[], folderId: string | null) => Promise<void>;
   onMergeNotes: (ids: string[]) => Promise<void>;
+  onCreateSubpage?: (parentId: string) => void;
+  onTogglePinNote?: (note: NoteRecord) => Promise<void>;
+  onDuplicateNote?: (note: NoteRecord) => Promise<void>;
+  onExportNote?: (note: NoteRecord) => void;
+  onToggleReadOnlyNote?: (note: NoteRecord) => Promise<void>;
+  onToggleArchiveNote?: (note: NoteRecord) => Promise<void>;
+  onTrashNote?: (note: NoteRecord) => Promise<void>;
+  onRestoreNote?: (note: NoteRecord) => Promise<void>;
+  onDeleteNotePermanently?: (note: NoteRecord) => Promise<void>;
 }
 
 export const NotesListColumn: React.FC<NotesListColumnProps> = ({
@@ -96,6 +106,15 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   onDeleteFolder,
   onMoveNotesToFolder,
   onMergeNotes,
+  onCreateSubpage,
+  onTogglePinNote,
+  onDuplicateNote,
+  onExportNote,
+  onToggleReadOnlyNote,
+  onToggleArchiveNote,
+  onTrashNote,
+  onRestoreNote,
+  onDeleteNotePermanently,
 }) => {
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -105,6 +124,8 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   const [renameDraft, setRenameDraft] = useState('');
   const [moveMenuNoteId, setMoveMenuNoteId] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<SidebarListContextTarget | null>(null);
+  const [newSubfolderParentId, setNewSubfolderParentId] = useState<string | null>(null);
 
   const folderOptions = useMemo(() => flattenFoldersTree(folders), [folders]);
   const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
@@ -142,9 +163,10 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   const submitNewFolder = async () => {
     const trimmed = newFolderName.trim();
     if (!trimmed) return;
-    const parentId = activeFolder ? activeFolder.id : null;
+    const parentId = newSubfolderParentId ?? (activeFolder ? activeFolder.id : null);
     await onCreateFolder(trimmed, parentId);
     setNewFolderName('');
+    setNewSubfolderParentId(null);
     setShowNewFolderBar(false);
   };
 
@@ -424,17 +446,47 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
                       }}
                       onDragLeave={() => setDragOverFolderId((cur) => (cur === f.id ? null : cur))}
                       onDrop={(e) => { void handleDropOnFolder(e, f.id); }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({ kind: 'folder', x: e.clientX, y: e.clientY, folder: f });
+                      }}
                       className="group flex items-center gap-1.5 px-2 py-1.5 rounded-xl border text-xs cursor-pointer transition-colors"
                       style={{
                         background: isDragOver ? theme.accentSoft : theme.cardBg,
                         borderColor: isDragOver ? theme.accent : theme.border,
                         color: theme.heading,
                       }}
-                      onClick={() => onSelectFolder(f.id)}
+                      onClick={() => {
+                        if (renamingFolderId !== f.id) onSelectFolder(f.id);
+                      }}
                     >
                       <span className="text-sm shrink-0">{f.icon || '📁'}</span>
-                      <span className="truncate font-semibold flex-1">{f.name}</span>
-                      <span className="text-[10px] opacity-65">{cnt}</span>
+                      {renamingFolderId === f.id ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renameDraft}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && renameDraft.trim()) {
+                              void onRenameFolder(f.id, renameDraft.trim());
+                              setRenamingFolderId(null);
+                            } else if (e.key === 'Escape') {
+                              setRenamingFolderId(null);
+                            }
+                          }}
+                          onBlur={() => setRenamingFolderId(null)}
+                          className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs bg-transparent outline-none"
+                          style={{ borderColor: theme.accent, color: theme.text }}
+                        />
+                      ) : (
+                        <>
+                          <span className="truncate font-semibold flex-1">{f.name}</span>
+                          <span className="text-[10px] opacity-65">{cnt}</span>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -486,6 +538,11 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
                     e.dataTransfer.setData('text/cryptinel-note-id', n.id);
                     e.dataTransfer.setData('text/plain', n.id);
                     e.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setContextMenu({ kind: 'note', x: e.clientX, y: e.clientY, note: n });
                   }}
                   className="group relative rounded-xl border transition-colors"
                   style={{
@@ -649,6 +706,36 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
           </>
         )}
       </div>
+
+      <ItemContextMenu
+        target={contextMenu}
+        theme={theme}
+        folders={folders}
+        onClose={() => setContextMenu(null)}
+        onOpenFolder={onSelectFolder}
+        onCreateNoteInFolder={onCreateNoteInFolder}
+        onCreateSubfolder={(pid) => {
+          setNewSubfolderParentId(pid);
+          setNewFolderName('');
+          setShowNewFolderBar(true);
+        }}
+        onRenameFolder={(folder) => {
+          setRenamingFolderId(folder.id);
+          setRenameDraft(folder.name);
+        }}
+        onDeleteFolder={onDeleteFolder}
+        onOpenNote={onSelectNote}
+        onCreateSubpage={onCreateSubpage}
+        onTogglePinNote={onTogglePinNote}
+        onDuplicateNote={onDuplicateNote}
+        onMoveNoteToFolder={(noteId, folderId) => onMoveNotesToFolder([noteId], folderId)}
+        onExportNote={onExportNote}
+        onToggleReadOnlyNote={onToggleReadOnlyNote}
+        onToggleArchiveNote={onToggleArchiveNote}
+        onTrashNote={onTrashNote}
+        onRestoreNote={onRestoreNote}
+        onDeleteNotePermanently={onDeleteNotePermanently}
+      />
     </section>
   );
 };

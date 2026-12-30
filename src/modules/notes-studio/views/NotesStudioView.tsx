@@ -488,6 +488,90 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     await selectNote(journal);
   };
 
+  const applyNoteFlagsAndRefresh = async (
+    flags: { id: string; is_pinned?: boolean; is_archived?: boolean; is_trashed?: boolean; is_read_only?: boolean },
+    message: string,
+  ) => {
+    try {
+      await notesApi.setFlags(flags);
+      if (flags.is_trashed && selectedId === flags.id) setSelectedId(null);
+      await refreshWorkspace();
+      await refreshFilteredList(searchQuery, section, activeTag);
+      notify(message);
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleTogglePinSpecificNote = (note: NoteRecord) =>
+    applyNoteFlagsAndRefresh(
+      { id: note.id, is_pinned: !note.is_pinned },
+      note.is_pinned ? 'Note désépinglée.' : 'Note épinglée.',
+    );
+
+  const handleToggleReadOnlySpecificNote = (note: NoteRecord) =>
+    applyNoteFlagsAndRefresh(
+      { id: note.id, is_read_only: !note.is_read_only },
+      note.is_read_only ? 'Modification activée.' : 'Note passée en lecture seule.',
+    );
+
+  const handleToggleArchiveSpecificNote = (note: NoteRecord) =>
+    applyNoteFlagsAndRefresh(
+      { id: note.id, is_archived: !note.is_archived },
+      note.is_archived ? 'Note sortie des archives.' : 'Note archivée.',
+    );
+
+  const handleTrashSpecificNote = (note: NoteRecord) =>
+    applyNoteFlagsAndRefresh({ id: note.id, is_trashed: true }, 'Note déplacée dans la corbeille.');
+
+  const handleRestoreSpecificNote = (note: NoteRecord) =>
+    applyNoteFlagsAndRefresh({ id: note.id, is_trashed: false }, 'Note restaurée depuis la corbeille.');
+
+  const handleDuplicateSpecificNote = async (note: NoteRecord) => {
+    try {
+      await flushPendingSave();
+      const copy = await notesApi.duplicateNote(note.id);
+      await refreshWorkspace();
+      await refreshFilteredList(searchQuery, section, activeTag);
+      await selectNote(copy);
+      notify('Note dupliquée.');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleExportSpecificNote = async (note: NoteRecord) => {
+    await selectNote(note);
+    setShowExportModal(true);
+  };
+
+  const handleDeleteSpecificNotePermanently = async (note: NoteRecord) => {
+    try {
+      await notesApi.deletePermanently(note.id);
+      if (selectedId === note.id) setSelectedId(null);
+      setOpenTabIds((prev) => prev.filter((id) => id !== note.id));
+      await refreshWorkspace();
+      await refreshFilteredList(searchQuery, section, activeTag);
+      notify('Note supprimée définitivement.');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleCreateSubpageForNote = async (parentId: string) => {
+    await flushPendingSave();
+    const sub = await notesApi.create({
+      title: 'Nouvelle sous-page',
+      content: '# Nouvelle sous-page\n\n',
+      parent_id: parentId,
+      folder_id: activeFolderId && activeFolderId !== '__unfiled__' ? activeFolderId : null,
+    });
+    await refreshWorkspace();
+    await refreshFilteredList(searchQuery, section, activeTag);
+    await selectNote(sub);
+    notify('Sous-page créée ✓');
+  };
+
   const handleToggleTask = (lineIdx: number) => {
     if (!activeNote || activeNote.is_read_only) return;
     const next = toggleTaskAtLine(draftContent, lineIdx);
@@ -1345,19 +1429,19 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onSelectNote={(n) => {
               void selectNote(n);
             }}
-            onCreateSubpage={async (parentId) => {
-              await flushPendingSave();
-              const sub = await notesApi.create({
-                title: 'Nouvelle sous-page',
-                content: '# Nouvelle sous-page\n\n',
-                parent_id: parentId,
-                folder_id: activeFolderId && activeFolderId !== '__unfiled__' ? activeFolderId : null,
-              });
-              await refreshWorkspace();
-              await refreshFilteredList(searchQuery, section, activeTag);
-              await selectNote(sub);
-              notify('Sous-page créée ✓');
+            onCreateSubpage={(parentId) => {
+              void handleCreateSubpageForNote(parentId);
             }}
+            onTogglePinNote={handleTogglePinSpecificNote}
+            onDuplicateNote={handleDuplicateSpecificNote}
+            onExportNote={(n) => {
+              void handleExportSpecificNote(n);
+            }}
+            onToggleReadOnlyNote={handleToggleReadOnlySpecificNote}
+            onToggleArchiveNote={handleToggleArchiveSpecificNote}
+            onTrashNote={handleTrashSpecificNote}
+            onRestoreNote={handleRestoreSpecificNote}
+            onDeleteNotePermanently={handleDeleteSpecificNotePermanently}
             onAppendSearchToken={(tok) =>
               setSearchQuery((q) =>
                 q.toLowerCase().includes(tok)
@@ -1408,6 +1492,19 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onRenameFolder={handleRenameFolder}
             onDeleteFolder={handleDeleteFolder}
             onMoveNotesToFolder={handleMoveNotesToFolder}
+            onCreateSubpage={(parentId) => {
+              void handleCreateSubpageForNote(parentId);
+            }}
+            onTogglePinNote={handleTogglePinSpecificNote}
+            onDuplicateNote={handleDuplicateSpecificNote}
+            onExportNote={(n) => {
+              void handleExportSpecificNote(n);
+            }}
+            onToggleReadOnlyNote={handleToggleReadOnlySpecificNote}
+            onToggleArchiveNote={handleToggleArchiveSpecificNote}
+            onTrashNote={handleTrashSpecificNote}
+            onRestoreNote={handleRestoreSpecificNote}
+            onDeleteNotePermanently={handleDeleteSpecificNotePermanently}
             onMergeNotes={async (ids) => {
               try {
                 await flushPendingSave();

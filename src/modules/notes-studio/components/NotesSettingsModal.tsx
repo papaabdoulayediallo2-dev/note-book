@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Palette, Save, Sparkles, X } from 'lucide-react';
+import { Palette, Save, X } from 'lucide-react';
 import { notesThemeToAppTheme, setAppTheme } from '@shared';
 import type { NotesStudioConfig } from '../types';
 import {
@@ -25,17 +25,13 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<NotesStudioConfig>(config);
   const [saving, setSaving] = useState(false);
-  const [syncWithGlobal, setSyncWithGlobal] = useState(true);
-  const [syncedGlobal, setSyncedGlobal] = useState(false);
   const theme = resolveNotesTheme(draft.theme);
 
   const handleSave = async () => {
     setSaving(true);
     try {
       await onSave(draft);
-      if (syncWithGlobal) {
-        setAppTheme(notesThemeToAppTheme(draft.theme), true);
-      }
+      setAppTheme(notesThemeToAppTheme(draft.theme), true);
       onClose();
     } finally {
       setSaving(false);
@@ -61,39 +57,8 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
         <div className="p-4 flex-1 min-h-0 overflow-y-auto space-y-5 text-xs">
           {/* Themes */}
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <div className="font-semibold" style={{ color: theme.heading }}>
-                Thème visuel (Clair / Sépia / Sombre / Nord / OLED)
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={syncWithGlobal}
-                    onChange={(e) => setSyncWithGlobal(e.target.checked)}
-                    className="accent-rose-500"
-                  />
-                  <span>Sync barre &amp; app globale</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAppTheme(notesThemeToAppTheme(draft.theme), true);
-                    setSyncedGlobal(true);
-                    setTimeout(() => setSyncedGlobal(false), 2200);
-                  }}
-                  className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-                  style={{
-                    borderColor: syncedGlobal ? theme.accent : theme.border,
-                    color: theme.accent,
-                    background: theme.accentSoft,
-                  }}
-                  title="Appliquer ce thème immédiatement à Cryptinel Studio et sa barre de titre"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  {syncedGlobal ? 'Appliqué à Cryptinel Studio ✓' : 'Appliquer maintenant'}
-                </button>
-              </div>
+            <div className="font-semibold mb-2" style={{ color: theme.heading }}>
+              Thème visuel (Clair / Sépia / Sombre / Nord / OLED)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {NOTES_THEME_PRESETS.map((preset) => (
