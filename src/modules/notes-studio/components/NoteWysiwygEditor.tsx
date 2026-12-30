@@ -1190,7 +1190,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             readOnly={note.is_read_only}
             onChange={(e) => onChangeTitle(e.target.value)}
             placeholder="Titre de la note..."
-            className="w-full text-2xl font-bold bg-transparent outline-none border-b pb-2"
+            className="notes-title-input w-full text-2xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2"
             style={{
               color: theme.heading,
               borderColor: theme.border,

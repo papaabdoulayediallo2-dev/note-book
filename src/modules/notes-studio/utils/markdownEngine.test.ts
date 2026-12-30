@@ -1151,5 +1151,12 @@ test('Alt+Shift+ArrowDown/ArrowUp duplicates current line or selected lines and 
   );
   assert.ok(mdEditorSrc.includes('duplicateMarkdownLines') && mdEditorSrc.includes('e.altKey') && mdEditorSrc.includes("e.key === 'ArrowDown'"));
   assert.ok(directEditorSrc.includes('e.altKey') && directEditorSrc.includes('e.shiftKey') && directEditorSrc.includes('cloneNode(true)'));
+
+  // Title scrolls inside editor scroll container + no red focus-visible ring on notes editors/title
+  const titleIdx = mdEditorSrc.indexOf('placeholder="Titre de la note..."');
+  const scrollIdx = mdEditorSrc.lastIndexOf('overflow-y-auto', titleIdx);
+  assert.ok(scrollIdx !== -1 && scrollIdx < titleIdx, 'Title input in NoteEditorPane must sit inside overflow-y-auto so title scrolls with note body');
+  const cssSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/index.css'), 'utf8');
+  assert.ok(cssSrc.includes('[data-notes-editor]:focus-visible') && cssSrc.includes('box-shadow: none !important'));
 });
 

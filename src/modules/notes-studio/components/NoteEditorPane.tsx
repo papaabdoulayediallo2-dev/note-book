@@ -1149,36 +1149,37 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
         </div>
       )}
 
-      {/* Title Input */}
-      <div className="px-6 pt-4 pb-1 shrink-0" dir={isRtl ? 'rtl' : 'ltr'}>
-        <input
-          type="text"
-          value={title}
-          readOnly={note.is_read_only}
-          onChange={(e) => onChangeTitle(e.target.value)}
-          placeholder="Titre de la note..."
-          className="w-full text-xl font-bold bg-transparent outline-none border-b pb-2"
-          style={{
-            color: theme.heading,
-            borderColor: theme.border,
-            fontFamily: config.font_heading,
-          }}
-        />
-      </div>
-
-      {/* Body Textarea (or Bear Smart Line Hiding Mode) + Autocomplete Popover */}
+      {/* Scrollable Note Sheet (Title + Body scroll together seamlessly) + Pinned Autocomplete Popover */}
       <div className="relative flex-1 min-h-0 flex flex-col">
-        {bearSmartHide ? (
-          <div
-            dir={isRtl ? 'rtl' : 'ltr'}
-            className="w-full h-full flex-1 overflow-y-auto px-6 py-3 space-y-1"
-            style={{
-              color: theme.text,
-              fontFamily: config.font_body,
-              fontSize: `${config.font_size_px}px`,
-              lineHeight: config.line_height,
-            }}
-          >
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+          {/* Title Input */}
+          <div className="px-6 pt-4 pb-1 shrink-0" dir={isRtl ? 'rtl' : 'ltr'}>
+            <input
+              type="text"
+              value={title}
+              readOnly={note.is_read_only}
+              onChange={(e) => onChangeTitle(e.target.value)}
+              placeholder="Titre de la note..."
+              className="notes-title-input w-full text-xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2"
+              style={{
+                color: theme.heading,
+                borderColor: theme.border,
+                fontFamily: config.font_heading,
+              }}
+            />
+          </div>
+
+          {bearSmartHide ? (
+            <div
+              dir={isRtl ? 'rtl' : 'ltr'}
+              className="w-full flex-1 px-6 py-3 pb-10 space-y-1"
+              style={{
+                color: theme.text,
+                fontFamily: config.font_body,
+                fontSize: `${config.font_size_px}px`,
+                lineHeight: config.line_height,
+              }}
+            >
             {content.split(/\r?\n/).map((line, lIdx, allLines) => {
               const isActive = lIdx === activeBearLine;
               if (isActive) {
@@ -1243,11 +1244,33 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
             })}
           </div>
         ) : (
-        <textarea
-          ref={taRef}
-          dir={isRtl ? 'rtl' : 'ltr'}
-          readOnly={note.is_read_only}
-          value={content}
+        <div
+          className="grid flex-1 min-h-[260px] min-w-0 cursor-text"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.preventDefault();
+              taRef.current?.focus();
+            }
+          }}
+        >
+          <div
+            aria-hidden="true"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            className="invisible whitespace-pre-wrap break-words px-6 py-3 pb-10 pointer-events-none select-none min-w-0"
+            style={{
+              gridArea: '1 / 1',
+              fontFamily: config.font_body,
+              fontSize: `${config.font_size_px}px`,
+              lineHeight: config.line_height,
+            }}
+          >
+            {`${content || ' '}\n\u200b`}
+          </div>
+          <textarea
+            ref={taRef}
+            dir={isRtl ? 'rtl' : 'ltr'}
+            readOnly={note.is_read_only}
+            value={content}
           onChange={(e) => {
             handleTextChange(e.target.value);
             setCursorOffset(e.target.selectionStart ?? 0);
@@ -1409,15 +1432,18 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           }}
           placeholder="Écrivez en Markdown, #tags, [[WikiLinks]], formule visuelle (Σ / Ctrl+M), bloc de code (Ctrl+Shift+C) ou collez une image (Ctrl+V)..."
           data-notes-editor="markdown"
-          className="w-full h-full flex-1 resize-none px-6 py-3 bg-transparent outline-none overflow-y-auto"
+          className="w-full h-full resize-none px-6 py-3 pb-10 bg-transparent outline-none focus:outline-none focus-visible:outline-none overflow-hidden"
           style={{
+            gridArea: '1 / 1',
             color: theme.text,
             fontFamily: config.font_body,
             fontSize: `${config.font_size_px}px`,
             lineHeight: config.line_height,
           }}
         />
+        </div>
         )}
+        </div>
 
         {acKind && (wikiSuggestions.length > 0 || tagSuggestions.length > 0 || slashSuggestions.length > 0) && (
           <div

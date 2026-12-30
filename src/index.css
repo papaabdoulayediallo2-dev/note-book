@@ -481,6 +481,14 @@
       box-shadow: 0 0 0 2px var(--accent-border);
     }
 
+    [data-notes-editor]:focus,
+    [data-notes-editor]:focus-visible,
+    .notes-title-input:focus,
+    .notes-title-input:focus-visible {
+      outline: none !important;
+      box-shadow: none !important;
+    }
+
     .font-mono,
     .tabular-nums {
       font-variant-numeric: tabular-nums;
