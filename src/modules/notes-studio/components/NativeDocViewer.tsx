@@ -1,16 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
   Columns,
   CopyPlus,
   ExternalLink,
   FileCode2,
   FileSpreadsheet,
   FileText,
-  Maximize2,
-  Minimize2,
-  PanelLeft,
   Presentation,
   RefreshCw,
   Save,
@@ -19,7 +14,7 @@ import {
 import { init as initPptxPreview } from 'pptx-preview';
 import { renderAsync as renderDocxPreview } from 'docx-preview';
 import { notesApi } from '../api';
-import type { ExternalDocContent, PptxSlideData } from '../types';
+import type { ExternalDocContent } from '../types';
 import { tokenizeCodeLine } from '../utils/markdownEngine';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
@@ -69,243 +64,6 @@ function base64PdfToBlobUrl(dataUrl: string): string | null {
   }
 }
 
-const PptSlideCanvas: React.FC<{
-  slide: PptxSlideData;
-  widthPx: number;
-  accentColor: string;
-}> = ({ slide, widthPx, accentColor }) => {
-  const aspect = slide.aspect_ratio && slide.aspect_ratio > 0 ? slide.aspect_ratio : 16 / 9;
-  const virtualW = 960;
-  const virtualH = Math.round(virtualW / aspect);
-  const scale = Math.max(0.08, widthPx / virtualW);
-  const renderW = Math.max(60, Math.round(widthPx));
-  const renderH = Math.max(40, Math.round(widthPx / aspect));
-  const hasElements = Array.isArray(slide.elements) && slide.elements.length > 0;
-
-  return (
-    <div
-      style={{
-        width: renderW,
-        height: renderH,
-        position: 'relative',
-        overflow: 'hidden',
-        background: slide.bg_css || '#ffffff',
-      }}
-      className="select-text"
-    >
-      <div
-        style={{
-          width: virtualW,
-          height: virtualH,
-          transform: `scale(${scale})`,
-          transformOrigin: 'top left',
-          position: 'relative',
-          background: slide.bg_css || '#ffffff',
-          color: '#1e293b',
-          fontFamily: 'Segoe UI, Calibri, Inter, system-ui, sans-serif',
-        }}
-      >
-        {hasElements ? (
-          slide.elements!.map((el, idx) => {
-            const boxStyle: React.CSSProperties = {
-              position: 'absolute',
-              left: `${el.x_pct}%`,
-              top: `${el.y_pct}%`,
-              width: `${el.w_pct}%`,
-              height: `${el.h_pct}%`,
-              boxSizing: 'border-box',
-              background: el.fill || 'transparent',
-              border: el.stroke ? `1.5px solid ${el.stroke}` : undefined,
-              overflow: 'hidden',
-            };
-
-            if (el.kind === 'image' && el.image_url) {
-              return (
-                <div key={idx} style={boxStyle}>
-                  <img
-                    src={el.image_url}
-                    alt={`Slide ${slide.index} object ${idx + 1}`}
-                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  />
-                </div>
-              );
-            }
-
-            if (el.kind === 'table' && el.table_rows) {
-              return (
-                <div key={idx} style={{ ...boxStyle, overflow: 'auto' }}>
-                  <table
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      borderCollapse: 'collapse',
-                      fontSize: '13px',
-                      color: '#0f172a',
-                    }}
-                  >
-                    <tbody>
-                      {el.table_rows.map((row, ri) => (
-                        <tr
-                          key={ri}
-                          style={{
-                            background: ri === 0 ? accentColor : ri % 2 === 1 ? '#f8fafc' : '#ffffff',
-                            color: ri === 0 ? '#ffffff' : '#0f172a',
-                            fontWeight: ri === 0 ? 700 : 400,
-                          }}
-                        >
-                          {row.map((cell, ci) => (
-                            <td
-                              key={ci}
-                              style={{
-                                border: '1px solid #cbd5e1',
-                                padding: '6px 8px',
-                                verticalAlign: 'middle',
-                              }}
-                            >
-                              {cell}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={idx}
-                style={{
-                  ...boxStyle,
-                  padding: '6px 10px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent:
-                    el.valign === 'middle'
-                      ? 'center'
-                      : el.valign === 'bottom'
-                        ? 'flex-end'
-                        : 'flex-start',
-                }}
-              >
-                {el.text_paragraphs.map((p, pi) => (
-                  <div
-                    key={pi}
-                    style={{
-                      textAlign: (p.align as React.CSSProperties['textAlign']) || 'left',
-                      paddingLeft: `${(p.level || 0) * 18}px`,
-                      marginBottom: '4px',
-                      lineHeight: 1.25,
-                      display: 'flex',
-                      alignItems: 'baseline',
-                      justifyContent:
-                        p.align === 'center'
-                          ? 'center'
-                          : p.align === 'right'
-                            ? 'flex-end'
-                            : 'flex-start',
-                      gap: '6px',
-                    }}
-                  >
-                    {p.bullet && (
-                      <span style={{ color: accentColor, fontWeight: 700, flexShrink: 0 }}>•</span>
-                    )}
-                    <span>
-                      {p.runs.map((r, ri) => (
-                        <span
-                          key={ri}
-                          style={{
-                            fontSize: `${Math.round((r.font_size_pt || 16) * 1.25)}px`,
-                            fontWeight: r.bold ? 700 : 400,
-                            fontStyle: r.italic ? 'italic' : 'normal',
-                            textDecoration: r.underline ? 'underline' : 'none',
-                            color: r.color || '#1e293b',
-                            whiteSpace: 'pre-wrap',
-                          }}
-                        >
-                          {r.text}
-                        </span>
-                      ))}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            );
-          })
-        ) : (
-          /* Authentic PowerPoint Slide Master Fallback for .ppt / .odp / Web */
-          <div style={{ width: '100%', height: '100%', position: 'relative', background: '#ffffff', color: '#0f172a' }}>
-            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '8px', background: accentColor }} />
-            <div
-              style={{
-                position: 'absolute',
-                left: '56px',
-                right: '56px',
-                top: '42px',
-                borderBottom: '2px solid #e2e8f0',
-                paddingBottom: '12px',
-              }}
-            >
-              <div style={{ fontSize: '32px', fontWeight: 700, color: '#0f172a', lineHeight: 1.15 }}>
-                {slide.title}
-              </div>
-            </div>
-            <div
-              style={{
-                position: 'absolute',
-                left: '56px',
-                right: slide.images.length > 0 ? '400px' : '56px',
-                top: '132px',
-                bottom: '44px',
-                overflow: 'hidden',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '12px',
-              }}
-            >
-              {slide.paragraphs.map((p, idx) => (
-                <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', fontSize: '19px', lineHeight: 1.35, color: '#334155' }}>
-                  <span style={{ color: accentColor, fontWeight: 700 }}>▸</span>
-                  <span>{p}</span>
-                </div>
-              ))}
-            </div>
-            {slide.images.length > 0 && (
-              <div
-                style={{
-                  position: 'absolute',
-                  right: '44px',
-                  top: '132px',
-                  width: '330px',
-                  bottom: '44px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {slide.images.slice(0, 3).map((src, idx) => (
-                  <img
-                    key={idx}
-                    src={src}
-                    alt={`Slide ${slide.index} visual ${idx + 1}`}
-                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: '6px' }}
-                  />
-                ))}
-              </div>
-            )}
-            <div style={{ position: 'absolute', right: '28px', bottom: '14px', fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
-              {slide.index}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
-
 export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   path,
   name,
@@ -322,18 +80,11 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [pdfMode, setPdfMode] = useState<'embed' | 'text'>('embed');
-  const [pptMode, setPptMode] = useState<'official_pdf' | 'pptx_preview' | 'slides'>('slides');
-  const [wordMode, setWordMode] = useState<'official_pdf' | 'docx_preview' | 'blocks'>('blocks');
   const [officePdfUrl, setOfficePdfUrl] = useState<string | null>(null);
   const [renderingOfficePdf, setRenderingOfficePdf] = useState(false);
   const [rawBytes, setRawBytes] = useState<Uint8Array | null>(null);
   const pptxPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const docxPreviewHostRef = useRef<HTMLDivElement | null>(null);
-  const [showThumbnails, setShowThumbnails] = useState(true);
-  const [pptFullscreen, setPptFullscreen] = useState(false);
-  const pptStageRef = useRef<HTMLDivElement | null>(null);
-  const [pptStageWidth, setPptStageWidth] = useState(720);
-  const [slideIdx, setSlideIdx] = useState(0);
   const [sheetIdx, setSheetIdx] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [editingText, setEditingText] = useState(false);
@@ -343,7 +94,6 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const loadDoc = async () => {
     setLoading(true);
     setError(null);
-    setSlideIdx(0);
     setSheetIdx(0);
     setSearchTerm('');
     setEditingText(false);
@@ -358,17 +108,6 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
       setTextDraft(loaded.text_content ?? '');
 
       const ext = loaded.ext.toLowerCase();
-      if (ext === 'pptx') {
-        setPptMode('pptx_preview');
-      } else {
-        setPptMode('slides');
-      }
-      if (ext === 'docx') {
-        setWordMode('docx_preview');
-      } else {
-        setWordMode('blocks');
-      }
-
       if (ext === 'pptx' || ext === 'docx') {
         notesApi
           .readExternalRawB64(path)
@@ -378,7 +117,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           .catch(() => {});
       }
 
-      // Auto-upgrade to official PowerPoint / Word / LibreOffice rendering on Desktop
+      // Always render with official PowerPoint / Word / LibreOffice PDF engine on Desktop
       if (!path.startsWith('web-') && (loaded.kind === 'ppt' || loaded.kind === 'word')) {
         setRenderingOfficePdf(true);
         notesApi
@@ -390,12 +129,10 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                 if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
                 return blob;
               });
-              if (loaded.kind === 'ppt') setPptMode('official_pdf');
-              if (loaded.kind === 'word') setWordMode('official_pdf');
             }
           })
           .catch(() => {
-            // Silently keep pptx-preview / docx-preview / native canvas if Office/LibreOffice isn't installed
+            // Silently fall back to built-in OOXML engines if Office/LibreOffice isn't installed
           })
           .finally(() => setRenderingOfficePdf(false));
       }
@@ -410,34 +147,28 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     void loadDoc();
   }, [path]);
 
-  // Mount pptx-preview official OOXML renderer when in pptx_preview mode
+  // Built-in OOXML renderer fallback while official Office PDF generates or when Office is absent
   useEffect(() => {
     const host = pptxPreviewHostRef.current;
-    if (!host || !rawBytes || doc?.ext.toLowerCase() !== 'pptx' || pptMode !== 'pptx_preview') return;
-    let cancelled = false;
+    if (!host || !rawBytes || doc?.ext.toLowerCase() !== 'pptx' || officePdfUrl) return;
     host.innerHTML = '';
     const w = Math.max(360, Math.min(host.clientWidth - 24 || 840, 980));
     const h = Math.round((w * 9) / 16);
     const previewer = initPptxPreview(host, { width: w, height: h, mode: 'list' });
     const buf = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength) as ArrayBuffer;
-    previewer.preview(buf).catch(() => {
-      if (!cancelled) setPptMode('slides');
-    });
+    previewer.preview(buf).catch(() => {});
     return () => {
-      cancelled = true;
       try {
         previewer.destroy();
       } catch {
         // ignore cleanup errors
       }
     };
-  }, [rawBytes, doc?.ext, pptMode]);
+  }, [rawBytes, doc?.ext, officePdfUrl]);
 
-  // Mount docx-preview official Word renderer when in docx_preview mode
   useEffect(() => {
     const host = docxPreviewHostRef.current;
-    if (!host || !rawBytes || doc?.ext.toLowerCase() !== 'docx' || wordMode !== 'docx_preview') return;
-    let cancelled = false;
+    if (!host || !rawBytes || doc?.ext.toLowerCase() !== 'docx' || officePdfUrl) return;
     host.innerHTML = '';
     const buf = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength) as ArrayBuffer;
     renderDocxPreview(buf, host, undefined, {
@@ -446,71 +177,8 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
       ignoreHeight: false,
       breakPages: true,
       useBase64URL: true,
-    }).catch(() => {
-      if (!cancelled) setWordMode('blocks');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [rawBytes, doc?.ext, wordMode]);
-
-  // Measure PPT main stage to keep exact 16:9 / 4:3 PowerPoint proportional scaling
-  useEffect(() => {
-    const el = pptStageRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const updateSize = () => {
-      const rect = el.getBoundingClientRect();
-      const aspect = doc?.pptx_slides?.[slideIdx]?.aspect_ratio || 16 / 9;
-      const availW = Math.max(200, rect.width - 40);
-      const availH = Math.max(160, rect.height - 40);
-      const fitW = Math.min(availW, availH * aspect, 1080);
-      setPptStageWidth(Math.max(180, Math.floor(fitW)));
-    };
-    updateSize();
-    const ro = new ResizeObserver(updateSize);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [doc?.kind, doc?.pptx_slides, slideIdx, showThumbnails, pptMode]);
-
-  useEffect(() => {
-    if (!pptFullscreen) return;
-    const total = doc?.pptx_slides?.length ?? 0;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPptFullscreen(false);
-      } else if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
-        e.preventDefault();
-        setSlideIdx((i) => Math.min(Math.max(0, total - 1), i + 1));
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault();
-        setSlideIdx((i) => Math.max(0, i - 1));
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pptFullscreen, doc?.pptx_slides?.length]);
-
-  const handleOpenOfficePdfView = async (targetKind: 'ppt' | 'word') => {
-    if (officePdfUrl) {
-      if (targetKind === 'ppt') setPptMode('official_pdf');
-      else setWordMode('official_pdf');
-      return;
-    }
-    setRenderingOfficePdf(true);
-    try {
-      const dataUrl = await notesApi.renderOfficeToPdf(path);
-      const blob = base64PdfToBlobUrl(dataUrl);
-      if (blob) {
-        setOfficePdfUrl(blob);
-        if (targetKind === 'ppt') setPptMode('official_pdf');
-        else setWordMode('official_pdf');
-      }
-    } catch (e) {
-      onNotify(String(e));
-    } finally {
-      setRenderingOfficePdf(false);
-    }
-  };
+    }).catch(() => {});
+  }, [rawBytes, doc?.ext, officePdfUrl]);
 
   // Blob URL for PDF so Chromium/WebKit renders cleanly even for large base64 PDFs
   const pdfBlobUrl = useMemo(() => {
@@ -570,20 +238,23 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     }
   }, [doc, theme.accent, theme.muted]);
 
-  const activeSlide = doc?.pptx_slides?.[slideIdx] ?? null;
   const activeSheet = doc?.sheets?.[sheetIdx] ?? null;
 
   const copyCurrentExtract = () => {
     if (!doc) return;
-    if (doc.kind === 'ppt' && activeSlide) {
-      const md = [
-        `## ${activeSlide.title}`,
-        ...activeSlide.paragraphs.map((p) => `- ${p}`),
-        activeSlide.notes ? `\n> **Notes présentateur :** ${activeSlide.notes}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
-      void sendSnippetToNoteOrClipboard(md, `Diapo ${activeSlide.index}`);
+    if (doc.kind === 'ppt' && doc.pptx_slides && doc.pptx_slides.length > 0) {
+      const md = doc.pptx_slides
+        .map((s) =>
+          [
+            `## Diapo ${s.index} — ${s.title}`,
+            ...s.paragraphs.map((p) => `- ${p}`),
+            s.notes ? `\n> **Notes présentateur :**\n${s.notes}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        )
+        .join('\n\n---\n\n');
+      void sendSnippetToNoteOrClipboard(md, `${doc.pptx_slides.length} diapositives + notes`);
       return;
     }
     if (doc.kind === 'excel' && activeSheet && activeSheet.rows.length > 0) {
@@ -831,308 +502,91 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           )
         ) : doc?.kind === 'ppt' && doc.pptx_slides ? (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* PowerPoint Controls Ribbon */}
-            <div className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0" style={{ background: theme.sidebarBg, borderColor: theme.border }}>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowThumbnails((v) => !v)}
-                  className="p-1 rounded border cursor-pointer hover:bg-white/5"
-                  style={{ borderColor: showThumbnails ? theme.accent : theme.border, color: showThumbnails ? theme.accent : theme.muted }}
-                  title="Afficher / masquer les miniatures des diapositives"
-                >
-                  <PanelLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={slideIdx <= 0}
-                  onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
-                  className="px-2 py-1 rounded border cursor-pointer disabled:opacity-35 inline-flex items-center gap-1"
-                  style={{ borderColor: theme.border }}
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" /> Préc.
-                </button>
-                <span className="font-mono font-semibold px-1.5">
-                  Diapo {slideIdx + 1} / {doc.pptx_slides.length}
-                </span>
-                <button
-                  type="button"
-                  disabled={slideIdx >= doc.pptx_slides.length - 1}
-                  onClick={() => setSlideIdx((i) => Math.min((doc.pptx_slides?.length ?? 1) - 1, i + 1))}
-                  className="px-2 py-1 rounded border cursor-pointer disabled:opacity-35 inline-flex items-center gap-1"
-                  style={{ borderColor: theme.border }}
-                >
-                  Suiv. <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setPptFullscreen(true)}
-                  className="px-2 py-1 rounded border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-white/5"
-                  style={{ borderColor: theme.border, color: theme.heading }}
-                  title="Lancer le Diaporama en plein écran (Échap pour quitter)"
-                >
-                  <Maximize2 className="w-3 h-3" style={{ color: theme.accent }} /> Diaporama
-                </button>
-                {!path.startsWith('web-') && (
-                  <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
-                    {(officePdfUrl || renderingOfficePdf) && (
-                      <button
-                        type="button"
-                        disabled={renderingOfficePdf}
-                        onClick={() => { void handleOpenOfficePdfView('ppt'); }}
-                        className="px-2 py-0.5 rounded cursor-pointer disabled:opacity-60"
-                        style={{
-                          background: pptMode === 'official_pdf' ? theme.accentSoft : 'transparent',
-                          color: pptMode === 'official_pdf' ? theme.accent : theme.muted,
-                        }}
-                        title="Rendu officiel Microsoft PowerPoint / LibreOffice"
-                      >
-                        {renderingOfficePdf ? 'Rendu Office...' : 'Rendu Officiel'}
-                      </button>
-                    )}
-                    {doc.ext.toLowerCase() === 'pptx' && (
-                      <button
-                        type="button"
-                        onClick={() => setPptMode('pptx_preview')}
-                        className="px-2 py-0.5 rounded cursor-pointer"
-                        style={{
-                          background: pptMode === 'pptx_preview' ? theme.accentSoft : 'transparent',
-                          color: pptMode === 'pptx_preview' ? theme.accent : theme.muted,
-                        }}
-                        title="Moteur OOXML intégré (pptx-preview)"
-                      >
-                        Aperçu PPTX
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setPptMode('slides')}
-                      className="px-2 py-0.5 rounded cursor-pointer"
-                      style={{
-                        background: pptMode === 'slides' ? theme.accentSoft : 'transparent',
-                        color: pptMode === 'slides' ? theme.accent : theme.muted,
-                      }}
-                    >
-                      Diapos & Notes
-                    </button>
-                    {!officePdfUrl && !renderingOfficePdf && (
-                      <button
-                        type="button"
-                        onClick={() => { void handleOpenOfficePdfView('ppt'); }}
-                        className="px-2 py-0.5 rounded cursor-pointer"
-                        style={{ color: theme.muted }}
-                        title="Forcer conversion PowerPoint / LibreOffice locale"
-                      >
-                        Office PDF
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {pptMode === 'official_pdf' && officePdfUrl ? (
+            {officePdfUrl ? (
               <iframe
                 src={`${officePdfUrl}#view=FitH&navpanes=0`}
-                title={`${doc.name} (Office PDF)`}
+                title={`${doc.name} (Rendu officiel PowerPoint)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
               />
-            ) : pptMode === 'pptx_preview' && doc.ext.toLowerCase() === 'pptx' ? (
-              <div
-                ref={pptxPreviewHostRef}
-                className="flex-1 min-h-0 min-w-0 overflow-auto p-4 flex flex-col items-center"
-                style={{ background: 'rgba(15, 23, 42, 0.45)' }}
-              />
-            ) : (
-              <div className="flex-1 min-h-0 flex overflow-hidden">
-                {/* PowerPoint Left Thumbnail Filmstrip */}
-                {showThumbnails && (
+            ) : doc.ext.toLowerCase() === 'pptx' ? (
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+                {renderingOfficePdf && (
                   <div
-                    className="w-40 shrink-0 min-h-0 overflow-y-auto border-r p-2 space-y-2.5"
-                    style={{ background: theme.sidebarBg, borderColor: theme.border }}
+                    className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
+                    style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.accent }}
                   >
-                    {doc.pptx_slides.map((s, idx) => {
-                      const isCur = idx === slideIdx;
-                      return (
-                        <button
-                          key={s.index}
-                          type="button"
-                          onClick={() => setSlideIdx(idx)}
-                          className="w-full text-left flex items-start gap-1.5 group cursor-pointer"
-                          title={s.title}
-                        >
-                          <span
-                            className="text-[10px] font-mono w-4 text-right shrink-0 pt-1"
-                            style={{ color: isCur ? theme.accent : theme.muted, fontWeight: isCur ? 700 : 400 }}
-                          >
-                            {idx + 1}
-                          </span>
-                          <div
-                            className="flex-1 min-w-0 rounded overflow-hidden shadow transition-all"
-                            style={{
-                              outline: isCur ? `2px solid ${theme.accent}` : `1px solid ${theme.border}`,
-                            }}
-                          >
-                            <PptSlideCanvas slide={s} widthPx={122} accentColor={theme.accent} />
-                          </div>
-                        </button>
-                      );
-                    })}
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    Préparation du rendu officiel Microsoft PowerPoint (diapos masquées & pages de notes incluses)...
                   </div>
                 )}
-
-                {/* PowerPoint Main Slide Canvas + Bottom Presenter Notes */}
-                <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-                  {activeSlide && (
-                    <>
-                      <div
-                        ref={pptStageRef}
-                        className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-5"
-                        style={{ background: 'rgba(15, 23, 42, 0.45)' }}
-                      >
-                        <div
-                          className="rounded-lg shadow-2xl overflow-hidden border"
-                          style={{ borderColor: 'rgba(255,255,255,0.14)' }}
-                        >
-                          <PptSlideCanvas
-                            slide={activeSlide}
-                            widthPx={pptStageWidth}
-                            accentColor={theme.accent}
-                          />
-                        </div>
-                      </div>
-
-                      {activeSlide.notes && (
-                        <div
-                          className="border-t px-4 py-2 text-xs max-h-28 overflow-y-auto shrink-0 space-y-0.5"
-                          style={{ background: theme.sidebarBg, borderColor: theme.border }}
-                        >
-                          <div className="font-bold text-[10px] uppercase tracking-wider" style={{ color: theme.accent }}>
-                            Notes du présentateur — Diapo {activeSlide.index}
-                          </div>
-                          <div className="whitespace-pre-wrap opacity-90">{activeSlide.notes}</div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
+                <div
+                  ref={pptxPreviewHostRef}
+                  className="flex-1 min-h-0 min-w-0 overflow-auto p-4 flex flex-col items-center"
+                  style={{ background: 'rgba(15, 23, 42, 0.45)' }}
+                />
               </div>
-            )}
-
-            {/* Fullscreen Slideshow Overlay */}
-            {pptFullscreen && activeSlide && (
-              <div className="fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center p-6">
-                <div className="rounded-xl overflow-hidden shadow-2xl">
-                  <PptSlideCanvas
-                    slide={activeSlide}
-                    widthPx={
-                      typeof window !== 'undefined'
-                        ? Math.min(window.innerWidth - 64, (window.innerHeight - 110) * (activeSlide.aspect_ratio || 16 / 9))
-                        : 1024
-                    }
-                    accentColor={theme.accent}
-                  />
+            ) : renderingOfficePdf ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs opacity-80">
+                <RefreshCw className="w-5 h-5 animate-spin" style={{ color: theme.accent }} />
+                <div>Génération du rendu officiel PowerPoint (toutes diapositives & notes)...</div>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+                <div className="text-[11px] opacity-70 text-center">
+                  Microsoft PowerPoint / LibreOffice non disponible pour le rendu PDF — affichage des diapositives et notes extraites :
                 </div>
-                <div className="mt-4 flex items-center gap-3 px-4 py-1.5 rounded-full bg-zinc-900/90 border border-white/15 text-xs text-white">
-                  <button
-                    type="button"
-                    disabled={slideIdx <= 0}
-                    onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
-                    className="px-2 py-0.5 rounded hover:bg-white/10 disabled:opacity-35 cursor-pointer"
+                {doc.pptx_slides.map((s) => (
+                  <div
+                    key={s.index}
+                    className="max-w-3xl mx-auto rounded-xl border p-5 space-y-2.5 shadow"
+                    style={{ background: theme.cardBg, borderColor: theme.border }}
                   >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <span className="font-mono">
-                    {slideIdx + 1} / {doc.pptx_slides.length}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={slideIdx >= doc.pptx_slides.length - 1}
-                    onClick={() => setSlideIdx((i) => Math.min((doc.pptx_slides?.length ?? 1) - 1, i + 1))}
-                    className="px-2 py-0.5 rounded hover:bg-white/10 disabled:opacity-35 cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPptFullscreen(false)}
-                    className="ml-2 px-2.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Minimize2 className="w-3.5 h-3.5" /> Quitter (Échap)
-                  </button>
-                </div>
+                    <div className="font-bold text-sm" style={{ color: theme.heading }}>
+                      Diapo {s.index} — {s.title}
+                    </div>
+                    {s.paragraphs.map((p, idx) => (
+                      <div key={idx} className="text-xs opacity-90">• {p}</div>
+                    ))}
+                    {s.notes && (
+                      <div className="pt-2 mt-2 border-t text-xs whitespace-pre-wrap opacity-85" style={{ borderColor: theme.border }}>
+                        {s.notes}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
         ) : doc?.kind === 'word' && doc.docx_blocks ? (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {(!path.startsWith('web-') || doc.ext.toLowerCase() === 'docx') && (
-              <div className="px-3 py-1.5 border-b flex items-center justify-between gap-2 text-xs shrink-0" style={{ background: theme.sidebarBg, borderColor: theme.border }}>
-                <span className="text-[11px] opacity-75">
-                  {wordMode === 'official_pdf'
-                    ? 'Rendu officiel Word / Office'
-                    : wordMode === 'docx_preview'
-                      ? 'Mise en page Word intégrée'
-                      : 'Texte structuré'}
-                </span>
-                <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
-                  {(officePdfUrl || renderingOfficePdf) && (
-                    <button
-                      type="button"
-                      disabled={renderingOfficePdf}
-                      onClick={() => { void handleOpenOfficePdfView('word'); }}
-                      className="px-2 py-0.5 rounded cursor-pointer disabled:opacity-60"
-                      style={{
-                        background: wordMode === 'official_pdf' ? theme.accentSoft : 'transparent',
-                        color: wordMode === 'official_pdf' ? theme.accent : theme.muted,
-                      }}
-                    >
-                      {renderingOfficePdf ? 'Rendu Office...' : 'Rendu Officiel'}
-                    </button>
-                  )}
-                  {doc.ext.toLowerCase() === 'docx' && (
-                    <button
-                      type="button"
-                      onClick={() => setWordMode('docx_preview')}
-                      className="px-2 py-0.5 rounded cursor-pointer"
-                      style={{
-                        background: wordMode === 'docx_preview' ? theme.accentSoft : 'transparent',
-                        color: wordMode === 'docx_preview' ? theme.accent : theme.muted,
-                      }}
-                    >
-                      Pages Word
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setWordMode('blocks')}
-                    className="px-2 py-0.5 rounded cursor-pointer"
-                    style={{
-                      background: wordMode === 'blocks' ? theme.accentSoft : 'transparent',
-                      color: wordMode === 'blocks' ? theme.accent : theme.muted,
-                    }}
-                  >
-                    Texte structuré
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {wordMode === 'official_pdf' && officePdfUrl ? (
+            {officePdfUrl ? (
               <iframe
                 src={`${officePdfUrl}#view=FitH&navpanes=0`}
-                title={`${doc.name} (Word PDF)`}
+                title={`${doc.name} (Rendu officiel Word)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
               />
-            ) : wordMode === 'docx_preview' && doc.ext.toLowerCase() === 'docx' ? (
-              <div
-                ref={docxPreviewHostRef}
-                className="flex-1 min-h-0 min-w-0 overflow-auto p-4"
-                style={{ background: 'rgba(15, 23, 42, 0.38)' }}
-              />
+            ) : doc.ext.toLowerCase() === 'docx' ? (
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {renderingOfficePdf && (
+                  <div
+                    className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
+                    style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.accent }}
+                  >
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    Préparation du rendu officiel Word...
+                  </div>
+                )}
+                <div
+                  ref={docxPreviewHostRef}
+                  className="flex-1 min-h-0 min-w-0 overflow-auto p-4"
+                  style={{ background: 'rgba(15, 23, 42, 0.38)' }}
+                />
+              </div>
+            ) : renderingOfficePdf ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs opacity-80">
+                <RefreshCw className="w-5 h-5 animate-spin" style={{ color: theme.accent }} />
+                <div>Génération du rendu officiel Microsoft Word...</div>
+              </div>
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto p-5">
                 <div

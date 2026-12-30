@@ -1070,6 +1070,7 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
   assert.ok(viewerSrc.includes('pdf_pages') && viewerSrc.includes('docx_blocks'));
   assert.ok(viewerSrc.includes('pptx_slides') && viewerSrc.includes('sheets'));
   assert.ok(viewerSrc.includes('pptx-preview') && viewerSrc.includes('docx-preview'));
+  assert.ok(!viewerSrc.includes('Diapos & Notes'), 'Manual Diapos & Notes toggle must stay removed');
   assert.ok(viewerSrc.includes('onInsertMarkdownIntoNote'));
 
   const resizerSrc = fs.readFileSync(
@@ -1109,5 +1110,6 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
     assert.ok(docsViewerRs.includes(fnName), `docs_viewer.rs missing native decoder ${fnName}`);
   }
   assert.ok(!docsViewerRs.includes('convertissez-les en .docx'), 'Legacy conversion blocker message must be removed');
+  assert.ok(docsViewerRs.includes('ppPrintOutputNotesPages') && docsViewerRs.includes('Hidden = MsoTriState.msoFalse'));
 });
 

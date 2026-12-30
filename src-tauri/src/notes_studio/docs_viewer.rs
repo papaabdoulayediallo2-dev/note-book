@@ -2267,7 +2267,7 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     canonical.to_string_lossy().hash(&mut hasher);
     mtime.hash(&mut hasher);
-    let key = format!("{:x}", hasher.finish());
+    let key = format!("v2_{:x}", hasher.finish());
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
     if !cached_pdf.is_file() {
@@ -2279,57 +2279,78 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
             canonical.clone()
         };
 
-        // 1. Try LibreOffice (`soffice`) across OSes
-        let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
-            vec![
-                "soffice",
-                r"C:\Program Files\LibreOffice\program\soffice.exe",
-                r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-            ]
-        } else if cfg!(target_os = "macos") {
-            vec![
-                "soffice",
-                "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-            ]
-        } else {
-            vec!["soffice", "libreoffice"]
-        };
-
         let mut converted = false;
-        let out_stem = work_src
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("output");
-        for bin in soffice_candidates {
-            let status = std::process::Command::new(bin)
-                .args([
-                    "--headless",
-                    "--norestore",
-                    "--convert-to",
-                    "pdf",
-                    "--outdir",
-                    &cache_dir.to_string_lossy(),
-                    &work_src.to_string_lossy(),
-                ])
-                .status();
-            if status.is_ok_and(|s| s.success()) {
-                let produced = cache_dir.join(format!("{out_stem}.pdf"));
-                if produced.is_file() {
-                    let _ = fs::rename(&produced, &cached_pdf);
-                    converted = cached_pdf.is_file();
-                    break;
-                }
-            }
-        }
 
-        // 2. On Windows, use installed Microsoft PowerPoint / Word / Excel COM automation
+        // 1. On Windows, prefer official Microsoft PowerPoint / Word / Excel COM automation
+        //    (PowerPoint COM unhides all hidden slides and exports Notes Pages when slides contain notes)
         #[cfg(target_os = "windows")]
-        if !converted {
+        {
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
                 format!(
-                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject PowerPoint.Application; try {{ $app.DisplayAlerts=1 }} catch {{}}; $hadOpen=($app.Presentations.Count -gt 0); try {{ $p=$app.Presentations.Open('{src_esc}', -1, 0, 0); try {{ $p.ExportAsFixedFormat('{dst_esc}', 2) }} catch {{ $p.SaveAs('{dst_esc}', 32) }}; $p.Close() }} finally {{ if (-not $hadOpen) {{ $app.Quit() }} }}"
+                    r#"$ErrorActionPreference='Stop'
+$src='{src_esc}'
+$dst='{dst_esc}'
+$pptAsm = [Reflection.Assembly]::LoadWithPartialName('Microsoft.Office.Interop.PowerPoint')
+$offAsm = [Reflection.Assembly]::LoadWithPartialName('office')
+if ($pptAsm -and $offAsm) {{
+  Add-Type -ReferencedAssemblies $pptAsm.Location, $offAsm.Location -TypeDefinition @'
+using System;
+using Microsoft.Office.Interop.PowerPoint;
+using Microsoft.Office.Core;
+public static class NbPptOfficialExporter {{
+  public static void Export(string src, string dst) {{
+    var app = new Application();
+    try {{ app.DisplayAlerts = PpAlertLevel.ppAlertsNone; }} catch {{}}
+    bool hadOpen = false;
+    try {{ hadOpen = app.Presentations.Count > 0; }} catch {{}}
+    Presentation p = null;
+    try {{
+      p = app.Presentations.Open(src, MsoTriState.msoTrue, MsoTriState.msoFalse, MsoTriState.msoFalse);
+      bool hasNotes = false;
+      foreach (Slide s in p.Slides) {{
+        try {{ s.SlideShowTransition.Hidden = MsoTriState.msoFalse; }} catch {{}}
+        try {{
+          if (s.HasNotesPage == MsoTriState.msoTrue) {{
+            foreach (Microsoft.Office.Interop.PowerPoint.Shape sh in s.NotesPage.Shapes) {{
+              try {{
+                if (sh.HasTextFrame == MsoTriState.msoTrue && sh.TextFrame.HasText == MsoTriState.msoTrue) {{
+                  if (sh.PlaceholderFormat.Type != PpPlaceholderType.ppPlaceholderSlideNumber && sh.TextFrame.TextRange.Text.Trim().Length > 0) {{
+                    hasNotes = true;
+                    break;
+                  }}
+                }}
+              }} catch {{}}
+            }}
+          }}
+        }} catch {{}}
+      }}
+      var outType = hasNotes ? PpPrintOutputType.ppPrintOutputNotesPages : PpPrintOutputType.ppPrintOutputSlides;
+      p.ExportAsFixedFormat(dst, PpFixedFormatType.ppFixedFormatTypePDF, PpFixedFormatIntent.ppFixedFormatIntentScreen, MsoTriState.msoFalse, PpPrintHandoutOrder.ppPrintHandoutVerticalFirst, outType, MsoTriState.msoTrue, null, PpPrintRangeType.ppPrintAll, "", false, false, true, true, false, Type.Missing);
+      try {{ p.Saved = MsoTriState.msoTrue; }} catch {{}}
+    }} finally {{
+      if (p != null) try {{ p.Close(); }} catch {{}}
+      if (!hadOpen) try {{ app.Quit(); }} catch {{}}
+    }}
+  }}
+}}
+'@
+  [NbPptOfficialExporter]::Export($src, $dst)
+}} else {{
+  $app = New-Object -ComObject PowerPoint.Application
+  try {{ $app.DisplayAlerts = 1 }} catch {{}}
+  $hadOpen = ($app.Presentations.Count -gt 0)
+  try {{
+    $p = $app.Presentations.Open($src, -1, 0, 0)
+    foreach ($sl in $p.Slides) {{ try {{ $sl.SlideShowTransition.Hidden = 0 }} catch {{}} }}
+    $p.SaveAs($dst, 32)
+    try {{ $p.Saved = -1 }} catch {{}}
+    $p.Close()
+  }} finally {{
+    if (-not $hadOpen) {{ $app.Quit() }}
+  }}
+}}"#
                 )
             } else if matches!(ext.as_str(), "doc" | "docx" | "odt" | "rtf") {
                 format!(
@@ -2343,13 +2364,68 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
                 String::new()
             };
             if !ps_script.is_empty() {
-                use std::os::windows::process::CommandExt;
-                let st = std::process::Command::new("powershell")
-                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
-                    .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+                let ps1_path = cache_dir.join(format!("{key}_export.ps1"));
+                if fs::write(&ps1_path, ps_script.as_bytes()).is_ok() {
+                    use std::os::windows::process::CommandExt;
+                    let st = std::process::Command::new("powershell")
+                        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                        .args([
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-File",
+                            &ps1_path.to_string_lossy(),
+                        ])
+                        .status();
+                    let _ = fs::remove_file(&ps1_path);
+                    if st.is_ok_and(|s| s.success()) && cached_pdf.is_file() {
+                        converted = true;
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback to LibreOffice (`soffice`) across OSes (also primary on macOS/Linux)
+        if !converted {
+            let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
+                vec![
+                    "soffice",
+                    r"C:\Program Files\LibreOffice\program\soffice.exe",
+                    r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+                ]
+            } else if cfg!(target_os = "macos") {
+                vec![
+                    "soffice",
+                    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+                ]
+            } else {
+                vec!["soffice", "libreoffice"]
+            };
+
+            let out_stem = work_src
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("output");
+            for bin in soffice_candidates {
+                let status = std::process::Command::new(bin)
+                    .args([
+                        "--headless",
+                        "--norestore",
+                        "--convert-to",
+                        "pdf",
+                        "--outdir",
+                        &cache_dir.to_string_lossy(),
+                        &work_src.to_string_lossy(),
+                    ])
                     .status();
-                if st.is_ok_and(|s| s.success()) && cached_pdf.is_file() {
-                    converted = true;
+                if status.is_ok_and(|s| s.success()) {
+                    let produced = cache_dir.join(format!("{out_stem}.pdf"));
+                    if produced.is_file() {
+                        let _ = fs::rename(&produced, &cached_pdf);
+                        converted = cached_pdf.is_file();
+                        break;
+                    }
                 }
             }
         }
@@ -2359,7 +2435,7 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
         }
 
         if !converted {
-            return Err("Ni LibreOffice ni Microsoft Office (COM) n'a pu convertir ce document en PDF sur ce poste.".to_string());
+            return Err("Ni Microsoft Office (COM) ni LibreOffice n'a pu convertir ce document en PDF sur ce poste.".to_string());
         }
     }
 
