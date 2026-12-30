@@ -1073,7 +1073,7 @@ test('Multi-tab split workspace, folder file explorer & native PDF/Office doc vi
   assert.ok(viewerSrc.includes('pptx_slides') && viewerSrc.includes('sheets'));
   assert.ok(viewerSrc.includes('pptx-preview') && viewerSrc.includes('docx-preview'));
   assert.ok(!viewerSrc.includes('Diapos & Notes'), 'Manual Diapos & Notes toggle must stay removed');
-  assert.ok(viewerSrc.includes('onInsertMarkdownIntoNote'));
+  assert.ok(!viewerSrc.includes('Vers Note'), 'Vers Note button must stay removed');
 
   const resizerSrc = fs.readFileSync(
     path.join(ROOT_DIR, 'src/modules/notes-studio/components/PaneResizer.tsx'),

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Columns,
-  CopyPlus,
   ExternalLink,
   FileCode2,
   FileSpreadsheet,
@@ -72,11 +71,11 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   path,
   name,
   theme,
-  hasActiveNote = false,
+  hasActiveNote: _hasActiveNote = false,
   isFocusedPane = false,
   onFocusPane,
   onOpenSideBySide,
-  onInsertMarkdownIntoNote,
+  onInsertMarkdownIntoNote: _onInsertMarkdownIntoNote,
   onNotify,
 }) => {
   const [doc, setDoc] = useState<ExternalDocContent | null>(null);
@@ -273,16 +272,6 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     };
   }, [pdfBlobUrl]);
 
-  const sendSnippetToNoteOrClipboard = async (md: string, label: string) => {
-    if (onInsertMarkdownIntoNote && hasActiveNote) {
-      onInsertMarkdownIntoNote(md);
-      onNotify(`${label} inséré dans la note active ✓`);
-    } else {
-      await notesApi.copyText(md);
-      onNotify(`${label} copié dans le presse-papiers ✓`);
-    }
-  };
-
   const handleSaveTextFile = async () => {
     if (!doc) return;
     setSavingText(true);
@@ -318,66 +307,6 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   }, [doc, theme.accent, theme.muted]);
 
   const activeSheet = doc?.sheets?.[sheetIdx] ?? null;
-
-  const copyCurrentExtract = () => {
-    if (!doc) return;
-    if (doc.kind === 'ppt' && doc.pptx_slides && doc.pptx_slides.length > 0) {
-      const md = doc.pptx_slides
-        .map((s) =>
-          [
-            `## Diapo ${s.index} — ${s.title}`,
-            ...s.paragraphs.map((p) => `- ${p}`),
-            s.notes ? `\n> **Notes présentateur :**\n${s.notes}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        )
-        .join('\n\n---\n\n');
-      void sendSnippetToNoteOrClipboard(md, `${doc.pptx_slides.length} diapositives + notes`);
-      return;
-    }
-    if (doc.kind === 'excel' && activeSheet && activeSheet.rows.length > 0) {
-      const header = activeSheet.rows[0] || [];
-      const cols = Math.max(1, header.length);
-      const padRow = (r: string[]) =>
-        `| ${Array.from({ length: cols }, (_, i) => (r[i] ?? '').replace(/\|/g, '\\|')).join(' | ')} |`;
-      const mdLines = [
-        `### ${doc.name} — ${activeSheet.name}`,
-        padRow(header),
-        `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`,
-        ...activeSheet.rows.slice(1, 50).map(padRow),
-      ];
-      void sendSnippetToNoteOrClipboard(mdLines.join('\n'), `Tableau « ${activeSheet.name} »`);
-      return;
-    }
-    if (doc.kind === 'word' && doc.docx_blocks) {
-      const md = doc.docx_blocks
-        .map((b) => {
-          if (b.block_type === 'heading') return `${'#'.repeat(b.level)} ${b.text}`;
-          if (b.block_type === 'paragraph') return b.text;
-          if (b.block_type === 'table' && b.rows.length > 0) {
-            const cols = b.rows[0].length;
-            const head = `| ${b.rows[0].join(' | ')} |`;
-            const sep = `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`;
-            const body = b.rows.slice(1).map((r) => `| ${r.join(' | ')} |`).join('\n');
-            return `${head}\n${sep}\n${body}`;
-          }
-          return '';
-        })
-        .filter(Boolean)
-        .join('\n\n');
-      void sendSnippetToNoteOrClipboard(md, 'Contenu Word');
-      return;
-    }
-    if (doc.kind === 'pdf' && doc.pdf_pages) {
-      const txt = doc.pdf_pages.map(([p, t]) => `### Page ${p}\n${t}`).join('\n\n');
-      void sendSnippetToNoteOrClipboard(txt, 'Texte PDF');
-      return;
-    }
-    if (doc.text_content) {
-      void sendSnippetToNoteOrClipboard(doc.text_content, 'Contenu texte');
-    }
-  };
 
   return (
     <div
@@ -468,19 +397,6 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                 Texte ({doc.pdf_pages?.length ?? 0} p.)
               </button>
             </div>
-          )}
-
-          {doc && (doc.kind === 'ppt' || doc.kind === 'word' || doc.kind === 'excel' || doc.kind === 'pdf' || doc.text_content) && (
-            <button
-              type="button"
-              onClick={copyCurrentExtract}
-              title={hasActiveNote ? 'Copier cet extrait directement dans votre note active' : 'Copier l’extrait dans le presse-papiers'}
-              className="px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-85 shrink-0 whitespace-nowrap"
-              style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
-            >
-              <CopyPlus className="w-3 h-3" />
-              <span>{hasActiveNote ? 'Vers Note' : 'Copier'}</span>
-            </button>
           )}
 
           {doc?.text_content !== undefined && doc?.text_content !== null && !['excel'].includes(doc.kind) && (
