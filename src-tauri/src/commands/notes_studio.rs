@@ -578,7 +578,7 @@ pub async fn notes_open_detached_window(
             .center()
             .build()
             .map_err(|e| format!("Impossible d'ouvrir la fenêtre détachée Note-Book : {}", e))?;
-        crate::window_theme::apply_cached_theme_to_window(&win);
+        crate::window_theme::configure_native_webview(&win);
         let _ = win.set_focus();
         Ok(label)
     })

@@ -7,8 +7,15 @@ pub mod window_theme;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    use tauri::Manager;
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            if let Some(main_win) = app.get_webview_window("main") {
+                crate::window_theme::configure_native_webview(&main_win);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::notes_studio::notes_get_workspace,
             commands::notes_studio::notes_search,

@@ -2596,6 +2596,8 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "uuid",
+ "webview2-com",
+ "windows-core",
  "zip",
 ]
 

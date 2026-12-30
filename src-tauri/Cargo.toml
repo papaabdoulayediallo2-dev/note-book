@@ -38,6 +38,10 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 parking_lot = "0.12"
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows-core = "0.62.2"
+
 [profile.release]
 codegen-units = 1
 lto = true

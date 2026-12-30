@@ -106,3 +106,83 @@ pub fn sync_windows_theme_chrome(app: &AppHandle, spec: WindowThemeChrome) {
         apply_window_theme(win, &spec);
     }
 }
+
+/// Applies WebView2 native desktop hardening (disables DevTools, browser context menu
+/// with "Inspecter", status bar, zoom control, and browser accelerator keys) and permits
+/// local microphone/camera/clipboard access.
+pub fn configure_native_webview(window: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window.with_webview(move |platform_webview| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+                COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+                COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                ICoreWebView2PermissionRequestedEventArgs2,
+                ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2Settings3,
+                ICoreWebView2Settings9,
+            };
+            use webview2_com::{PermissionRequestedEventHandler, take_pwstr};
+            use windows_core::{Interface, PWSTR};
+
+            let controller = platform_webview.controller();
+            if let Ok(core) = controller.CoreWebView2() {
+                if let Ok(settings) = core.Settings() {
+                    let _ = settings.SetAreDevToolsEnabled(false);
+                    let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                    let _ = settings.SetIsStatusBarEnabled(false);
+                    let _ = settings.SetIsZoomControlEnabled(false);
+                    if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+                        let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+                    }
+                    if let Ok(s9) = settings.cast::<ICoreWebView2Settings9>() {
+                        let _ = s9.SetIsNonClientRegionSupportEnabled(true);
+                    }
+                }
+
+                let perm_handler = PermissionRequestedEventHandler::create(Box::new(
+                    move |_webview, args| {
+                        if let Some(args) = args {
+                            let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+                            let mut uri_raw = PWSTR::null();
+                            if args.PermissionKind(&mut kind).is_ok()
+                                && args.Uri(&mut uri_raw).is_ok()
+                            {
+                                let uri = take_pwstr(uri_raw).to_ascii_lowercase();
+                                let is_local_origin = uri.starts_with("http://tauri.localhost/")
+                                    || uri.starts_with("https://tauri.localhost/")
+                                    || uri.starts_with("tauri://localhost/")
+                                    || uri.starts_with("http://localhost:1420/")
+                                    || uri.starts_with("http://127.0.0.1:1420/")
+                                    || uri == "http://tauri.localhost"
+                                    || uri == "https://tauri.localhost"
+                                    || uri == "tauri://localhost";
+                                let is_allowed_kind = kind
+                                    == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                                    || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                                    || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
+                                if is_local_origin && is_allowed_kind {
+                                    let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                                    if let Ok(args2) =
+                                        args.cast::<ICoreWebView2PermissionRequestedEventArgs2>()
+                                    {
+                                        let _ = args2.SetHandled(true);
+                                    }
+                                    if let Ok(args3) =
+                                        args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()
+                                    {
+                                        let _ = args3.SetSavesInProfile(true);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    },
+                ));
+                let mut perm_token: i64 = 0;
+                let _ = core.add_PermissionRequested(&perm_handler, &mut perm_token);
+            }
+        });
+    }
+    apply_cached_theme_to_window(window);
+}
