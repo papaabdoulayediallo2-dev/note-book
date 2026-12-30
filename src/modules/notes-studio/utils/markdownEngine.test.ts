@@ -7,6 +7,7 @@ import {
   appendMarkdownTableFormulaRow,
   buildHierarchicalTagTree,
   computeWindowResize,
+  duplicateMarkdownLines,
   evaluateTableCellFormula,
   extractHeadingsToc,
   extractNoteBlockMarkdown,
@@ -1118,5 +1119,37 @@ test('Multi-tab split workspace, folder file explorer & native PDF/Office doc vi
     assert.ok(webStoreSrc.includes(`case '${updCmd}'`), `webStore fallback missing: ${updCmd}`);
   }
   assert.ok(viewSrc.includes('NotesUpdateModal') && viewSrc.includes('runGithubUpdateCheck'));
+});
+
+test('Alt+Shift+ArrowDown/ArrowUp duplicates current line or selected lines and wires editors', () => {
+  const downSingle = duplicateMarkdownLines('alpha\nbeta\ngamma', 7, 7, 'down');
+  assert.equal(downSingle.content, 'alpha\nbeta\nbeta\ngamma');
+  assert.equal(downSingle.nextSelStart, 12);
+  assert.equal(downSingle.nextSelEnd, 12);
+
+  const upSingle = duplicateMarkdownLines('alpha\nbeta\ngamma', 7, 7, 'up');
+  assert.equal(upSingle.content, 'alpha\nbeta\nbeta\ngamma');
+  assert.equal(upSingle.nextSelStart, 7);
+  assert.equal(upSingle.nextSelEnd, 7);
+
+  const downEmptyTop = duplicateMarkdownLines('\nabc', 0, 0, 'down');
+  assert.equal(downEmptyTop.content, '\n\nabc');
+  assert.equal(downEmptyTop.nextSelStart, 1);
+
+  const downMulti = duplicateMarkdownLines('l1\nl2\nl3\nl4', 3, 9, 'down');
+  assert.equal(downMulti.content, 'l1\nl2\nl3\nl2\nl3\nl4');
+  assert.equal(downMulti.nextSelStart, 9);
+  assert.equal(downMulti.nextSelEnd, 15);
+
+  const mdEditorSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'),
+    'utf8',
+  );
+  const directEditorSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteWysiwygEditor.tsx'),
+    'utf8',
+  );
+  assert.ok(mdEditorSrc.includes('duplicateMarkdownLines') && mdEditorSrc.includes('e.altKey') && mdEditorSrc.includes("e.key === 'ArrowDown'"));
+  assert.ok(directEditorSrc.includes('e.altKey') && directEditorSrc.includes('e.shiftKey') && directEditorSrc.includes('cloneNode(true)'));
 });
 

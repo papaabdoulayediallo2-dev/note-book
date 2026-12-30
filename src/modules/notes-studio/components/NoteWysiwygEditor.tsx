@@ -1395,6 +1395,52 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
               }
               const ctrl = e.ctrlKey || e.metaKey;
               const k = e.key.toLowerCase();
+              if (
+                e.altKey &&
+                e.shiftKey &&
+                !ctrl &&
+                !e.metaKey &&
+                (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+                !note.is_read_only &&
+                !note.is_locked
+              ) {
+                const root = editorRef.current;
+                const sel = window.getSelection();
+                if (root && sel && sel.anchorNode && root.contains(sel.anchorNode)) {
+                  e.preventDefault();
+                  const anchorEl =
+                    sel.anchorNode.nodeType === Node.ELEMENT_NODE
+                      ? (sel.anchorNode as HTMLElement)
+                      : sel.anchorNode.parentElement;
+                  let targetBlock = anchorEl?.closest(
+                    '[data-task-item="1"], li, tr, p, h1, h2, h3, h4, h5, h6, blockquote, pre, div',
+                  ) as HTMLElement | null;
+                  if (targetBlock === root || (targetBlock && !root.contains(targetBlock))) {
+                    targetBlock = null;
+                  }
+                  if (!targetBlock && sel.anchorNode.nodeType === Node.TEXT_NODE && sel.anchorNode.parentElement === root) {
+                    const p = document.createElement('p');
+                    sel.anchorNode.parentNode?.insertBefore(p, sel.anchorNode);
+                    p.appendChild(sel.anchorNode);
+                    targetBlock = p;
+                  }
+                  if (targetBlock && targetBlock !== root) {
+                    const clone = targetBlock.cloneNode(true) as HTMLElement;
+                    if (e.key === 'ArrowDown') {
+                      targetBlock.after(clone);
+                    } else {
+                      targetBlock.before(clone);
+                    }
+                    const range = document.createRange();
+                    range.selectNodeContents(clone);
+                    range.collapse(false);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    syncFromDom();
+                  }
+                  return;
+                }
+              }
               if (ctrl && e.key === 'Enter') {
                 const root = editorRef.current;
                 const sel = window.getSelection();

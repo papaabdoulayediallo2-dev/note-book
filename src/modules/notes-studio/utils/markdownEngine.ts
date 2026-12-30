@@ -1610,3 +1610,29 @@ export function tokenizeCodeLine(line: string, lang: string): CodeToken[] {
 
   return tokens;
 }
+
+/**
+ * Duplique la ligne courante ou les lignes couvertes par la sélection [selStart, selEnd]
+ * vers le haut ('up') ou vers le bas ('down') en conservant les bornes de sélection ajustées.
+ */
+export function duplicateMarkdownLines(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  direction: 'up' | 'down',
+): { content: string; nextSelStart: number; nextSelEnd: number } {
+  const s0 = Math.max(0, Math.min(selStart, text.length));
+  const e0 = Math.max(s0, Math.min(selEnd, text.length));
+  const lineStart = s0 === 0 ? 0 : text.lastIndexOf('\n', s0 - 1) + 1;
+  const effectiveEnd = e0 > s0 && text[e0 - 1] === '\n' ? e0 - 1 : e0;
+  const rawLineEnd = text.indexOf('\n', effectiveEnd);
+  const lineEnd = rawLineEnd === -1 ? text.length : rawLineEnd;
+  const block = text.slice(lineStart, lineEnd);
+  const nextContent = text.slice(0, lineStart) + block + '\n' + block + text.slice(lineEnd);
+  const shift = direction === 'down' ? block.length + 1 : 0;
+  return {
+    content: nextContent,
+    nextSelStart: s0 + shift,
+    nextSelEnd: e0 + shift,
+  };
+}

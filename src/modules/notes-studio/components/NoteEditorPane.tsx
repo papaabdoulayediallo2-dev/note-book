@@ -41,6 +41,7 @@ import {
 } from '../hooks/useNotesTextExpander';
 import {
   appendMarkdownTableFormulaRow,
+  duplicateMarkdownLines,
   extractHeadingsToc,
   hasRtlCharacters,
   isCursorInMarkdownTable,
@@ -1358,6 +1359,27 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
             } else if (ctrl && !e.shiftKey && k === 's') {
               e.preventDefault();
               onFlushSave?.();
+            } else if (
+              e.altKey &&
+              e.shiftKey &&
+              !ctrl &&
+              !e.metaKey &&
+              (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+              !note.is_read_only &&
+              !note.is_locked
+            ) {
+              const el = taRef.current;
+              if (!el) return;
+              e.preventDefault();
+              const dir = e.key === 'ArrowDown' ? 'down' : 'up';
+              const res = duplicateMarkdownLines(content, el.selectionStart, el.selectionEnd, dir);
+              commitContent(res.content, true);
+              setCursorOffset(res.nextSelStart);
+              requestAnimationFrame(() => {
+                el.focus();
+                el.setSelectionRange(res.nextSelStart, res.nextSelEnd);
+              });
+              return;
             } else if (
               !ctrl &&
               !e.altKey &&
