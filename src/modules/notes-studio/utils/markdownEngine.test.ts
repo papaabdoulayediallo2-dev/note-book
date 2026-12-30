@@ -1234,5 +1234,14 @@ test('Editor formatting toolbar is collapsible and header tools live in right dr
   assert.ok(studioViewSrc.includes('min-w-[60px]') && !studioViewSrc.includes('min-w-[200px]'), 'Header search bar must shrink cleanly before wrapping');
   assert.ok(studioViewSrc.includes('data-header-tabs="1"') && studioViewSrc.indexOf('data-header-tabs="1"') < studioViewSrc.indexOf('</header>'), 'Tabs and split switcher must sit inside top header bar');
   assert.ok(studioViewSrc.includes('data-split-direct-toggle="1"') && !studioViewSrc.includes('Résultat — Aperçu interactif'), 'Split preview must use floating toggle instead of full-width sub-bar');
+
+  const docViewerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NativeDocViewer.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    docViewerSrc.includes('data-doc-viewer-header="1"') && docViewerSrc.includes('flex-nowrap items-center justify-between'),
+    'NativeDocViewer header bar must stay on a single line',
+  );
 });
 

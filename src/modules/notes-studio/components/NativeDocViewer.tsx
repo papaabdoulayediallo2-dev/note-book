@@ -337,36 +337,37 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
         boxShadow: isFocusedPane ? `inset 0 2px 0 ${theme.accent}` : 'none',
       }}
     >
-      {/* Header Bar */}
+      {/* Header Bar (always stays on a single line) */}
       <div
-        className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+        data-doc-viewer-header="1"
+        className="px-2.5 py-1 border-b flex flex-nowrap items-center justify-between gap-2 text-xs shrink-0 min-w-0"
         style={{ background: theme.cardBg, borderColor: theme.border }}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          {badgeInfo.icon}
-          <span className="font-bold truncate max-w-[220px]" style={{ color: theme.heading }} title={path}>
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <span className="shrink-0">{badgeInfo.icon}</span>
+          <span className="font-bold truncate min-w-0" style={{ color: theme.heading }} title={doc ? `${path} (${formatBytes(doc.size_bytes)})` : path}>
             {name}
           </span>
           <span
-            className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0"
+            className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 whitespace-nowrap"
             style={{ background: 'rgba(148,163,184,0.16)', color: badgeInfo.color }}
           >
             {badgeInfo.label}
           </span>
           {doc && (
-            <span className="text-[10px] shrink-0" style={{ color: theme.muted }}>
+            <span className="hidden md:inline-block text-[10px] shrink-0 whitespace-nowrap" style={{ color: theme.muted }}>
               {formatBytes(doc.size_bytes)}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 min-w-0">
+        <div className="flex flex-nowrap items-center gap-1 shrink-0 whitespace-nowrap">
           {doc?.kind === 'ppt' && !path.startsWith('web-') && (
-            <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
+            <div className="inline-flex items-center rounded-lg border p-0.5 text-[10px] shrink-0 whitespace-nowrap" style={{ borderColor: theme.border }}>
               <button
                 type="button"
                 onClick={() => handleTogglePptNotes(false)}
-                className="px-2 py-0.5 rounded cursor-pointer"
+                className="px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap"
                 style={{
                   background: !pptIncludeNotes ? theme.accentSoft : 'transparent',
                   color: !pptIncludeNotes ? theme.accent : theme.muted,
@@ -378,7 +379,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               <button
                 type="button"
                 onClick={() => handleTogglePptNotes(true)}
-                className="px-2 py-0.5 rounded cursor-pointer"
+                className="px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap"
                 style={{
                   background: pptIncludeNotes ? theme.accentSoft : 'transparent',
                   color: pptIncludeNotes ? theme.accent : theme.muted,
@@ -391,11 +392,11 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           )}
 
           {doc?.kind === 'pdf' && (
-            <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
+            <div className="inline-flex items-center rounded-lg border p-0.5 text-[10px] shrink-0 whitespace-nowrap" style={{ borderColor: theme.border }}>
               <button
                 type="button"
                 onClick={() => setPdfMode('embed')}
-                className="px-2 py-0.5 rounded cursor-pointer"
+                className="px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap"
                 style={{
                   background: pdfMode === 'embed' ? theme.accentSoft : 'transparent',
                   color: pdfMode === 'embed' ? theme.accent : theme.muted,
@@ -406,7 +407,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               <button
                 type="button"
                 onClick={() => setPdfMode('text')}
-                className="px-2 py-0.5 rounded cursor-pointer"
+                className="px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap"
                 style={{
                   background: pdfMode === 'text' ? theme.accentSoft : 'transparent',
                   color: pdfMode === 'text' ? theme.accent : theme.muted,
@@ -422,7 +423,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               type="button"
               onClick={copyCurrentExtract}
               title={hasActiveNote ? 'Copier cet extrait directement dans votre note active' : 'Copier l’extrait dans le presse-papiers'}
-              className="px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+              className="px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-85 shrink-0 whitespace-nowrap"
               style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
             >
               <CopyPlus className="w-3 h-3" />
