@@ -84,6 +84,7 @@ interface NotesListColumnProps {
   onTrashNote?: (note: NoteRecord) => Promise<void>;
   onRestoreNote?: (note: NoteRecord) => Promise<void>;
   onDeleteNotePermanently?: (note: NoteRecord) => Promise<void>;
+  onClose?: () => void;
 }
 
 export const NotesListColumn: React.FC<NotesListColumnProps> = ({
@@ -115,6 +116,7 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   onTrashNote,
   onRestoreNote,
   onDeleteNotePermanently,
+  onClose,
 }) => {
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -260,6 +262,17 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
           >
             {multiSelectMode ? 'Fin' : 'Sélect.'}
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Fermer / masquer la colonne des notes"
+              className="p-1 rounded hover:bg-white/10 cursor-pointer"
+              style={{ color: theme.muted }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

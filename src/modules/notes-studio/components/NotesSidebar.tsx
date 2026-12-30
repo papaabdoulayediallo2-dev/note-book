@@ -18,6 +18,7 @@ import {
   Settings,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { NoteFolder, NoteRecord, NotesSidebarSection, TagMeta } from '../types';
 import type { TagTreeNode } from '../utils/markdownEngine';
@@ -62,6 +63,7 @@ interface NotesSidebarProps {
   onBackupZip: () => void;
   onOpenVaultSync?: () => void;
   externalMdMode?: boolean;
+  onClose?: () => void;
 }
 
 const SPECIAL_FILTERS = [
@@ -116,6 +118,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onBackupZip,
   onOpenVaultSync,
   externalMdMode = false,
+  onClose,
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [creatingFolderParentId, setCreatingFolderParentId] = useState<string | null | undefined>(undefined);
@@ -527,15 +530,28 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          title="Apparence, polices & thème"
-          className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
-          style={{ color: theme.muted }}
-        >
-          <Settings className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Apparence, polices & thème"
+            className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+            style={{ color: theme.muted }}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Masquer cette barre latérale"
+              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+              style={{ color: theme.muted }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Scrollable Sections & Tags */}

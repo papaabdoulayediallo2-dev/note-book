@@ -1534,6 +1534,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             }}
             onOpenVaultSync={() => setVaultSyncTab('vault')}
             externalMdMode={Boolean(snapshot.external_md_mode)}
+            onClose={() => setShowSidebar(false)}
           />
             </div>
             <PaneResizer
@@ -1607,6 +1608,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 notify(String(e));
               }
             }}
+            onClose={() => setShowList(false)}
           />
             </div>
             <PaneResizer
@@ -2270,6 +2272,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 notify(String(e));
               }
             }}
+            onClose={() => setShowInspector(false)}
           />
             </div>
           </>

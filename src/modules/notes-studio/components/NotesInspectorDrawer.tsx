@@ -15,6 +15,7 @@ import {
   Plus,
   ScanText,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { BacklinkHit, NoteAttachment, NoteRecord } from '../types';
 import {
@@ -41,6 +42,7 @@ interface NotesInspectorDrawerProps {
   onRunOcr?: (att: NoteAttachment) => void;
   onOpenAttachmentOs?: (att: NoteAttachment) => void;
   onRemoveAttachment?: (att: NoteAttachment) => void;
+  onClose?: () => void;
 }
 
 export const NotesInspectorDrawer: React.FC<NotesInspectorDrawerProps> = ({
@@ -59,6 +61,7 @@ export const NotesInspectorDrawer: React.FC<NotesInspectorDrawerProps> = ({
   onRunOcr,
   onOpenAttachmentOs,
   onRemoveAttachment,
+  onClose,
 }) => {
   const [tab, setTab] = useState<'toc' | 'backlinks' | 'tasks' | 'graph' | 'stats'>('toc');
   const [taskFilter, setTaskFilter] = useState<'all' | 'open' | 'done'>('all');
@@ -86,25 +89,38 @@ export const NotesInspectorDrawer: React.FC<NotesInspectorDrawerProps> = ({
       className="w-full shrink-0 flex flex-col min-h-0"
       style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.text }}
     >
-      <div className="grid grid-cols-5 border-b shrink-0" style={{ borderColor: theme.border }}>
-        {tabs.map((t) => (
+      <div className="flex items-stretch border-b shrink-0" style={{ borderColor: theme.border }}>
+        <div className="grid grid-cols-5 flex-1 min-w-0">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className="py-2 px-1 flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer border-b-2"
+              style={{
+                borderColor: tab === t.id ? theme.accent : 'transparent',
+                color: tab === t.id ? theme.accent : theme.muted,
+              }}
+            >
+              {t.icon}
+              <span>
+                {t.label}
+                {t.count > 0 ? ` (${t.count})` : ''}
+              </span>
+            </button>
+          ))}
+        </div>
+        {onClose && (
           <button
-            key={t.id}
             type="button"
-            onClick={() => setTab(t.id)}
-            className="py-2 px-1 flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer border-b-2"
-            style={{
-              borderColor: tab === t.id ? theme.accent : 'transparent',
-              color: tab === t.id ? theme.accent : theme.muted,
-            }}
+            onClick={onClose}
+            title="Masquer l'inspecteur"
+            className="px-2 hover:bg-white/10 cursor-pointer shrink-0 border-l"
+            style={{ borderColor: theme.border, color: theme.muted }}
           >
-            {t.icon}
-            <span>
-              {t.label}
-              {t.count > 0 ? ` (${t.count})` : ''}
-            </span>
+            <X className="w-3.5 h-3.5" />
           </button>
-        ))}
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3 text-xs">
