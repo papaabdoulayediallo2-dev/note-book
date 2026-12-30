@@ -3161,8 +3161,6 @@ pub fn render_office_file_to_pdf_data_url(
     };
     let key = format!("v4_{notes_tag}_{doc_hash:x}");
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
-    let alt_slides_pdf = cache_dir.join(format!("v4_n0_{doc_hash:x}.pdf"));
-    let alt_notes_pdf = cache_dir.join(format!("v4_n1_{doc_hash:x}.pdf"));
 
     static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _com_guard = OFFICE_COM_LOCK.lock().ok();
@@ -3183,6 +3181,8 @@ pub fn render_office_file_to_pdf_data_url(
         //    Direct PowerShell COM enum ints avoid slow inline C# JIT compilation and export both slides + notes in one session.
         #[cfg(target_os = "windows")]
         {
+            let alt_slides_pdf = cache_dir.join(format!("v4_n0_{doc_hash:x}.pdf"));
+            let alt_notes_pdf = cache_dir.join(format!("v4_n1_{doc_hash:x}.pdf"));
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
@@ -3376,14 +3376,19 @@ try {{
                         &work_src.to_string_lossy(),
                     ])
                     .output();
-                if let Ok(o) = out
-                    && o.status.success()
-                {
-                    let produced = cache_dir.join(format!("{out_stem}.pdf"));
-                    if produced.is_file() {
-                        let _ = fs::rename(&produced, &cached_pdf);
-                        converted = cached_pdf.is_file();
-                        break;
+                if let Ok(o) = out {
+                    if o.status.success() {
+                        let produced = cache_dir.join(format!("{out_stem}.pdf"));
+                        if produced.is_file() {
+                            let _ = fs::rename(&produced, &cached_pdf);
+                            converted = cached_pdf.is_file();
+                            break;
+                        }
+                    } else {
+                        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                        if !err.is_empty() {
+                            diagnostics.push(format!("LibreOffice: {err}"));
+                        }
                     }
                 }
             }
