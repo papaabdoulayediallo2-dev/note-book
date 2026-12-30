@@ -12,7 +12,6 @@ import {
   Command,
   CopyPlus,
   Download,
-  ExternalLink,
   Eye,
   FileEdit,
   FilePlus2,
@@ -1142,38 +1141,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
             </button>
-
-            {/* Detach Buttons: STRICTLY HIDDEN in detached windows */}
-            {!isDetached && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    notesApi
-                      .openDetachedWindow(activeNote.id, `${activeNote.title} — Notes Pro`)
-                      .catch((e) => notify(String(e)))
-                  }
-                  className="px-2 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-                  style={{ borderColor: theme.border, color: theme.accent }}
-                  title="Ouvrir cette note dans sa propre fenêtre détachée"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" /> Détacher
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    notesApi
-                      .openDetachedWindow(null, 'Notes Pro & Wiki — Cryptinel Studio')
-                      .catch((e) => notify(String(e)))
-                  }
-                  className="p-1.5 rounded-lg border cursor-pointer hover:opacity-85"
-                  style={{ borderColor: theme.border, color: theme.text }}
-                  title="Détacher tout l'atelier Notes Pro"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
 
             {/* More Actions Dropdown */}
             <div className="relative">
@@ -2452,7 +2419,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           }}
           onNotify={(msg) => {
             notify(msg);
-            notesApi.sendDesktopNotification('Cryptinel Notes Pro', msg).catch(() => {});
+            notesApi.sendDesktopNotification('Note-Book', msg).catch(() => {});
           }}
           onSelectNote={(n) => {
             void selectNote(n);
