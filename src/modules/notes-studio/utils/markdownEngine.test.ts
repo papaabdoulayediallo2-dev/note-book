@@ -762,7 +762,7 @@ test('Extended LaTeX symbols catalog (340+), Transclusion, Smart Tables & Wiki f
     'NoteVoiceMemoModal',
     'NoteFlashcardsModal',
     'VaultMaintenanceModal',
-    'openTabIds',
+    'workspaceTabs',
     'vaultLockedOverlay',
     'showBackupZipModal',
   ]) {
@@ -1039,5 +1039,52 @@ test('External .md folder vault, Notion/Obsidian frontmatter & bulk import + Git
   ]) {
     assert.ok(webStoreSrc.includes(`case '${cmd}'`), `Missing web fallback for ${cmd}`);
   }
+});
+
+test('VS Code multi-tab split workspace, folder file explorer & native PDF/Office doc viewer are wired', () => {
+  const cmdsRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/commands/notes_studio.rs'), 'utf8');
+  const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
+  const webStoreSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/api/webStore.ts'), 'utf8');
+
+  for (const cmd of [
+    'notes_list_mounted_folders',
+    'notes_mount_external_folder',
+    'notes_unmount_external_folder',
+    'notes_read_external_doc',
+    'notes_save_external_text_file',
+  ]) {
+    assert.ok(cmdsRs.includes(`fn ${cmd}(`), `Rust command missing: ${cmd}`);
+    assert.ok(libRs.includes(cmd), `lib.rs handler registration missing: ${cmd}`);
+    assert.ok(webStoreSrc.includes(`case '${cmd}'`), `webStore fallback missing: ${cmd}`);
+  }
+
+  const viewerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NativeDocViewer.tsx'),
+    'utf8',
+  );
+  assert.ok(viewerSrc.includes('pdf_pages') && viewerSrc.includes('docx_blocks'));
+  assert.ok(viewerSrc.includes('pptx_slides') && viewerSrc.includes('sheets'));
+  assert.ok(viewerSrc.includes('onInsertMarkdownIntoNote'));
+
+  const resizerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/PaneResizer.tsx'),
+    'utf8',
+  );
+  assert.ok(resizerSrc.includes("'vertical' | 'horizontal'") && resizerSrc.includes('cursor-row-resize'));
+
+  const sidebarSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSidebar.tsx'),
+    'utf8',
+  );
+  assert.ok(sidebarSrc.includes('folderNotes') && sidebarSrc.includes('mountedFolders'));
+  assert.ok(sidebarSrc.includes('Docs externes') && sidebarSrc.includes('onOpenExternalDoc'));
+
+  const viewSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'),
+    'utf8',
+  );
+  assert.ok(viewSrc.includes('const [showList, setShowList] = useState(false)'));
+  assert.ok(viewSrc.includes('NativeDocViewer') && viewSrc.includes('paneSplitLayout'));
+  assert.ok(viewSrc.includes("'single'") && viewSrc.includes("'cols'") && viewSrc.includes("'rows'"));
 });
 

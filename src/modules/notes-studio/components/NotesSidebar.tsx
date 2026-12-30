@@ -5,22 +5,35 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Columns,
+  FileCode2,
   FileQuestion,
+  FileSpreadsheet,
+  FileText,
   FolderOpen,
   FolderPlus,
-  FolderTree,
   HardDriveDownload,
   FolderSync,
   Layers,
   Pencil,
   Pin,
   Plus,
+  Presentation,
+  RefreshCw,
   Settings,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
-import type { NoteFolder, NoteRecord, NotesSidebarSection, TagMeta } from '../types';
+import type {
+  MountedDirNode,
+  MountedFileItem,
+  MountedFolderTree,
+  NoteFolder,
+  NoteRecord,
+  NotesSidebarSection,
+  TagMeta,
+} from '../types';
 import type { TagTreeNode } from '../utils/markdownEngine';
 import { getTagGlyph, type NotesThemePreset } from '../utils/tagIconsCatalog';
 import { ItemContextMenu, type SidebarListContextTarget } from './ItemContextMenu';
@@ -63,6 +76,12 @@ interface NotesSidebarProps {
   onBackupZip: () => void;
   onOpenVaultSync?: () => void;
   externalMdMode?: boolean;
+  mountedFolders?: MountedFolderTree[];
+  activeDocPath?: string | null;
+  onMountExternalFolder?: () => void;
+  onRefreshMountedFolders?: () => void;
+  onUnmountExternalFolder?: (folderId: string) => void;
+  onOpenExternalDoc?: (file: MountedFileItem, openInSplit?: boolean) => void;
   onClose?: () => void;
 }
 
@@ -118,6 +137,12 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onBackupZip,
   onOpenVaultSync,
   externalMdMode = false,
+  mountedFolders = [],
+  activeDocPath = null,
+  onMountExternalFolder,
+  onRefreshMountedFolders,
+  onUnmountExternalFolder,
+  onOpenExternalDoc,
   onClose,
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -205,12 +230,95 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
     setCreatingFolderParentId(undefined);
   };
 
+  const notesInFolder = new Map<string, NoteRecord[]>();
+  const rootNotesUnfiled: NoteRecord[] = [];
+  for (const n of activeNotes) {
+    if (n.parent_id && activeIdsSet.has(n.parent_id) && n.parent_id !== n.id) {
+      continue;
+    }
+    if (!n.folder_id || !folderIdSet.has(n.folder_id)) {
+      rootNotesUnfiled.push(n);
+    } else {
+      const arr = notesInFolder.get(n.folder_id) ?? [];
+      arr.push(n);
+      notesInFolder.set(n.folder_id, arr);
+    }
+  }
+
+  const renderNoteItemRow = (n: NoteRecord, depth = 0): React.ReactNode => {
+    const kids = childrenByParent.get(n.id) ?? [];
+    const hasKids = kids.length > 0;
+    const isOpen = expanded[`pg_${n.id}`] ?? true;
+    const selected = n.id === activeNoteId;
+    return (
+      <div key={n.id}>
+        <div
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData('text/cryptinel-note-id', n.id);
+            e.dataTransfer.setData('text/plain', n.id);
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setContextMenu({ kind: 'note', x: e.clientX, y: e.clientY, note: n });
+          }}
+          className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer"
+          style={{
+            paddingLeft: `${6 + depth * 12}px`,
+            background: selected ? theme.accentSoft : 'transparent',
+            color: selected ? theme.accent : theme.text,
+          }}
+        >
+          {hasKids ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpanded((p) => ({ ...p, [`pg_${n.id}`]: !isOpen }));
+              }}
+              className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+            >
+              {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+            </button>
+          ) : (
+            <span className="w-3 shrink-0" />
+          )}
+          <button
+            type="button"
+            onClick={() => onSelectNote?.(n)}
+            className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            <span className="text-[11px] shrink-0">{n.icon || (n.is_locked ? '🔒' : '📄')}</span>
+            <span className="truncate">{n.title || 'Sans titre'}</span>
+          </button>
+          {onCreateSubpage && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCreateSubpage(n.id);
+              }}
+              title="Créer une sous-page imbriquée"
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer"
+              style={{ color: theme.accent }}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+        {hasKids && isOpen && kids.map((kid) => renderNoteItemRow(kid, depth + 1))}
+      </div>
+    );
+  };
+
   const renderFolderTree = (parentId: string, depth = 0): React.ReactNode => {
     const list = (foldersByParent.get(parentId) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
     if (list.length === 0 || depth > 6) return null;
     return list.map((f) => {
       const kids = foldersByParent.get(f.id) ?? [];
-      const hasKids = kids.length > 0;
+      const folderNotes = notesInFolder.get(f.id) ?? [];
       const isOpen = expanded[`fld_${f.id}`] ?? true;
       const isSelected = activeFolderId === f.id;
       const isDragOver = dragTargetFolder === f.id;
@@ -238,20 +346,17 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
               outline: isDragOver ? `1px dashed ${theme.accent}` : 'none',
             }}
           >
-            {hasKids ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpanded((p) => ({ ...p, [`fld_${f.id}`]: !isOpen }));
-                }}
-                className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
-              >
-                {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-              </button>
-            ) : (
-              <span className="w-3.5 shrink-0" />
-            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpanded((p) => ({ ...p, [`fld_${f.id}`]: !isOpen }));
+              }}
+              className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+              title={isOpen ? 'Replier le dossier' : 'Déplier le dossier'}
+            >
+              {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+            </button>
 
             {renamingFolderId === f.id ? (
               <input
@@ -275,6 +380,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setExpanded((p) => ({ ...p, [`fld_${f.id}`]: true }));
                   onSelectTag(null);
                   onSelectSection('all');
                   onSelectFolder?.(isSelected ? null : f.id);
@@ -294,6 +400,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      setExpanded((p) => ({ ...p, [`fld_${f.id}`]: true }));
                       void onCreateNoteInFolder(f.id);
                     }}
                     title="Nouvelle note dans ce dossier"
@@ -373,76 +480,102 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             </div>
           )}
 
-          {hasKids && isOpen && renderFolderTree(f.id, depth + 1)}
+          {isOpen && (
+            <div>
+              {kids.length > 0 && renderFolderTree(f.id, depth + 1)}
+              {folderNotes.map((n) => renderNoteItemRow(n, depth + 1))}
+              {kids.length === 0 && folderNotes.length === 0 && (
+                <div className="text-[10px] opacity-45 py-0.5" style={{ paddingLeft: `${22 + depth * 12}px` }}>
+                  Dossier vide
+                </div>
+              )}
+            </div>
+          )}
         </div>
       );
     });
   };
 
-  const renderPageTree = (parentId: string, depth = 0): React.ReactNode => {
-    const list = childrenByParent.get(parentId) ?? [];
-    if (list.length === 0 || depth > 8) return null;
-    return list.slice(0, depth === 0 ? 18 : 30).map((n) => {
-      const kids = childrenByParent.get(n.id) ?? [];
-      const hasKids = kids.length > 0;
-      const isOpen = expanded[`pg_${n.id}`] ?? true;
-      const selected = n.id === activeNoteId;
-      return (
-        <div key={n.id}>
-          <div
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setContextMenu({ kind: 'note', x: e.clientX, y: e.clientY, note: n });
-            }}
-            className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer"
-            style={{
-              paddingLeft: `${6 + depth * 12}px`,
-              background: selected ? theme.accentSoft : 'transparent',
-              color: selected ? theme.accent : theme.text,
-            }}
+  const renderExternalFileIcon = (kind: string) => {
+    switch (kind) {
+      case 'pdf':
+        return <FileText className="w-3.5 h-3.5 text-rose-400 shrink-0" />;
+      case 'word':
+        return <FileText className="w-3.5 h-3.5 text-blue-400 shrink-0" />;
+      case 'ppt':
+        return <Presentation className="w-3.5 h-3.5 text-orange-400 shrink-0" />;
+      case 'excel':
+        return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+      case 'code':
+      case 'markdown':
+        return <FileCode2 className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />;
+      default:
+        return <FileText className="w-3.5 h-3.5 opacity-70 shrink-0" />;
+    }
+  };
+
+  const renderMountedDirNode = (node: MountedDirNode, depth = 0): React.ReactNode => {
+    const key = `ext_${node.path}`;
+    const isOpen = expanded[key] ?? depth === 0;
+    return (
+      <div key={node.path}>
+        {depth > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpanded((p) => ({ ...p, [key]: !isOpen }))}
+            className="w-full flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer hover:bg-white/5 text-left"
+            style={{ paddingLeft: `${6 + depth * 11}px`, color: theme.text }}
           >
-            {hasKids ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpanded((p) => ({ ...p, [`pg_${n.id}`]: !isOpen }));
-                }}
-                className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
-              >
-                {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-              </button>
-            ) : (
-              <span className="w-3.5 shrink-0" />
-            )}
-            <button
-              type="button"
-              onClick={() => onSelectNote?.(n)}
-              className="flex items-center gap-1 flex-1 min-w-0 text-left cursor-pointer"
-            >
-              <span className="text-[11px] shrink-0">{n.icon || '📄'}</span>
-              <span className="truncate">{n.title || 'Sans titre'}</span>
-            </button>
-            {onCreateSubpage && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCreateSubpage(n.id);
-                }}
-                title="Créer une sous-page imbriquée"
-                className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer"
-                style={{ color: theme.accent }}
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-            )}
+            {isOpen ? <ChevronDown className="w-3 h-3 opacity-60 shrink-0" /> : <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />}
+            <span className="text-xs shrink-0">📁</span>
+            <span className="truncate font-medium">{node.name}</span>
+          </button>
+        )}
+        {isOpen && (
+          <div>
+            {node.dirs.map((d) => renderMountedDirNode(d, depth + 1))}
+            {node.files.map((f) => {
+              const isSelected = activeDocPath === f.path;
+              return (
+                <div
+                  key={f.path}
+                  className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer hover:bg-white/5"
+                  style={{
+                    paddingLeft: `${(depth > 0 ? 18 : 10) + depth * 11}px`,
+                    background: isSelected ? theme.accentSoft : 'transparent',
+                    color: isSelected ? theme.accent : theme.text,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenExternalDoc?.(f, false)}
+                    className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+                    title={`${f.name} — Cliquer pour ouvrir`}
+                  >
+                    {renderExternalFileIcon(f.kind)}
+                    <span className="truncate">{f.name}</span>
+                  </button>
+                  {onOpenExternalDoc && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenExternalDoc(f, true);
+                      }}
+                      title="Ouvrir à côté en Split (VS Code)"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                      style={{ color: theme.accent }}
+                    >
+                      <Columns className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
-          {hasKids && isOpen && renderPageTree(n.id, depth + 1)}
-        </div>
-      );
-    });
+        )}
+      </div>
+    );
   };
 
   const renderTreeNodes = (nodes: TagTreeNode[], depth = 0): React.ReactNode =>
@@ -689,15 +822,16 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
 
             <div className="space-y-0.5">
               {renderFolderTree('__root__')}
-              {folders.length > 0 && (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragTargetFolder('__unfiled__');
+                }}
+                onDragLeave={() => setDragTargetFolder((cur) => (cur === '__unfiled__' ? null : cur))}
+                onDrop={(e) => { void handleDropNoteToFolder(e, null); }}
+              >
                 <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragTargetFolder('__unfiled__');
-                  }}
-                  onDragLeave={() => setDragTargetFolder((cur) => (cur === '__unfiled__' ? null : cur))}
-                  onDrop={(e) => { void handleDropNoteToFolder(e, null); }}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-xs cursor-pointer"
                   style={{
                     background:
                       dragTargetFolder === '__unfiled__' || activeFolderId === '__unfiled__'
@@ -705,36 +839,124 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                         : 'transparent',
                     color: activeFolderId === '__unfiled__' ? theme.accent : theme.muted,
                   }}
-                  onClick={() => {
-                    onSelectTag(null);
-                    onSelectSection('all');
-                    onSelectFolder(activeFolderId === '__unfiled__' ? null : '__unfiled__');
-                  }}
                 >
-                  <span className="text-xs">📂</span>
-                  <span className="truncate flex-1">Sans dossier</span>
-                  <span className="text-[10px] opacity-60">{unfiledCount}</span>
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((p) => ({ ...p, __unfiled__: !(p.__unfiled__ ?? true) }))}
+                    className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                  >
+                    {(expanded.__unfiled__ ?? true) ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTag(null);
+                      onSelectSection('all');
+                      onSelectFolder(activeFolderId === '__unfiled__' ? null : '__unfiled__');
+                    }}
+                    className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <span className="text-xs">📂</span>
+                    <span className="truncate flex-1">{folders.length > 0 ? 'Notes racine' : 'Toutes les notes'}</span>
+                    <span className="text-[10px] opacity-60">{rootNotesUnfiled.length}</span>
+                  </button>
                 </div>
-              )}
-              {folders.length === 0 && creatingFolderParentId === undefined && (
-                <div className="px-2 text-[11px] opacity-60">
-                  Cliquez sur + pour classer vos cours.
-                </div>
-              )}
+                {(expanded.__unfiled__ ?? true) && (
+                  <div className="space-y-0.5">
+                    {rootNotesUnfiled.map((n) => renderNoteItemRow(n, 1))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
 
-        {/* Infinite Nested Pages Hierarchy */}
-        {onSelectNote && (
+        {/* Dossiers externes (PDF, Word, PowerPoint, Excel, Code...) */}
+        {onMountExternalFolder && (
           <div>
-            <div className="px-2 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider" style={{ color: theme.muted }}>
-              <span className="inline-flex items-center gap-1">
-                <FolderTree className="w-3 h-3" /> Pages imbriquées
+            <div
+              className="px-2 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: theme.muted }}
+            >
+              <span className="inline-flex items-center gap-1 truncate">
+                <FileText className="w-3 h-3 shrink-0" /> Docs externes ({mountedFolders.length})
               </span>
-              <span>{activeNotes.length}</span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                {mountedFolders.length > 0 && onRefreshMountedFolders && (
+                  <button
+                    type="button"
+                    onClick={onRefreshMountedFolders}
+                    title="Actualiser les dossiers externes"
+                    className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                    style={{ color: theme.muted }}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onMountExternalFolder}
+                  title="Monter un dossier externe (PDF, Word .docx, PowerPoint .pptx, Excel .xlsx)"
+                  className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                  style={{ color: theme.accent }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <div className="space-y-0.5">{renderPageTree('__root__')}</div>
+
+            {mountedFolders.length === 0 ? (
+              <button
+                type="button"
+                onClick={onMountExternalFolder}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-dashed text-[11px] text-left cursor-pointer hover:bg-white/5 opacity-75 hover:opacity-100"
+                style={{ borderColor: theme.border, color: theme.muted }}
+              >
+                + Ajouter un dossier (PDF, Word, PPT, Excel)
+              </button>
+            ) : (
+              <div className="space-y-1">
+                {mountedFolders.map((mf) => {
+                  const key = `ext_root_${mf.id}`;
+                  const isOpen = expanded[key] ?? true;
+                  return (
+                    <div key={mf.id}>
+                      <div className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs hover:bg-white/5">
+                        <button
+                          type="button"
+                          onClick={() => setExpanded((p) => ({ ...p, [key]: !isOpen }))}
+                          className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                        >
+                          {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExpanded((p) => ({ ...p, [key]: !isOpen }))}
+                          className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+                          title={mf.path}
+                        >
+                          <span className="text-xs shrink-0">🗂️</span>
+                          <span className="truncate font-semibold" style={{ color: theme.heading }}>{mf.name}</span>
+                        </button>
+                        {onUnmountExternalFolder && (
+                          <button
+                            type="button"
+                            onClick={() => onUnmountExternalFolder(mf.id)}
+                            title="Retirer ce dossier externe"
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-rose-500/15 text-rose-400 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      {isOpen && (mf.exists ? renderMountedDirNode(mf.root, 0) : (
+                        <div className="pl-6 text-[10px] text-rose-400">Dossier introuvable</div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

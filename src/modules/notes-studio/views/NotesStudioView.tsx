@@ -15,6 +15,7 @@ import {
   Eye,
   FileEdit,
   FilePlus2,
+  FileText,
   FolderInput,
   FolderSync,
   GitBranch,
@@ -36,9 +37,12 @@ import {
   Pin,
   Plus,
   Presentation,
+  Rows2,
   Search,
   ShieldCheck,
   Smile,
+  Split,
+  Square,
   Target,
   Trash2,
   Unlock,
@@ -50,6 +54,7 @@ import { GlobalTasksModal } from '../components/GlobalTasksModal';
 import { ImageCropModal } from '../components/ImageCropModal';
 import { InfiniteCanvasModal, type InfiniteCanvasDoc } from '../components/InfiniteCanvasModal';
 import { KnowledgeGraphModal } from '../components/KnowledgeGraphModal';
+import { NativeDocViewer } from '../components/NativeDocViewer';
 import {
   NoteExportModal,
   NoteLockModal,
@@ -80,6 +85,8 @@ import { VaultMaintenanceModal } from '../components/VaultMaintenanceModal';
 import { VersionHistoryModal } from '../components/VersionHistoryModal';
 import type {
   BacklinkHit,
+  MountedFileItem,
+  MountedFolderTree,
   NoteAttachment,
   NoteComment,
   NoteRecord,
@@ -89,6 +96,7 @@ import type {
   NotesWorkspaceSnapshot,
   SketchStroke,
   TagMeta,
+  WorkspaceTab,
 } from '../types';
 import { renderNoteToJpgDataUrl } from '../utils/jpgExporter';
 import {
@@ -137,9 +145,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showSidebar, setShowSidebar] = useState(
     !isDetached || !initialNoteId || initialNoteId === 'main' || initialNoteId === 'active',
   );
-  const [showList, setShowList] = useState(
-    !isDetached || !initialNoteId || initialNoteId === 'main' || initialNoteId === 'active',
-  );
+  const [showList, setShowList] = useState(false);
   const [showInspector, setShowInspector] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 1420 : false,
   );
@@ -165,7 +171,13 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [goalDraft, setGoalDraft] = useState('500');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [mountedFolders, setMountedFolders] = useState<MountedFolderTree[]>([]);
+  const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>([]);
+  const [primaryTabId, setPrimaryTabId] = useState<string | null>(initialNoteId);
+  const [secondaryTabId, setSecondaryTabId] = useState<string | null>(null);
+  const [paneSplitLayout, setPaneSplitLayout] = useState<'single' | 'cols' | 'rows'>('single');
+  const [focusedPane, setFocusedPane] = useState<1 | 2>(1);
+  const [tabContextMenu, setTabContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const [listLimit, setListLimit] = useState(80);
   const [vaultLockedOverlay, setVaultLockedOverlay] = useState(false);
   const [showDatabaseModal, setShowDatabaseModal] = useState(false);
@@ -183,22 +195,31 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showCoverPicker, setShowCoverPicker] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
   const splitContainerRef = useRef<HTMLElement | null>(null);
+  const workspaceAreaRef = useRef<HTMLDivElement | null>(null);
   const [layoutSizes, setLayoutSizes] = useState<{
     sidebarWidth: number;
     listWidth: number;
     inspectorWidth: number;
     splitRatio: number;
+    workspaceSplitRatio: number;
   }>(() => {
-    const defaults = { sidebarWidth: 208, listWidth: 248, inspectorWidth: 240, splitRatio: 50 };
+    const defaults = {
+      sidebarWidth: 224,
+      listWidth: 248,
+      inspectorWidth: 240,
+      splitRatio: 50,
+      workspaceSplitRatio: 50,
+    };
     try {
       const raw = window.localStorage.getItem('notebook.layout.v1');
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<typeof defaults>;
         return {
-          sidebarWidth: Math.min(360, Math.max(160, Number(parsed.sidebarWidth) || 208)),
+          sidebarWidth: Math.min(380, Math.max(170, Number(parsed.sidebarWidth) || 224)),
           listWidth: Math.min(460, Math.max(185, Number(parsed.listWidth) || 248)),
           inspectorWidth: Math.min(420, Math.max(185, Number(parsed.inspectorWidth) || 240)),
           splitRatio: Math.min(78, Math.max(22, Number(parsed.splitRatio) || 50)),
+          workspaceSplitRatio: Math.min(80, Math.max(20, Number(parsed.workspaceSplitRatio) || 50)),
         };
       }
     } catch {
@@ -206,7 +227,15 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     }
     return defaults;
   });
-  const dragOriginRef = useRef({ sidebarWidth: 208, listWidth: 248, inspectorWidth: 240, splitRatio: 50, splitWidthPx: 800 });
+  const dragOriginRef = useRef({
+    sidebarWidth: 224,
+    listWidth: 248,
+    inspectorWidth: 240,
+    splitRatio: 50,
+    splitWidthPx: 800,
+    workspaceSplitRatio: 50,
+    workspaceSizePx: 900,
+  });
 
   useEffect(() => {
     try {
@@ -240,8 +269,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   };
 
   const refreshWorkspace = useCallback(async () => {
-    const snap = await notesApi.getWorkspace();
+    const [snap, mounted] = await Promise.all([
+      notesApi.getWorkspace(),
+      notesApi.listMountedFolders().catch(() => [] as MountedFolderTree[]),
+    ]);
     setSnapshot(snap);
+    setMountedFolders(mounted);
     return snap;
   }, []);
 
@@ -279,7 +312,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           null;
         if (target) {
           setSelectedId(target.id);
-          setOpenTabIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
+          setPrimaryTabId(target.id);
+          setWorkspaceTabs((prev) =>
+            prev.some((t) => t.id === target.id)
+              ? prev
+              : [...prev, { kind: 'note', id: target.id, noteId: target.id }],
+          );
           setDraftTitle(target.title);
           setDraftContent(target.is_locked ? '' : target.content);
           setHistory([target.id]);
@@ -387,7 +425,13 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     async (note: NoteRecord, pushHistory = true) => {
       await flushPendingSave();
       setSelectedId(note.id);
-      setOpenTabIds((prev) => (prev.includes(note.id) ? prev : [...prev, note.id].slice(-10)));
+      setPrimaryTabId(note.id);
+      setFocusedPane(1);
+      setWorkspaceTabs((prev) => {
+        if (prev.some((t) => t.id === note.id)) return prev;
+        const tab: WorkspaceTab = { kind: 'note', id: note.id, noteId: note.id };
+        return [...prev, tab].slice(-14);
+      });
       setDraftTitle(note.title);
       if (note.is_locked) {
         const cached = unlockedPlaintext[note.id];
@@ -598,7 +642,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     try {
       await notesApi.deletePermanently(note.id);
       if (selectedId === note.id) setSelectedId(null);
-      setOpenTabIds((prev) => prev.filter((id) => id !== note.id));
+      setWorkspaceTabs((prev) => prev.filter((t) => t.id !== note.id));
+      if (primaryTabId === note.id) setPrimaryTabId(null);
+      if (secondaryTabId === note.id) setSecondaryTabId(null);
       await refreshWorkspace();
       await refreshFilteredList(searchQuery, section, activeTag);
       notify('Note supprimée définitivement.');
@@ -721,27 +767,183 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     [triggerGlobalLock],
   );
 
-  const openTabs = useMemo(() => {
-    if (!snapshot) return [];
-    const byId = new Map(snapshot.notes.map((n) => [n.id, n]));
-    return openTabIds.map((id) => byId.get(id)).filter((n): n is NoteRecord => Boolean(n && !n.is_trashed));
-  }, [snapshot, openTabIds]);
+  const resolvedTabs = useMemo(() => {
+    const byId = new Map((snapshot?.notes ?? []).map((n) => [n.id, n]));
+    return workspaceTabs.filter((t) => {
+      if (t.kind === 'doc') return true;
+      const n = byId.get(t.noteId);
+      return Boolean(n && !n.is_trashed);
+    });
+  }, [snapshot?.notes, workspaceTabs]);
 
-  const closeTab = (id: string) => {
-    setOpenTabIds((prev) => {
-      const next = prev.filter((x) => x !== id);
-      if (selectedId === id) {
-        const fallbackId = next[next.length - 1] ?? null;
-        const target = fallbackId ? snapshot?.notes.find((n) => n.id === fallbackId) : null;
-        if (target) {
-          void selectNote(target, false);
+  const primaryTab = useMemo(
+    () => resolvedTabs.find((t) => t.id === primaryTabId) ?? null,
+    [resolvedTabs, primaryTabId],
+  );
+
+  const secondaryTab = useMemo(
+    () => resolvedTabs.find((t) => t.id === secondaryTabId) ?? null,
+    [resolvedTabs, secondaryTabId],
+  );
+
+  const activeDocPath = useMemo(() => {
+    const focusedTab = focusedPane === 2 ? secondaryTab : primaryTab;
+    if (focusedTab?.kind === 'doc') return focusedTab.path;
+    if (secondaryTab?.kind === 'doc') return secondaryTab.path;
+    if (primaryTab?.kind === 'doc') return primaryTab.path;
+    return null;
+  }, [focusedPane, primaryTab, secondaryTab]);
+
+  const openExternalDoc = useCallback(
+    (file: MountedFileItem, openInSplit = false) => {
+      const tabId = `doc::${file.path}`;
+      const tab: WorkspaceTab = {
+        kind: 'doc',
+        id: tabId,
+        path: file.path,
+        name: file.name,
+        ext: file.ext,
+        docKind: String(file.kind),
+      };
+      setWorkspaceTabs((prev) => (prev.some((t) => t.id === tabId) ? prev : [...prev, tab].slice(-14)));
+      if (openInSplit) {
+        setSecondaryTabId(tabId);
+        setPaneSplitLayout((cur) => (cur === 'single' ? 'cols' : cur));
+        setFocusedPane(2);
+        setPrimaryTabId((cur) => cur ?? selectedId ?? null);
+      } else if (paneSplitLayout !== 'single' && focusedPane === 2) {
+        setSecondaryTabId(tabId);
+      } else {
+        setPrimaryTabId(tabId);
+        setFocusedPane(1);
+      }
+    },
+    [paneSplitLayout, focusedPane, selectedId],
+  );
+
+  const openTabInSecondaryPane = useCallback(
+    (tabId: string) => {
+      setSecondaryTabId(tabId);
+      setPaneSplitLayout((cur) => (cur === 'single' ? 'cols' : cur));
+      setFocusedPane(2);
+      if (primaryTabId === tabId) {
+        const alt =
+          resolvedTabs.find((t) => t.id !== tabId && t.kind === 'note') ??
+          resolvedTabs.find((t) => t.id !== tabId) ??
+          null;
+        if (alt) setPrimaryTabId(alt.id);
+      }
+    },
+    [primaryTabId, resolvedTabs],
+  );
+
+  const activateSplitMode = useCallback(
+    (mode: 'single' | 'cols' | 'rows') => {
+      setPaneSplitLayout(mode);
+      if (mode !== 'single' && !secondaryTabId) {
+        const candidate =
+          resolvedTabs.find((t) => t.id !== primaryTabId) ??
+          null;
+        if (candidate) setSecondaryTabId(candidate.id);
+      }
+    },
+    [primaryTabId, resolvedTabs, secondaryTabId],
+  );
+
+  const closeTab = useCallback(
+    (tabId: string) => {
+      const remaining = resolvedTabs.filter((x) => x.id !== tabId);
+      setWorkspaceTabs((prev) => prev.filter((x) => x.id !== tabId));
+      if (primaryTabId === tabId) {
+        const fallback = remaining.find((t) => t.id !== secondaryTabId) ?? remaining[0] ?? null;
+        if (fallback?.kind === 'note') {
+          const target = snapshot?.notes.find((n) => n.id === fallback.noteId);
+          if (target) {
+            void selectNote(target, false);
+          } else {
+            setPrimaryTabId(null);
+          }
         } else {
-          setSelectedId(null);
+          setPrimaryTabId(fallback ? fallback.id : null);
         }
       }
-      return next;
-    });
+      if (secondaryTabId === tabId) {
+        const nextSec = remaining.find((t) => t.id !== primaryTabId)?.id ?? null;
+        setSecondaryTabId(nextSec);
+        if (!nextSec && paneSplitLayout !== 'single') {
+          setFocusedPane(1);
+        }
+      }
+    },
+    [paneSplitLayout, primaryTabId, resolvedTabs, secondaryTabId, selectNote, snapshot?.notes],
+  );
+
+  const closeOtherTabs = useCallback(
+    (keepId: string) => {
+      const kept = resolvedTabs.find((t) => t.id === keepId);
+      setWorkspaceTabs(kept ? [kept] : []);
+      setPrimaryTabId(keepId);
+      setSecondaryTabId(null);
+      setPaneSplitLayout('single');
+      setFocusedPane(1);
+      if (kept?.kind === 'note') {
+        const n = snapshot?.notes.find((item) => item.id === kept.noteId);
+        if (n) void selectNote(n, false);
+      }
+    },
+    [resolvedTabs, selectNote, snapshot?.notes],
+  );
+
+  const handleMountExternalFolder = async () => {
+    try {
+      const updated = await notesApi.mountExternalFolder();
+      if (!updated) return;
+      setMountedFolders(updated);
+      const last = updated[updated.length - 1];
+      notify(last ? `Dossier « ${last.name} » ajouté à l’explorateur.` : 'Dossiers externes mis à jour ✓');
+    } catch (e) {
+      notify(String(e));
+    }
   };
+
+  const handleRefreshMountedFolders = async () => {
+    try {
+      const mounted = await notesApi.listMountedFolders();
+      setMountedFolders(mounted);
+      notify('Dossiers externes actualisés ✓');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleUnmountExternalFolder = async (folderId: string) => {
+    try {
+      await notesApi.unmountExternalFolder(folderId);
+      await refreshWorkspace();
+      notify('Dossier externe retiré de l’explorateur.');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleInsertMarkdownFromDoc = useCallback(
+    (md: string) => {
+      if (!activeNote) {
+        notify('Ouvrez ou sélectionnez d’abord une note pour y insérer cet extrait.');
+        return;
+      }
+      if (activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
+        notify('La note active est protégée / en lecture seule.');
+        return;
+      }
+      const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
+      const next = `${draftContent}${sep}${md.trim()}\n`;
+      setDraftContent(next);
+      scheduleDraftSave(draftTitle, next);
+      notify(`Extrait inséré dans « ${activeNote.title || 'Sans titre'} » ✓`);
+    },
+    [activeNote, draftContent, draftTitle, scheduleDraftSave, unlockedPlaintext],
+  );
 
   const notionDatabases = useMemo<NotionDatabase[]>(() => {
     const raw = snapshot?.notion_databases;
@@ -1534,6 +1736,20 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             }}
             onOpenVaultSync={() => setVaultSyncTab('vault')}
             externalMdMode={Boolean(snapshot.external_md_mode)}
+            mountedFolders={mountedFolders}
+            activeDocPath={activeDocPath}
+            onMountExternalFolder={() => {
+              void handleMountExternalFolder();
+            }}
+            onRefreshMountedFolders={() => {
+              void handleRefreshMountedFolders();
+            }}
+            onUnmountExternalFolder={(fid) => {
+              void handleUnmountExternalFolder(fid);
+            }}
+            onOpenExternalDoc={(file, split) => {
+              openExternalDoc(file, Boolean(split));
+            }}
             onClose={() => setShowSidebar(false)}
           />
             </div>
@@ -1628,49 +1844,285 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           </>
         )}
 
-        {/* Editor + Multi-Note Tabs + Clean Reading Area */}
+        {/* VS Code Multi-Tab Strip + Split Panes Workspace */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {!zenMode && openTabs.length > 0 && (
+          {!zenMode && (resolvedTabs.length > 0 || paneSplitLayout !== 'single') && (
             <div
-              className="flex items-center gap-1 px-2 py-1 border-b overflow-x-auto shrink-0"
+              className="flex items-center justify-between gap-2 px-2 py-1 border-b shrink-0"
               style={{ background: theme.sidebarBg, borderColor: theme.border }}
             >
-              {openTabs.map((t) => {
-                const active = t.id === selectedId;
-                return (
-                  <div
-                    key={t.id}
-                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg text-[11px] border shrink-0 max-w-[185px]"
-                    style={{
-                      background: active ? theme.appBg : 'transparent',
-                      borderColor: active ? theme.accent : theme.border,
-                      color: active ? theme.heading : theme.muted,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => { void selectNote(t); }}
-                      className="truncate font-medium cursor-pointer"
-                      title={t.title || 'Sans titre'}
-                    >
-                      {t.is_locked ? '🔒 ' : ''}{t.title || 'Sans titre'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
+              <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1">
+                {resolvedTabs.map((t) => {
+                  const isNote = t.kind === 'note';
+                  const noteObj = isNote ? snapshot.notes.find((n) => n.id === t.noteId) : undefined;
+                  const label = isNote ? (noteObj?.title || 'Sans titre') : t.name;
+                  const inPane1 = primaryTabId === t.id;
+                  const inPane2 = paneSplitLayout !== 'single' && secondaryTabId === t.id;
+                  const active = (focusedPane === 1 && inPane1) || (focusedPane === 2 && inPane2) || (paneSplitLayout === 'single' && inPane1);
+                  const badge =
+                    !isNote
+                      ? t.docKind === 'pdf'
+                        ? { text: 'PDF', color: '#f87171' }
+                        : t.docKind === 'word'
+                          ? { text: 'DOC', color: '#60a5fa' }
+                          : t.docKind === 'ppt'
+                            ? { text: 'PPT', color: '#fb923c' }
+                            : t.docKind === 'excel'
+                              ? { text: 'XLS', color: '#34d399' }
+                              : t.docKind === 'image'
+                                ? { text: 'IMG', color: '#c084fc' }
+                                : { text: (t.ext || 'DOC').toUpperCase().slice(0, 4), color: theme.accent }
+                      : null;
+
+                  return (
+                    <div
+                      key={t.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
                         e.stopPropagation();
-                        closeTab(t.id);
+                        setTabContextMenu({ tabId: t.id, x: e.clientX, y: e.clientY });
                       }}
-                      className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-70 hover:opacity-100"
-                      title="Fermer cet onglet"
+                      className="group inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-lg text-[11px] border shrink-0 max-w-[215px]"
+                      style={{
+                        background: active ? theme.appBg : (inPane1 || inPane2) ? theme.cardBg : 'transparent',
+                        borderColor: active ? theme.accent : (inPane1 || inPane2) ? theme.border : 'transparent',
+                        color: active ? theme.heading : theme.muted,
+                      }}
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                );
-              })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (paneSplitLayout !== 'single' && secondaryTabId === t.id && focusedPane === 2) {
+                            setFocusedPane(2);
+                            if (isNote && noteObj) void selectNote(noteObj);
+                            return;
+                          }
+                          if (paneSplitLayout !== 'single' && secondaryTabId === t.id && primaryTabId !== t.id) {
+                            setFocusedPane(2);
+                            return;
+                          }
+                          if (isNote && noteObj) {
+                            void selectNote(noteObj);
+                          } else if (paneSplitLayout !== 'single' && focusedPane === 2) {
+                            setSecondaryTabId(t.id);
+                          } else {
+                            setPrimaryTabId(t.id);
+                            setFocusedPane(1);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 truncate font-medium cursor-pointer"
+                        title={isNote ? label : t.path}
+                      >
+                        {badge ? (
+                          <span
+                            className="text-[9px] font-bold px-1 rounded shrink-0"
+                            style={{ background: `${badge.color}22`, color: badge.color }}
+                          >
+                            {badge.text}
+                          </span>
+                        ) : (
+                          <FileText className="w-3 h-3 shrink-0 opacity-75" />
+                        )}
+                        <span className="truncate">{noteObj?.is_locked ? '🔒 ' : ''}{label}</span>
+                      </button>
+
+                      {paneSplitLayout !== 'single' && (inPane1 || inPane2) && (
+                        <span
+                          className="text-[9px] px-1 rounded font-bold shrink-0"
+                          style={{ background: theme.accentSoft, color: theme.accent }}
+                          title={inPane1 && inPane2 ? 'Ouvert dans Volet 1 & 2' : inPane1 ? 'Volet 1' : 'Volet 2'}
+                        >
+                          {inPane1 && inPane2 ? '1·2' : inPane1 ? '1' : '2'}
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openTabInSecondaryPane(t.id);
+                        }}
+                        className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-0 group-hover:opacity-80 hover:!opacity-100 shrink-0"
+                        title="Ouvrir côte à côte dans le Volet 2"
+                      >
+                        <Columns className="w-2.5 h-2.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeTab(t.id);
+                        }}
+                        className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-65 hover:opacity-100 shrink-0"
+                        title="Fermer cet onglet"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* VS Code Split Layout Switcher */}
+              <div
+                className="inline-flex items-center rounded-lg border p-0.5 shrink-0"
+                style={{ borderColor: theme.border, background: theme.appBg }}
+              >
+                <button
+                  type="button"
+                  onClick={() => activateSplitMode('single')}
+                  className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    background: paneSplitLayout === 'single' ? theme.accentSoft : 'transparent',
+                    color: paneSplitLayout === 'single' ? theme.accent : theme.muted,
+                  }}
+                  title="1 seul volet"
+                >
+                  <Square className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => activateSplitMode('cols')}
+                  className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    background: paneSplitLayout === 'cols' ? theme.accentSoft : 'transparent',
+                    color: paneSplitLayout === 'cols' ? theme.accent : theme.muted,
+                  }}
+                  title="Split horizontal (côte à côte : Note + PDF/PPT/Excel)"
+                >
+                  <Columns className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => activateSplitMode('rows')}
+                  className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    background: paneSplitLayout === 'rows' ? theme.accentSoft : 'transparent',
+                    color: paneSplitLayout === 'rows' ? theme.accent : theme.muted,
+                  }}
+                  title="Split vertical (haut / bas)"
+                >
+                  <Rows2 className="w-3 h-3" />
+                </button>
+              </div>
             </div>
           )}
+
+          {tabContextMenu && (
+            <div
+              className="fixed inset-0 z-50"
+              onClick={() => setTabContextMenu(null)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setTabContextMenu(null);
+              }}
+            >
+              <div
+                className="fixed w-52 rounded-xl border shadow-2xl p-1 text-xs space-y-0.5"
+                style={{
+                  left: Math.min(tabContextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1000) - 220),
+                  top: Math.min(tabContextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 700) - 160),
+                  background: theme.cardBg,
+                  borderColor: theme.border,
+                  color: theme.text,
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tab = resolvedTabs.find((x) => x.id === tabContextMenu.tabId);
+                    setTabContextMenu(null);
+                    if (!tab) return;
+                    if (tab.kind === 'note') {
+                      const n = snapshot.notes.find((item) => item.id === tab.noteId);
+                      if (n) void selectNote(n);
+                    } else {
+                      setPrimaryTabId(tab.id);
+                      setFocusedPane(1);
+                    }
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer flex items-center gap-2"
+                >
+                  <Square className="w-3.5 h-3.5 opacity-70" /> Ouvrir dans le Volet 1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openTabInSecondaryPane(tabContextMenu.tabId);
+                    setTabContextMenu(null);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer flex items-center gap-2"
+                >
+                  <Split className="w-3.5 h-3.5 opacity-70" /> Ouvrir côte à côte (Volet 2)
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: theme.border }} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeTab(tabContextMenu.tabId);
+                    setTabContextMenu(null);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                >
+                  Fermer l’onglet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeOtherTabs(tabContextMenu.tabId);
+                    setTabContextMenu(null);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                >
+                  Fermer les autres onglets
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div
+            ref={workspaceAreaRef}
+            className={`flex-1 min-w-0 min-h-0 flex overflow-hidden ${paneSplitLayout === 'rows' ? 'flex-col' : 'flex-row'}`}
+          >
+            {/* Volet 1 (Primary Pane: Note Workspace or External Doc) */}
+            <div
+              onMouseDown={() => setFocusedPane(1)}
+              className={`min-w-0 min-h-0 flex flex-col overflow-hidden ${paneSplitLayout === 'single' ? 'flex-1' : 'shrink-0'}`}
+              style={
+                paneSplitLayout === 'cols'
+                  ? { width: `${layoutSizes.workspaceSplitRatio}%` }
+                  : paneSplitLayout === 'rows'
+                    ? { height: `${layoutSizes.workspaceSplitRatio}%` }
+                    : undefined
+              }
+            >
+              {primaryTab?.kind === 'doc' ? (
+                <NativeDocViewer
+                  path={primaryTab.path}
+                  name={primaryTab.name}
+                  theme={theme}
+                  hasActiveNote={Boolean(activeNote)}
+                  isFocusedPane={focusedPane === 1}
+                  onFocusPane={() => setFocusedPane(1)}
+                  onOpenSideBySide={() => {
+                    const docId = primaryTab.id;
+                    setSecondaryTabId(docId);
+                    setPaneSplitLayout((cur) => (cur === 'single' ? 'cols' : cur));
+                    setFocusedPane(2);
+                    if (activeNote) {
+                      setPrimaryTabId(activeNote.id);
+                    } else {
+                      const alt = resolvedTabs.find((t) => t.kind === 'note');
+                      if (alt) setPrimaryTabId(alt.id);
+                    }
+                  }}
+                  onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
+                  onNotify={notify}
+                />
+              ) : (
+                <>
           {!zenMode && activeNote && (
             <div
               className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
@@ -2201,6 +2653,183 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             </>
           )}
         </main>
+                </>
+              )}
+            </div>
+
+            {/* Volet 2 (Split Pane: Native Doc Viewer or Secondary Note Reader) */}
+            {paneSplitLayout !== 'single' && (
+              <>
+                <PaneResizer
+                  theme={theme}
+                  orientation={paneSplitLayout === 'cols' ? 'vertical' : 'horizontal'}
+                  title="Glisser pour redimensionner les 2 volets (double-clic = 50/50)"
+                  onDragStart={() => {
+                    dragOriginRef.current.workspaceSplitRatio = layoutSizes.workspaceSplitRatio;
+                    const rect = workspaceAreaRef.current?.getBoundingClientRect();
+                    dragOriginRef.current.workspaceSizePx =
+                      paneSplitLayout === 'cols' ? rect?.width || 900 : rect?.height || 600;
+                  }}
+                  onDragDelta={(delta) => {
+                    const total = Math.max(320, dragOriginRef.current.workspaceSizePx);
+                    const nextPct = dragOriginRef.current.workspaceSplitRatio + (delta / total) * 100;
+                    setLayoutSizes((prev) => ({
+                      ...prev,
+                      workspaceSplitRatio: Math.round(Math.min(80, Math.max(20, nextPct)) * 10) / 10,
+                    }));
+                  }}
+                  onReset={() => setLayoutSizes((prev) => ({ ...prev, workspaceSplitRatio: 50 }))}
+                />
+
+                <div
+                  onMouseDown={() => setFocusedPane(2)}
+                  className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+                  style={{
+                    background: theme.appBg,
+                    boxShadow: focusedPane === 2 ? `inset 0 2px 0 ${theme.accent}` : undefined,
+                  }}
+                >
+                  {secondaryTab?.kind === 'doc' ? (
+                    <NativeDocViewer
+                      path={secondaryTab.path}
+                      name={secondaryTab.name}
+                      theme={theme}
+                      hasActiveNote={Boolean(activeNote)}
+                      isFocusedPane={focusedPane === 2}
+                      onFocusPane={() => setFocusedPane(2)}
+                      onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
+                      onNotify={notify}
+                    />
+                  ) : secondaryTab?.kind === 'note' ? (() => {
+                    const secNote = snapshot.notes.find((n) => n.id === secondaryTab.noteId);
+                    if (!secNote) {
+                      return (
+                        <div className="flex-1 flex items-center justify-center text-xs" style={{ color: theme.muted }}>
+                          Note introuvable dans ce volet.
+                        </div>
+                      );
+                    }
+                    const isSameAsActive = activeNote?.id === secNote.id;
+                    return (
+                      <div className="flex-1 min-h-0 flex flex-col overflow-hidden" style={{ background: theme.editorBg }}>
+                        <div
+                          className="px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] shrink-0"
+                          style={{ background: theme.sidebarBg, borderColor: theme.border }}
+                        >
+                          <span className="font-semibold truncate" style={{ color: theme.heading }}>
+                            📝 {secNote.title || 'Sans titre'} {isSameAsActive ? '(synchro en direct)' : '(lecture côte à côte)'}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!isSameAsActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void selectNote(secNote);
+                                }}
+                                className="px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer hover:opacity-85"
+                                style={{ borderColor: theme.border, color: theme.accent }}
+                              >
+                                Éditer dans Volet 1
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => activateSplitMode('single')}
+                              className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                              style={{ color: theme.muted }}
+                              title="Fermer ce volet"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex-1 min-h-0 overflow-y-auto">
+                          <NoteMarkdownRenderer
+                            note={secNote}
+                            content={isSameAsActive ? draftContent : secNote.is_locked ? (unlockedPlaintext[secNote.id]?.text ?? '') : secNote.content}
+                            allNotes={snapshot.notes}
+                            syncedBlocks={snapshot.synced_blocks}
+                            notionDatabases={notionDatabases}
+                            theme={theme}
+                            config={snapshot.config}
+                            attachmentUrls={attachmentUrls}
+                            onToggleTask={isSameAsActive ? handleToggleTask : () => {}}
+                            onRunActionButton={handleRunActionButton}
+                            onSaveDatabases={async (nextDbs) => {
+                              await notesApi.saveNotionDatabases(nextDbs);
+                              await refreshWorkspace();
+                            }}
+                            onSortTableColumn={() => {}}
+                            onUpdateImageLayout={() => {}}
+                            onClickWikiLink={handleClickWikiLink}
+                            onClickTag={(t) => setActiveTag(t)}
+                            onCopyCode={(code) => notesApi.copyText(code).then(() => notify('Code copié !'))}
+                            onLoadAttachmentPreview={async (att) => {
+                              try {
+                                const url = await notesApi.readAttachmentDataUrl(secNote.id, att.id);
+                                setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
+                              } catch (e) {
+                                notify(String(e));
+                              }
+                            }}
+                            onOpenAttachmentOs={(att) => {
+                              notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
+                            }}
+                            onRunOcr={async () => {}}
+                            onRemoveAttachment={async () => {}}
+                            onCropAttachment={async () => {}}
+                            onEditSketch={() => {}}
+                            onRequestUnlock={() => setLockModalMode('unlock')}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })() : (
+                    <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+                      <Split className="w-8 h-8 opacity-40" style={{ color: theme.accent }} />
+                      <div className="text-xs font-semibold" style={{ color: theme.heading }}>
+                        Volet 2 prêt (Split VS Code)
+                      </div>
+                      <p className="text-[11px] max-w-xs" style={{ color: theme.muted }}>
+                        Cliquez sur l’icône <strong style={{ color: theme.accent }}>◫</strong> d’un PDF, PowerPoint, Word, Excel ou onglet dans l’explorateur de gauche pour l’afficher ici.
+                      </p>
+                      {resolvedTabs.filter((t) => t.id !== primaryTabId).length > 0 && (
+                        <div className="flex flex-wrap justify-center gap-1.5 max-w-sm">
+                          {resolvedTabs
+                            .filter((t) => t.id !== primaryTabId)
+                            .map((t) => {
+                              const lbl =
+                                t.kind === 'doc'
+                                  ? t.name
+                                  : snapshot.notes.find((n) => n.id === t.noteId)?.title || 'Sans titre';
+                              return (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => setSecondaryTabId(t.id)}
+                                  className="px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer hover:opacity-85"
+                                  style={{ borderColor: theme.border, background: theme.cardBg, color: theme.text }}
+                                >
+                                  {lbl}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => activateSplitMode('single')}
+                        className="mt-1 px-3 py-1 rounded-lg border text-[11px] cursor-pointer"
+                        style={{ borderColor: theme.border, color: theme.muted }}
+                      >
+                        Fermer le 2e volet
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {!zenMode && showInspector && activeNote && (

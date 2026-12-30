@@ -121,25 +121,10 @@ export async function pickBrowserDirectoryFiles(): Promise<{ rootName: string; e
   });
 }
 
-export async function pickBrowserZipEntries(): Promise<{ rootName: string; entries: RawVaultEntry[] }> {
-  const file = await new Promise<File>((resolve, reject) => {
-    const inp = document.createElement('input');
-    inp.type = 'file';
-    inp.accept = '.zip';
-    inp.onchange = () => {
-      const f = inp.files?.[0];
-      if (!f) reject('Import ZIP annulé.');
-      else resolve(f);
-    };
-    inp.click();
-  });
-
-  const buf = new Uint8Array(await file.arrayBuffer());
+export async function parseZipFilesMapFromBuffer(buf: Uint8Array): Promise<Map<string, Uint8Array>> {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const decoder = new TextDecoder('utf-8');
-  const rootName = stripNotionHexSuffix(file.name.replace(/\.zip$/i, ''));
 
-  // Locate End of Central Directory (PK\x05\x06)
   let eocdOffset = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
     if (dv.getUint32(i, true) === 0x06054b50) {
@@ -153,7 +138,7 @@ export async function pickBrowserZipEntries(): Promise<{ rootName: string; entri
 
   const totalEntries = dv.getUint16(eocdOffset + 10, true);
   let cdOffset = dv.getUint32(eocdOffset + 16, true);
-  const entries: RawVaultEntry[] = [];
+  const out = new Map<string, Uint8Array>();
 
   for (let idx = 0; idx < totalEntries; idx++) {
     if (cdOffset + 46 > buf.length || dv.getUint32(cdOffset, true) !== 0x02014b50) break;
@@ -167,9 +152,6 @@ export async function pickBrowserZipEntries(): Promise<{ rootName: string; entri
     cdOffset += 46 + nameLen + extraLen + commentLen;
 
     if (!rawName || rawName.endsWith('/') || rawName.includes('..')) continue;
-    const parts = rawName.split('/').filter(Boolean);
-    if (parts.length === 0 || parts.some((p) => SKIP_DIRS.has(p.toLowerCase()))) continue;
-
     if (localHdrOffset + 30 > buf.length || dv.getUint32(localHdrOffset, true) !== 0x04034b50) continue;
     const lNameLen = dv.getUint16(localHdrOffset + 26, true);
     const lExtraLen = dv.getUint16(localHdrOffset + 28, true);
@@ -190,10 +172,52 @@ export async function pickBrowserZipEntries(): Promise<{ rootName: string; entri
       continue;
     }
 
+    out.set(rawName, uncompressed);
+  }
+  return out;
+}
+
+export async function pickBrowserZipEntries(): Promise<{ rootName: string; entries: RawVaultEntry[] }> {
+  const file = await new Promise<File>((resolve, reject) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.zip';
+    inp.onchange = () => {
+      const f = inp.files?.[0];
+      if (!f) reject('Import ZIP annulé.');
+      else resolve(f);
+    };
+    inp.click();
+  });
+
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const rootName = stripNotionHexSuffix(file.name.replace(/\.zip$/i, ''));
+  const fileMap = await parseZipFilesMapFromBuffer(buf);
+  const entries: RawVaultEntry[] = [];
+
+  for (const [rawName, bytes] of fileMap.entries()) {
+    const parts = rawName.split('/').filter(Boolean);
+    if (parts.length === 0 || parts.some((p) => SKIP_DIRS.has(p.toLowerCase()))) continue;
     const name = parts[parts.length - 1];
     const segments = [rootName, ...parts.slice(0, -1).map(stripNotionHexSuffix)];
-    entries.push({ segments, name, bytes: uncompressed });
+    entries.push({ segments, name, bytes });
   }
 
   return { rootName, entries };
 }
+
+export function classifyBrowserFileKind(ext: string): string {
+  const lc = ext.toLowerCase();
+  if (lc === 'pdf') return 'pdf';
+  if (['docx', 'doc', 'odt', 'rtf'].includes(lc)) return 'word';
+  if (['pptx', 'ppt', 'odp'].includes(lc)) return 'ppt';
+  if (['xlsx', 'xls', 'ods', 'csv', 'tsv'].includes(lc)) return 'excel';
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(lc)) return 'image';
+  if (['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(lc)) return 'video';
+  if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(lc)) return 'audio';
+  if (['md', 'markdown'].includes(lc)) return 'markdown';
+  if (['rs', 'ts', 'tsx', 'js', 'jsx', 'py', 'sql', 'json', 'yaml', 'yml', 'toml', 'html', 'htm', 'css', 'c', 'cpp', 'java', 'go', 'sh'].includes(lc)) return 'code';
+  if (['txt', 'log', 'ini', 'conf'].includes(lc)) return 'text';
+  return 'other';
+}
+

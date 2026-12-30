@@ -810,3 +810,55 @@ pub async fn notes_publish_github_gist(
         .publish_github_gist(note_id, description, is_public, token)
         .await
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_list_mounted_folders() -> Vec<crate::notes_studio::docs_viewer::MountedFolderTree> {
+    global_store().list_mounted_folders()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_mount_external_folder(
+    app: AppHandle,
+    folder_path: Option<String>,
+) -> Result<Vec<crate::notes_studio::docs_viewer::MountedFolderTree>, String> {
+    tokio::task::spawn_blocking(move || {
+        let chosen = if let Some(p) = folder_path.filter(|s| !s.trim().is_empty()) {
+            PathBuf::from(p)
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Ajouter un dossier externe (PDF, Word, PowerPoint, Excel...)")
+                .pick_folder()
+                .ok_or_else(|| "Sélection de dossier annulée".to_string())?
+        };
+        let trees = global_store().mount_external_folder(&chosen)?;
+        emit_notes_updated(&app);
+        Ok(trees)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_unmount_external_folder(
+    app: AppHandle,
+    folder_id: String,
+) -> Result<Vec<crate::notes_studio::docs_viewer::MountedFolderTree>, String> {
+    let trees = global_store().unmount_external_folder(&folder_id)?;
+    emit_notes_updated(&app);
+    Ok(trees)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_read_external_doc(
+    path: String,
+) -> Result<crate::notes_studio::docs_viewer::ExternalDocContent, String> {
+    tokio::task::spawn_blocking(move || crate::notes_studio::docs_viewer::read_external_document(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_save_external_text_file(path: String, content: String) -> Result<(), String> {
+    std::fs::write(&path, content.as_bytes())
+        .map_err(|e| format!("Enregistrement fichier impossible : {e}"))
+}

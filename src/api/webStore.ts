@@ -3,8 +3,12 @@ import type {
   BacklinkHit,
   BulkImportReport,
   CreateNoteInput,
+  DocxBlock,
+  ExternalDocContent,
   GistPublishResult,
   GitSyncStatus,
+  MountedDirNode,
+  MountedFolderTree,
   NoteAttachment,
   NoteFolder,
   NoteRecord,
@@ -13,7 +17,9 @@ import type {
   NotesWorkspaceSnapshot,
   NoteTemplate,
   PageMetaInput,
+  PptxSlideData,
   SaveNoteInput,
+  SheetData,
   SyncedBlockRecord,
   SyncOperationResult,
   TagMeta,
@@ -21,7 +27,9 @@ import type {
   VaultSyncConfig,
 } from '../modules/notes-studio/types';
 import {
+  classifyBrowserFileKind,
   parseFrontmatterAndBody,
+  parseZipFilesMapFromBuffer,
   pickBrowserDirectoryFiles,
   pickBrowserZipEntries,
   sanitizeFsName,
@@ -37,6 +45,173 @@ const SYNC_CONFIG_KEY = 'notebook.syncConfig.v1';
 // Optional browser File System Access handle when user opens a real local .md folder in Chrome/Edge
 let activeWebDirHandle: any = null;
 const webDiskPathMap = new Map<string, string>();
+
+interface BrowserMountedEntry {
+  tree: MountedFolderTree;
+  filesByPath: Map<string, Uint8Array>;
+}
+const browserMountedFolders: BrowserMountedEntry[] = [];
+
+function buildMountedTreeFromEntries(id: string, rootName: string, entries: RawVaultEntry[]): BrowserMountedEntry {
+  const basePath = `web-mounted://${id}`;
+  const filesByPath = new Map<string, Uint8Array>();
+  const dirMap = new Map<string, MountedDirNode>();
+  const root: MountedDirNode = { name: rootName, path: basePath, dirs: [], files: [] };
+  dirMap.set('', root);
+
+  const ensureDir = (segs: string[]): MountedDirNode => {
+    let key = '';
+    let cur = root;
+    for (const seg of segs) {
+      const nextKey = key ? `${key}/${seg}` : seg;
+      let existing = dirMap.get(nextKey);
+      if (!existing) {
+        existing = { name: seg, path: `${basePath}/${nextKey}`, dirs: [], files: [] };
+        dirMap.set(nextKey, existing);
+        cur.dirs.push(existing);
+      }
+      cur = existing;
+      key = nextKey;
+    }
+    return cur;
+  };
+
+  for (const e of entries) {
+    const cleanSegs = e.segments.length > 1 ? e.segments.slice(1) : [];
+    const parent = ensureDir(cleanSegs);
+    const fullPath = `${parent.path}/${e.name}`;
+    const ext = e.name.split('.').pop()?.toLowerCase() ?? '';
+    parent.files.push({
+      name: e.name,
+      path: fullPath,
+      ext,
+      kind: classifyBrowserFileKind(ext),
+      size_bytes: e.bytes.length,
+    });
+    filesByPath.set(fullPath, e.bytes);
+  }
+
+  return {
+    tree: {
+      id,
+      name: rootName,
+      path: basePath,
+      added_at: nowIso(),
+      exists: true,
+      root,
+    },
+    filesByPath,
+  };
+}
+
+async function decodeExternalDocWeb(path: string, bytes: Uint8Array): Promise<ExternalDocContent> {
+  const name = path.split('/').pop() || 'document';
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  const kind = classifyBrowserFileKind(ext);
+  const dec = new TextDecoder('utf-8');
+
+  if (ext === 'pdf') {
+    return {
+      path,
+      name,
+      ext,
+      kind,
+      size_bytes: bytes.length,
+      data_url: `data:application/pdf;base64,${bytesToB64(bytes)}`,
+      pdf_pages: [],
+    };
+  }
+  if (kind === 'image') {
+    const mime = ext === 'png' ? 'image/png' : ext === 'svg' ? 'image/svg+xml' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    return { path, name, ext, kind, size_bytes: bytes.length, data_url: `data:${mime};base64,${bytesToB64(bytes)}` };
+  }
+  if (kind === 'video' || kind === 'audio') {
+    const mime = kind === 'video' ? `video/${ext === 'mov' ? 'quicktime' : ext}` : `audio/${ext === 'mp3' ? 'mpeg' : ext}`;
+    return { path, name, ext, kind, size_bytes: bytes.length, data_url: `data:${mime};base64,${bytesToB64(bytes)}` };
+  }
+  if (ext === 'docx') {
+    const files = await parseZipFilesMapFromBuffer(bytes);
+    const xmlRaw = files.get('word/document.xml');
+    if (!xmlRaw) throw 'word/document.xml introuvable.';
+    const dom = new DOMParser().parseFromString(dec.decode(xmlRaw), 'application/xml');
+    const blocks: DocxBlock[] = [];
+    const paras = Array.from(dom.getElementsByTagName('w:p'));
+    for (const p of paras) {
+      const txt = Array.from(p.getElementsByTagName('w:t')).map((el) => el.textContent ?? '').join('').trim();
+      if (!txt) continue;
+      const styleEl = p.getElementsByTagName('w:pStyle')[0];
+      const val = (styleEl?.getAttribute('w:val') ?? '').toLowerCase();
+      if (val.includes('1') || val.includes('title')) blocks.push({ block_type: 'heading', level: 1, text: txt });
+      else if (val.includes('2')) blocks.push({ block_type: 'heading', level: 2, text: txt });
+      else if (val.includes('3')) blocks.push({ block_type: 'heading', level: 3, text: txt });
+      else blocks.push({ block_type: 'paragraph', text: txt });
+    }
+    return { path, name, ext, kind, size_bytes: bytes.length, docx_blocks: blocks };
+  }
+  if (ext === 'pptx') {
+    const files = await parseZipFilesMapFromBuffer(bytes);
+    const slideKeys = Array.from(files.keys())
+      .filter((k) => k.startsWith('ppt/slides/slide') && k.endsWith('.xml'))
+      .sort((a, b) => Number(a.match(/(\d+)/)?.[1] ?? 0) - Number(b.match(/(\d+)/)?.[1] ?? 0));
+    const slides: PptxSlideData[] = slideKeys.map((k, idx) => {
+      const dom = new DOMParser().parseFromString(dec.decode(files.get(k)!), 'application/xml');
+      const paras = Array.from(dom.getElementsByTagName('a:p'))
+        .map((p) => Array.from(p.getElementsByTagName('a:t')).map((t) => t.textContent ?? '').join('').trim())
+        .filter(Boolean);
+      return {
+        index: idx + 1,
+        title: paras[0] ?? `Diapositive ${idx + 1}`,
+        paragraphs: paras.slice(1),
+        notes: '',
+        images: [],
+      };
+    });
+    return { path, name, ext, kind, size_bytes: bytes.length, pptx_slides: slides };
+  }
+  if (ext === 'xlsx') {
+    const files = await parseZipFilesMapFromBuffer(bytes);
+    const sstRaw = files.get('xl/sharedStrings.xml');
+    const sst: string[] = [];
+    if (sstRaw) {
+      const sstDom = new DOMParser().parseFromString(dec.decode(sstRaw), 'application/xml');
+      for (const si of Array.from(sstDom.getElementsByTagName('si'))) {
+        sst.push(Array.from(si.getElementsByTagName('t')).map((t) => t.textContent ?? '').join(''));
+      }
+    }
+    const sheetKeys = Array.from(files.keys()).filter((k) => k.startsWith('xl/worksheets/sheet') && k.endsWith('.xml'));
+    const sheets: SheetData[] = sheetKeys.map((sk, idx) => {
+      const dom = new DOMParser().parseFromString(dec.decode(files.get(sk)!), 'application/xml');
+      const rows = Array.from(dom.getElementsByTagName('row')).slice(0, 250).map((r) =>
+        Array.from(r.getElementsByTagName('c')).map((c) => {
+          const t = c.getAttribute('t');
+          const v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+          if (t === 's') return sst[Number(v)] ?? '';
+          if (t === 'inlineStr') return c.getElementsByTagName('t')[0]?.textContent ?? '';
+          return v;
+        }),
+      );
+      return { name: `Feuille ${idx + 1}`, rows };
+    });
+    return { path, name, ext, kind, size_bytes: bytes.length, sheets };
+  }
+  if (ext === 'csv' || ext === 'tsv') {
+    const raw = dec.decode(bytes);
+    const delim = ext === 'tsv' ? '\t' : raw.includes(';') ? ';' : ',';
+    const rows = raw.split(/\r?\n/).slice(0, 300).map((l) => l.split(delim).map((c) => c.trim()));
+    return { path, name, ext, kind, size_bytes: bytes.length, text_content: raw, sheets: [{ name, rows }] };
+  }
+  if (['doc', 'ppt', 'xls', 'odt', 'odp', 'ods'].includes(ext)) {
+    return {
+      path,
+      name,
+      ext,
+      kind,
+      size_bytes: bytes.length,
+      warning: 'Format binaire hérité (.doc/.ppt/.xls) : utilisez .docx/.pptx/.xlsx/.pdf pour la lecture intégrée.',
+    };
+  }
+  return { path, name, ext, kind, size_bytes: bytes.length, text_content: dec.decode(bytes) };
+}
 
 const DEFAULT_WEB_SYNC_CONFIG: VaultSyncConfig = {
   git_remote_url: '',
@@ -1510,6 +1685,47 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
 
     case 'whisper_stop_and_transcribe':
       return { text: '', duration_ms: 0 } as T;
+
+    case 'notes_list_mounted_folders':
+      return browserMountedFolders.map((m) => m.tree) as T;
+
+    case 'notes_mount_external_folder': {
+      const picked = await pickBrowserDirectoryFiles();
+      const entry = buildMountedTreeFromEntries(genId('mnt'), picked.rootName, picked.entries);
+      browserMountedFolders.push(entry);
+      notifyWebUpdated();
+      return browserMountedFolders.map((m) => m.tree) as T;
+    }
+
+    case 'notes_unmount_external_folder': {
+      const idx = browserMountedFolders.findIndex((m) => m.tree.id === args.folder_id);
+      if (idx >= 0) browserMountedFolders.splice(idx, 1);
+      notifyWebUpdated();
+      return browserMountedFolders.map((m) => m.tree) as T;
+    }
+
+    case 'notes_read_external_doc': {
+      const targetPath = String(args.path || '');
+      for (const m of browserMountedFolders) {
+        const bytes = m.filesByPath.get(targetPath);
+        if (bytes) {
+          return (await decodeExternalDocWeb(targetPath, bytes)) as T;
+        }
+      }
+      throw 'Fichier introuvable dans les dossiers montés du navigateur.';
+    }
+
+    case 'notes_save_external_text_file': {
+      const targetPath = String(args.path || '');
+      const bytes = new TextEncoder().encode(String(args.content ?? ''));
+      for (const m of browserMountedFolders) {
+        if (m.filesByPath.has(targetPath)) {
+          m.filesByPath.set(targetPath, bytes);
+          return undefined as T;
+        }
+      }
+      throw 'Fichier introuvable.';
+    }
 
     case 'open_file_in_os':
     case 'reveal_in_explorer':

@@ -217,6 +217,81 @@ export interface GistPublishResult {
   is_public: boolean;
 }
 
+export type ExternalFileKind =
+  | 'pdf'
+  | 'word'
+  | 'ppt'
+  | 'excel'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'markdown'
+  | 'code'
+  | 'text'
+  | 'other';
+
+export interface MountedFileItem {
+  name: string;
+  path: string;
+  ext: string;
+  kind: ExternalFileKind | string;
+  size_bytes: number;
+}
+
+export interface MountedDirNode {
+  name: string;
+  path: string;
+  dirs: MountedDirNode[];
+  files: MountedFileItem[];
+}
+
+export interface MountedFolderTree {
+  id: string;
+  name: string;
+  path: string;
+  added_at: string;
+  exists: boolean;
+  root: MountedDirNode;
+}
+
+export type DocxBlock =
+  | { block_type: 'heading'; level: number; text: string }
+  | { block_type: 'paragraph'; text: string }
+  | { block_type: 'table'; rows: string[][] }
+  | { block_type: 'image'; name: string; data_url: string };
+
+export interface PptxSlideData {
+  index: number;
+  title: string;
+  paragraphs: string[];
+  notes: string;
+  images: string[];
+}
+
+export interface SheetData {
+  name: string;
+  rows: string[][];
+}
+
+export interface ExternalDocContent {
+  path: string;
+  name: string;
+  ext: string;
+  kind: ExternalFileKind | string;
+  size_bytes: number;
+  data_url?: string | null;
+  text_content?: string | null;
+  pdf_pages?: Array<[number, string]> | null;
+  docx_blocks?: DocxBlock[] | null;
+  pptx_slides?: PptxSlideData[] | null;
+  sheets?: SheetData[] | null;
+  warning?: string | null;
+}
+
+export type WorkspaceTab =
+  | { kind: 'note'; id: string; noteId: string }
+  | { kind: 'doc'; id: string; path: string; name: string; ext: string; docKind: string };
+
 export interface BacklinkHit {
   source_id: string;
   source_title: string;

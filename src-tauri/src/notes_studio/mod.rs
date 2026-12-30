@@ -2,6 +2,7 @@
 //! filtres avancés `@`, statistiques et persistance atomique hors-ligne.
 
 pub mod crypto;
+pub mod docs_viewer;
 pub mod export_import;
 pub mod interactive_export;
 pub mod math_mermaid_html;
@@ -285,12 +286,22 @@ fn default_json_array() -> serde_json::Value {
     serde_json::Value::Array(Vec::new())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MountedDocFolder {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub added_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct NotesStoreData {
     #[serde(default)]
     pub notes: Vec<NoteRecord>,
     #[serde(default)]
     pub folders: Vec<NoteFolder>,
+    #[serde(default)]
+    pub mounted_folders: Vec<MountedDocFolder>,
     #[serde(default)]
     pub tag_metas: HashMap<String, TagMeta>,
     #[serde(default)]
