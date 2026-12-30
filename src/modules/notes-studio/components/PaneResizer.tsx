@@ -31,6 +31,7 @@ export const PaneResizer: React.FC<PaneResizerProps> = ({
     const prevSelect = document.body.style.userSelect;
     document.body.style.cursor = isHoriz ? 'row-resize' : 'col-resize';
     document.body.style.userSelect = 'none';
+    document.body.classList.add('notes-resizing-active');
 
     const onMove = (ev: MouseEvent) => {
       onDragDelta((isHoriz ? ev.clientY : ev.clientX) - startCoord);
@@ -40,6 +41,7 @@ export const PaneResizer: React.FC<PaneResizerProps> = ({
       setDragging(false);
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevSelect;
+      document.body.classList.remove('notes-resizing-active');
       window.removeEventListener('mousemove', onMove, true);
       window.removeEventListener('mouseup', onUp, true);
       window.removeEventListener('blur', onUp);
@@ -51,38 +53,46 @@ export const PaneResizer: React.FC<PaneResizerProps> = ({
   };
 
   return (
-    <div
-      role="separator"
-      aria-orientation={isHoriz ? 'horizontal' : 'vertical'}
-      title={title}
-      onPointerDown={handlePointerDown}
-      onDoubleClick={(e) => {
-        e.preventDefault();
-        onReset?.();
-      }}
-      className={
-        isHoriz
-          ? 'h-[5px] w-full shrink-0 cursor-row-resize relative group flex items-center justify-center select-none z-10'
-          : 'w-[5px] h-full shrink-0 cursor-col-resize relative group flex items-center justify-center select-none z-10'
-      }
-      style={{
-        background: dragging ? theme.accentSoft : 'transparent',
-      }}
-    >
+    <>
+      {dragging && (
+        <div
+          className="fixed inset-0 z-[9999]"
+          style={{ cursor: isHoriz ? 'row-resize' : 'col-resize', background: 'transparent' }}
+        />
+      )}
       <div
-        className={isHoriz ? 'h-px w-full transition-colors' : 'w-px h-full transition-colors'}
-        style={{
-          background: dragging ? theme.accent : theme.border,
+        role="separator"
+        aria-orientation={isHoriz ? 'horizontal' : 'vertical'}
+        title={title}
+        onPointerDown={handlePointerDown}
+        onDoubleClick={(e) => {
+          e.preventDefault();
+          onReset?.();
         }}
-      />
-      <div
-        className={`${
-          isHoriz ? 'h-[3px] w-8' : 'w-[3px] h-8'
-        } rounded-full absolute transition-opacity ${
-          dragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-90'
-        }`}
-        style={{ background: theme.accent }}
-      />
-    </div>
+        className={
+          isHoriz
+            ? 'h-[6px] w-full shrink-0 cursor-row-resize relative group flex items-center justify-center select-none z-10'
+            : 'w-[6px] h-full shrink-0 cursor-col-resize relative group flex items-center justify-center select-none z-10'
+        }
+        style={{
+          background: dragging ? theme.accentSoft : 'transparent',
+        }}
+      >
+        <div
+          className={isHoriz ? 'h-px w-full transition-colors' : 'w-px h-full transition-colors'}
+          style={{
+            background: dragging ? theme.accent : theme.border,
+          }}
+        />
+        <div
+          className={`${
+            isHoriz ? 'h-[3px] w-8' : 'w-[3px] h-8'
+          } rounded-full absolute transition-opacity ${
+            dragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-90'
+          }`}
+          style={{ background: theme.accent }}
+        />
+      </div>
+    </>
   );
 };

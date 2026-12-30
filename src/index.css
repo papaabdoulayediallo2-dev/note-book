@@ -958,3 +958,10 @@
       0 1px 3px rgba(0, 0, 0, 0.06),
       inset 0 1px 0 rgba(255, 255, 255, 0.45);
   }
+
+  /* Prevent Chromium/WebView2 PDF & web iframes from stealing mouse events during split pane drag */
+  body.notes-resizing-active iframe,
+  body.notes-resizing-active embed,
+  body.notes-resizing-active object {
+    pointer-events: none !important;
+  }

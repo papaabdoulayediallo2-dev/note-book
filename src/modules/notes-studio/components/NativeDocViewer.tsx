@@ -251,7 +251,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
           {doc?.kind === 'pdf' && (
             <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
               <button
@@ -388,9 +388,9 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
         ) : doc?.kind === 'pdf' ? (
           pdfMode === 'embed' && pdfBlobUrl ? (
             <iframe
-              src={pdfBlobUrl}
+              src={`${pdfBlobUrl}#view=FitH&navpanes=0`}
               title={doc.name}
-              className="w-full flex-1 border-0 bg-zinc-900"
+              className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
             />
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">

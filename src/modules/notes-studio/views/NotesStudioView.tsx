@@ -197,8 +197,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         const parsed = JSON.parse(raw) as Partial<typeof defaults>;
         return {
           sidebarWidth: Math.min(380, Math.max(170, Number(parsed.sidebarWidth) || 224)),
-          splitRatio: Math.min(78, Math.max(22, Number(parsed.splitRatio) || 50)),
-          workspaceSplitRatio: Math.min(80, Math.max(20, Number(parsed.workspaceSplitRatio) || 50)),
+          splitRatio: Math.min(85, Math.max(15, Number(parsed.splitRatio) || 50)),
+          workspaceSplitRatio: Math.min(88, Math.max(12, Number(parsed.workspaceSplitRatio) || 50)),
         };
       }
     } catch {
@@ -2485,7 +2485,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     const nextPct = dragOriginRef.current.workspaceSplitRatio + (delta / total) * 100;
                     setLayoutSizes((prev) => ({
                       ...prev,
-                      workspaceSplitRatio: Math.round(Math.min(80, Math.max(20, nextPct)) * 10) / 10,
+                      workspaceSplitRatio: Math.round(Math.min(88, Math.max(12, nextPct)) * 10) / 10,
                     }));
                   }}
                   onReset={() => setLayoutSizes((prev) => ({ ...prev, workspaceSplitRatio: 50 }))}
