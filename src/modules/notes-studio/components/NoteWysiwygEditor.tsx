@@ -4,6 +4,8 @@ import {
   Brush,
   Camera,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Code,
   Code2,
   Heading1,
@@ -19,6 +21,7 @@ import {
   Redo2,
   ScanLine,
   Sigma,
+  SlidersHorizontal,
   Strikethrough,
   Table,
   Underline,
@@ -31,6 +34,7 @@ import {
   useNotesTextExpander,
   type PendingEditorSnippetForm,
 } from '../hooks/useNotesTextExpander';
+import { useEditorToolbarExpanded } from '../hooks/useNotesEditorToolbar';
 import {
   computeWindowResize,
   formatNoteImageMarkdown,
@@ -360,6 +364,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   const [pendingSnippetForm, setPendingSnippetForm] = useState<PendingEditorSnippetForm | null>(null);
   const [selectedImgEl, setSelectedImgEl] = useState<HTMLElement | null>(null);
   const savedWysiwygRangeRef = useRef<Range | null>(null);
+  const [toolbarExpanded, toggleToolbarExpanded] = useEditorToolbarExpanded();
 
   const {
     snippets,
@@ -997,6 +1002,8 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         <button type="button" onClick={() => exec('redo')} title="Rétablir (Ctrl+Y)" className="p-1 rounded-md hover:opacity-80 cursor-pointer">
           <Redo2 className="w-3.5 h-3.5" />
         </button>
+        {toolbarExpanded && (
+          <>
         <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
         <button type="button" onClick={() => exec('formatBlock', 'h1')} title="Titre H1" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Heading1 className="w-3.5 h-3.5" /></button>
@@ -1167,13 +1174,33 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         <button type="button" onClick={onOpenSketchPad} title="Dessiner un croquis" className="p-1 rounded-md cursor-pointer" style={{ color: theme.accent }}><Brush className="w-3.5 h-3.5" /></button>
         <button type="button" onClick={onOpenWebcam} title="Webcam" className="p-1 rounded-md cursor-pointer"><Camera className="w-3.5 h-3.5" /></button>
         <button type="button" onClick={onScanWia} title="Scanner WIA + OCR" className="p-1 rounded-md cursor-pointer"><ScanLine className="w-3.5 h-3.5" /></button>
+          </>
+        )}
 
-        <span
-          className="ml-auto text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap truncate max-w-full"
-          style={{ background: theme.accentSoft, color: theme.accent }}
-        >
-          Édition directe ({attachments.length} PJ)
-        </span>
+        <div className="ml-auto flex items-center gap-1.5 shrink-0 max-w-full">
+          <span
+            className="text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap truncate max-w-full"
+            style={{ background: theme.accentSoft, color: theme.accent }}
+          >
+            Édition directe ({attachments.length} PJ)
+          </span>
+          <button
+            type="button"
+            onClick={toggleToolbarExpanded}
+            data-editor-toolbar-toggle="wysiwyg"
+            title={toolbarExpanded ? 'Replier la barre de mise en forme' : 'Déplier tous les outils de mise en forme'}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
+            style={{
+              borderColor: toolbarExpanded ? theme.border : theme.accent,
+              background: toolbarExpanded ? theme.appBg : theme.accentSoft,
+              color: toolbarExpanded ? theme.muted : theme.accent,
+            }}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>{toolbarExpanded ? 'Replier' : 'Déplier outils'}</span>
+            {toolbarExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+        </div>
       </div>
 
       {/* Centered Bear Reading/Editing Canvas + Pinned Slash Menu */}

@@ -1205,3 +1205,31 @@ test('Alt+ArrowUp/ArrowDown moves lines cleanly and sidebar footer moved into Se
   assert.ok(settingsSrc.includes('Sauvegarde carnet (.zip)') && settingsSrc.includes('Coffre .md & Sync'));
 });
 
+test('Editor formatting toolbar is collapsible and header tools live in right drawer', () => {
+  const mdEditorSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'),
+    'utf8',
+  );
+  const directEditorSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteWysiwygEditor.tsx'),
+    'utf8',
+  );
+  assert.ok(mdEditorSrc.includes('useEditorToolbarExpanded') && mdEditorSrc.includes('Déplier outils'));
+  assert.ok(directEditorSrc.includes('useEditorToolbarExpanded') && directEditorSrc.includes('Déplier outils'));
+
+  const drawerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesRightToolsDrawer.tsx'),
+    'utf8',
+  );
+  for (const expected of ['Nouvelle note', 'Importer', 'Modèles', 'Graphe', 'Tâches', 'Kanban', 'Canvas', 'Coffre', 'Flashcards']) {
+    assert.ok(drawerSrc.includes(expected), `NotesRightToolsDrawer missing '${expected}'`);
+  }
+
+  const studioViewSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'),
+    'utf8',
+  );
+  assert.ok(studioViewSrc.includes('NotesRightToolsDrawer') && studioViewSrc.includes('data-right-tools-toggle="1"'));
+  assert.equal(studioViewSrc.includes('<FilePlus2'), false, 'Nouvelle note pill must live in right tools drawer rather than crowding top header');
+});
+

@@ -4,6 +4,8 @@ import {
   Brush,
   Camera,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Code,
   Code2,
   EyeOff,
@@ -25,6 +27,7 @@ import {
   ScanLine,
   Search,
   Sigma,
+  SlidersHorizontal,
   Strikethrough,
   Table,
   Underline,
@@ -39,6 +42,7 @@ import {
   useNotesTextExpander,
   type PendingEditorSnippetForm,
 } from '../hooks/useNotesTextExpander';
+import { useEditorToolbarExpanded } from '../hooks/useNotesEditorToolbar';
 import {
   appendMarkdownTableFormulaRow,
   duplicateMarkdownLines,
@@ -141,6 +145,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   const [cursorOffset, setCursorOffset] = useState(0);
   const [bearHideLocal, setBearHideLocal] = useState<boolean | null>(null);
   const [activeBearLine, setActiveBearLine] = useState<number>(0);
+  const [toolbarExpanded, toggleToolbarExpanded] = useEditorToolbarExpanded();
   const bearSmartHide = bearHideLocal ?? Boolean(config.bear_smart_hide);
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -786,9 +791,11 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           <Redo2 className="w-3.5 h-3.5" />
         </button>
 
-        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
+        {toolbarExpanded ? (
+          <>
+            <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
-        {tools.map((t) => (
+            {tools.map((t) => (
           <button
             key={t.label}
             type="button"
@@ -1025,24 +1032,59 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           <Zap className="w-3 h-3" />
           <span>Raccourcis</span>
         </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowFindReplace((s) => !s)}
+            title="Rechercher & Remplacer dans la note (Ctrl+F / Ctrl+H)"
+            className="p-1 rounded-md hover:opacity-85 cursor-pointer"
+            style={{
+              color: showFindReplace ? theme.accent : theme.text,
+              background: showFindReplace ? theme.accentSoft : 'transparent',
+            }}
+          >
+            <Search className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <div className="ml-auto flex items-center gap-1 shrink-0">
-          <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
-          <select
-            value={note.direction}
-            onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
-            className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
+          {toolbarExpanded && (
+            <>
+              <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
+              <select
+                value={note.direction}
+                onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
+                className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
+                style={{
+                  background: theme.appBg,
+                  borderColor: theme.border,
+                  color: theme.text,
+                }}
+                title="Sens d’écriture (LTR / RTL Arabe-Hébreu-Persan)"
+              >
+                <option value="auto">Auto</option>
+                <option value="ltr">LTR →</option>
+                <option value="rtl">RTL ←</option>
+              </select>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={toggleToolbarExpanded}
+            data-editor-toolbar-toggle="markdown"
+            title={toolbarExpanded ? 'Replier la barre de mise en forme' : 'Déplier tous les outils de mise en forme'}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
             style={{
-              background: theme.appBg,
-              borderColor: theme.border,
-              color: theme.text,
+              borderColor: toolbarExpanded ? theme.border : theme.accent,
+              background: toolbarExpanded ? theme.appBg : theme.accentSoft,
+              color: toolbarExpanded ? theme.muted : theme.accent,
             }}
-            title="Sens d’écriture (LTR / RTL Arabe-Hébreu-Persan)"
           >
-            <option value="auto">Auto</option>
-            <option value="ltr">LTR →</option>
-            <option value="rtl">RTL ←</option>
-          </select>
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>{toolbarExpanded ? 'Replier' : 'Déplier outils'}</span>
+            {toolbarExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
         </div>
       </div>
 

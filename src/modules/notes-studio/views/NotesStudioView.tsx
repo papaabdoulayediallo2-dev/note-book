@@ -1,34 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlarmClock,
   Archive,
   ArchiveRestore,
   ArrowLeft,
   ArrowRight,
-  Brain,
-  CheckSquare,
   Columns,
-  Command,
   CopyPlus,
   Download,
   Eye,
   FileEdit,
-  FilePlus2,
   FileText,
-  FolderInput,
-  FolderSync,
-  GitBranch,
   GripVertical,
   History,
-  Kanban,
-  Layers,
-  LayoutTemplate,
   Lock,
-  Maximize2,
   Mic,
-  Minimize2,
   MoreHorizontal,
   PanelLeft,
+  PanelRight,
   Pencil,
   Pin,
   Presentation,
@@ -67,6 +55,7 @@ import { NoteWysiwygEditor } from '../components/NoteWysiwygEditor';
 import { NotesCommandPalette, type NotesQuickCommand } from '../components/NotesCommandPalette';
 import { NotesDatabaseModal } from '../components/NotesDatabaseModal';
 import { NotesSettingsModal } from '../components/NotesSettingsModal';
+import { NotesRightToolsDrawer } from '../components/NotesRightToolsDrawer';
 import { NotesSidebar } from '../components/NotesSidebar';
 import { NotesUpdateModal } from '../components/NotesUpdateModal';
 import { NotionBlockEditor } from '../components/NotionBlockEditor';
@@ -137,6 +126,20 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showSidebar, setShowSidebar] = useState(
     !isDetached || !initialNoteId || initialNoteId === 'main' || initialNoteId === 'active',
   );
+  const [showRightTools, setShowRightTools] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('notebook.showRightTools') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('notebook.showRightTools', showRightTools ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+  }, [showRightTools]);
   const [zenMode, setZenMode] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -1233,165 +1236,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           )}
         </div>
 
-        {/* Quick Create & Import */}
-        <button
-          type="button"
-          onClick={handleCreateNote}
-          className="px-3 py-1.5 rounded-xl text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
-          style={{ background: theme.accent }}
-        >
-          <FilePlus2 className="w-3.5 h-3.5" /> Nouvelle note
-        </button>
-
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              const imported = await notesApi.importFile(null);
-              await refreshWorkspace();
-              await refreshFilteredList(searchQuery, section, activeTag);
-              await selectNote(imported);
-              notify(`Note « ${imported.title} » importée.`);
-            } catch (e) {
-              if (!String(e).includes('annulé')) notify(String(e));
-            }
-          }}
-          className="px-2.5 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Importer (.md, .txt, .html, .textbundle)"
-        >
-          <FolderInput className="w-3.5 h-3.5" /> Importer
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowTemplatesModal(true)}
-          className="px-2.5 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Modèles de notes & création rapide"
-        >
-          <LayoutTemplate className="w-3.5 h-3.5" style={{ color: theme.accent }} /> Modèles
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowGraphModal(true)}
-          className="px-2.5 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Graphe de connaissances interactif (WikiLinks & #Tags)"
-        >
-          <GitBranch className="w-3.5 h-3.5" style={{ color: theme.accent }} /> Graphe
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowGlobalTasksModal(true)}
-          className="px-2.5 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Tableau global de toutes les tâches"
-        >
-          <CheckSquare className="w-3.5 h-3.5" style={{ color: theme.accent }} /> Tâches
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowDatabaseModal(true)}
-          className="px-2 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Bases de données relationnelles (Tableau, Kanban, Calendrier, Timeline, Galerie, Graphiques, Formulaire)"
-        >
-          <Kanban className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-          <span className="hidden xl:inline">Base</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowCanvasModal(true)}
-          className="px-2 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Tableau blanc spatial infini (Obsidian Canvas)"
-        >
-          <Layers className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-          <span className="hidden xl:inline">Canvas</span>
-        </button>
-
-        {dueReminders.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              const target = snapshot.notes.find((n) => n.id === dueReminders[0].noteId);
-              if (target) void selectNote(target);
-              notify(`Prochain rappel : ${dueReminders[0].dateTimeStr} — ${dueReminders[0].lineText}`);
-            }}
-            className="px-2 py-1 rounded-xl text-[11px] border inline-flex items-center gap-1 cursor-pointer"
-            style={{ borderColor: theme.accent, background: theme.accentSoft, color: theme.accent }}
-            title="Rappels programmés (@remind)"
-          >
-            <AlarmClock className="w-3 h-3" /> {dueReminders.length}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setVaultSyncTab('vault')}
-          className="px-2 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-          style={{
-            borderColor: snapshot.external_md_mode ? theme.accent : theme.border,
-            background: snapshot.external_md_mode ? theme.accentSoft : 'transparent',
-            color: snapshot.external_md_mode ? theme.accent : theme.text,
-          }}
-          title="Ouvrir un dossier local .md, importer un coffre Dossier/ZIP ou synchroniser (Git / WebDAV / Gist)"
-        >
-          <FolderSync className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-          <span className="hidden xl:inline">{snapshot.external_md_mode ? 'Dossier .md' : 'Coffre / Sync'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowFlashcardsModal(true)}
-          className="p-1.5 rounded-xl border cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Flashcards & répétition espacée SM-2 (Question :: Réponse)"
-        >
-          <Brain className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowCommandPalette(true)}
-          className="p-1.5 rounded-xl border cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Palette de commandes & Quick Switcher (Ctrl+K / Ctrl+P)"
-        >
-          <Command className="w-3.5 h-3.5" style={{ color: theme.text }} />
-        </button>
-
-        <button
-          type="button"
-          onClick={triggerGlobalLock}
-          className="p-1.5 rounded-xl border cursor-pointer hover:opacity-85"
-          style={{ borderColor: theme.border }}
-          title="Tout verrouiller (confidentialité immédiate)"
-        >
-          <Lock className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setZenMode((z) => !z)}
-          className="p-1.5 rounded-xl border cursor-pointer hover:opacity-85"
-          style={{
-            borderColor: zenMode ? theme.accent : theme.border,
-            color: zenMode ? theme.accent : theme.text,
-            background: zenMode ? theme.accentSoft : 'transparent',
-          }}
-          title="Mode Focus Zen sans distraction (Ctrl+Shift+F)"
-        >
-          {zenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-        </button>
-
         {/* Active Note Toolbar Actions */}
-        {activeNote && (
+        {activeNote ? (
           <div className="ml-auto flex flex-wrap items-center gap-1">
             {/* View Mode Selector */}
             <div className="flex items-center rounded-lg border p-0.5" style={{ borderColor: theme.border, background: theme.appBg }}>
@@ -1645,7 +1491,45 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowRightTools((v) => !v)}
+              data-right-tools-toggle="1"
+              className="relative px-2 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
+              style={{
+                borderColor: showRightTools ? theme.accent : theme.border,
+                background: showRightTools ? theme.accentSoft : 'transparent',
+                color: showRightTools ? theme.accent : theme.text,
+              }}
+              title="Ouvrir / replier l’onglet Outils & Vues à droite"
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Outils</span>
+              {dueReminders.length > 0 && (
+                <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
+              )}
+            </button>
           </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowRightTools((v) => !v)}
+            data-right-tools-toggle="1"
+            className="ml-auto relative px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
+            style={{
+              borderColor: showRightTools ? theme.accent : theme.border,
+              background: showRightTools ? theme.accentSoft : 'transparent',
+              color: showRightTools ? theme.accent : theme.text,
+            }}
+            title="Ouvrir / replier l’onglet Outils & Vues à droite"
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Outils</span>
+            {dueReminders.length > 0 && (
+              <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
+            )}
+          </button>
         )}
       </header>
 
@@ -1694,7 +1578,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         </div>
       )}
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {!zenMode && showSidebar && (
           <>
             <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.sidebarWidth }}>
@@ -2702,6 +2586,46 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               await refreshWorkspace();
             }}
             onClose={() => setShowCommentsDrawer(false)}
+          />
+        )}
+
+        {!zenMode && showRightTools && (
+          <NotesRightToolsDrawer
+            theme={theme}
+            externalMdMode={Boolean(snapshot.external_md_mode)}
+            zenMode={zenMode}
+            dueRemindersCount={dueReminders.length}
+            nextReminderLabel={dueReminders[0]?.lineText}
+            onJumpToReminder={() => {
+              const target = snapshot.notes.find((n) => n.id === dueReminders[0]?.noteId);
+              if (target) void selectNote(target);
+              if (dueReminders[0]) {
+                notify(`Prochain rappel : ${dueReminders[0].dateTimeStr} — ${dueReminders[0].lineText}`);
+              }
+            }}
+            onCreateNote={handleCreateNote}
+            onImportFile={async () => {
+              try {
+                const imported = await notesApi.importFile(null);
+                await refreshWorkspace();
+                await refreshFilteredList(searchQuery, section, activeTag);
+                await selectNote(imported);
+                notify(`Note « ${imported.title} » importée.`);
+              } catch (e) {
+                if (!String(e).includes('annulé')) notify(String(e));
+              }
+            }}
+            onOpenTemplates={() => setShowTemplatesModal(true)}
+            onOpenGraph={() => setShowGraphModal(true)}
+            onOpenGlobalTasks={() => setShowGlobalTasksModal(true)}
+            onOpenDatabase={() => setShowDatabaseModal(true)}
+            onOpenCanvas={() => setShowCanvasModal(true)}
+            onOpenVaultSync={() => setVaultSyncTab('vault')}
+            onOpenFlashcards={() => setShowFlashcardsModal(true)}
+            onOpenCommandPalette={() => setShowCommandPalette(true)}
+            onLockAll={triggerGlobalLock}
+            onToggleZen={() => setZenMode((z) => !z)}
+            onClose={() => setShowRightTools(false)}
           />
         )}
       </div>
