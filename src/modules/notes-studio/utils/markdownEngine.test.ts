@@ -877,7 +877,7 @@ test('Notion Relational DBs, Formulas, Rollups, Bidirectional Relations, Embeds,
     'NotionBlockEditor',
     'InfiniteCanvasModal',
     'NoteCommentsDrawer',
-    'breadcrumbsChain',
+    'handleCreateSubpageForNote',
     'handleRunActionButton',
     'dueReminders',
   ]) {

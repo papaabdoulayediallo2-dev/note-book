@@ -7,7 +7,6 @@ import {
   ArrowRight,
   Brain,
   CheckSquare,
-  ChevronRight,
   Columns,
   Command,
   CopyPlus,
@@ -21,25 +20,21 @@ import {
   GitBranch,
   GripVertical,
   History,
-  Image as ImageIcon,
   Kanban,
   Layers,
   LayoutTemplate,
   Lock,
   Maximize2,
-  MessageSquare,
   Mic,
   Minimize2,
   MoreHorizontal,
   PanelLeft,
   Pencil,
   Pin,
-  Plus,
   Presentation,
   Rows2,
   Search,
   ShieldCheck,
-  Smile,
   Split,
   Square,
   Target,
@@ -70,7 +65,6 @@ import { NoteVoiceMemoModal } from '../components/NoteVoiceMemoModal';
 import { NoteWysiwygEditor } from '../components/NoteWysiwygEditor';
 import { NotesCommandPalette, type NotesQuickCommand } from '../components/NotesCommandPalette';
 import { NotesDatabaseModal } from '../components/NotesDatabaseModal';
-import { flattenFoldersTree } from '../components/NotesListColumn';
 import { NotesSettingsModal } from '../components/NotesSettingsModal';
 import { NotesSidebar } from '../components/NotesSidebar';
 import { NotionBlockEditor } from '../components/NotionBlockEditor';
@@ -471,11 +465,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     }, 350);
   };
 
-  const folderSelectOptions = useMemo(
-    () => flattenFoldersTree(snapshot?.folders ?? []),
-    [snapshot?.folders],
-  );
-
   const handleCreateFolder = async (name: string, parentId?: string | null) => {
     try {
       const created = await notesApi.createFolder({ name, parent_id: parentId ?? null });
@@ -721,6 +710,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       { id: 'canvas', label: 'Ouvrir Tableau Blanc Infini (Canvas)', category: 'Vues', run: () => setShowCanvasModal(true) },
       { id: 'blocks', label: 'Basculer Mode Blocs Drag & Drop', category: 'Édition', run: () => setBlocksMode((b) => !b) },
       { id: 'comments', label: 'Afficher / masquer Commentaires en marge', category: 'Collaboration', run: () => setShowCommentsDrawer((c) => !c) },
+      { id: 'cover', label: 'Bannière de couverture & Icône de page', category: 'Apparence', run: () => setShowCoverPicker((v) => !v) },
       { id: 'graph', label: 'Graphe de connaissances', category: 'Vues', run: () => setShowGraphModal(true) },
       { id: 'tasks', label: 'Tableau global des tâches', category: 'Vues', run: () => setShowGlobalTasksModal(true) },
       { id: 'flashcards', label: 'Révision Flashcards (SM-2)', category: 'Étude', run: () => setShowFlashcardsModal(true) },
@@ -998,20 +988,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     const timer = window.setInterval(checkReminders, 25_000);
     return () => window.clearInterval(timer);
   }, [dueReminders]);
-
-  const breadcrumbsChain = useMemo(() => {
-    if (!snapshot || !activeNote) return [];
-    const byId = new Map(snapshot.notes.map((n) => [n.id, n]));
-    const chain: NoteRecord[] = [];
-    const seen = new Set<string>();
-    let cur: NoteRecord | undefined = activeNote;
-    while (cur && !seen.has(cur.id) && chain.length < 10) {
-      seen.add(cur.id);
-      chain.unshift(cur);
-      cur = cur.parent_id ? byId.get(cur.parent_id) : undefined;
-    }
-    return chain;
-  }, [snapshot?.notes, activeNote]);
 
   const handleRunActionButton = useCallback(
     (actionType: string, payload: string, label: string) => {
@@ -2044,93 +2020,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 />
               ) : (
                 <>
-          {!zenMode && activeNote && (
-            <div
-              className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
-              style={{ background: theme.appBg, borderColor: theme.border }}
-            >
-              {/* Fil d'Ariane (Breadcrumbs) */}
-              <div className="flex items-center gap-1 flex-wrap min-w-0">
-                {breadcrumbsChain.map((crumb, cIdx) => (
-                  <React.Fragment key={crumb.id}>
-                    {cIdx > 0 && <ChevronRight className="w-3 h-3 opacity-50" />}
-                    <button
-                      type="button"
-                      onClick={() => { void selectNote(crumb); }}
-                      className="px-1.5 py-0.5 rounded hover:bg-white/10 truncate max-w-[160px] cursor-pointer"
-                      style={{ color: crumb.id === activeNote.id ? theme.heading : theme.muted, fontWeight: crumb.id === activeNote.id ? 600 : 400 }}
-                    >
-                      {crumb.icon ? `${crumb.icon} ` : ''}{crumb.title || 'Sans titre'}
-                    </button>
-                  </React.Fragment>
-                ))}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <select
-                  value={activeNote.folder_id ?? ''}
-                  onChange={(e) => {
-                    const val = e.target.value || null;
-                    void handleMoveNotesToFolder([activeNote.id], val);
-                  }}
-                  title="Classer cette note dans un dossier / cours"
-                  className="px-2 py-0.5 rounded border text-[11px] outline-none cursor-pointer max-w-[165px]"
-                  style={{
-                    background: theme.cardBg,
-                    borderColor: activeNote.folder_id ? theme.accent : theme.border,
-                    color: activeNote.folder_id ? theme.accent : theme.muted,
-                  }}
-                >
-                  <option value="">📂 Sans dossier</option>
-                  {folderSelectOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await flushPendingSave();
-                    const sub = await notesApi.create({
-                      title: 'Sous-page',
-                      content: `# Sous-page de ${activeNote.title}\n\n`,
-                      parent_id: activeNote.id,
-                    });
-                    await refreshWorkspace();
-                    await refreshFilteredList(searchQuery, section, activeTag);
-                    await selectNote(sub);
-                  }}
-                  className="px-2 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-                  style={{ borderColor: theme.border, color: theme.accent }}
-                  title="Créer une sous-page enfant"
-                >
-                  <Plus className="w-3 h-3" /> Sous-page
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCoverPicker((v) => !v)}
-                  className="px-2 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-                  style={{ borderColor: showCoverPicker ? theme.accent : theme.border }}
-                  title="Bannière de couverture & Icône de page"
-                >
-                  <ImageIcon className="w-3 h-3" /> <Smile className="w-3 h-3" /> Couverture / Icône
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCommentsDrawer((c) => !c)}
-                  className="px-2 py-0.5 rounded border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
-                  style={{
-                    borderColor: showCommentsDrawer ? theme.accent : theme.border,
-                    background: showCommentsDrawer ? theme.accentSoft : 'transparent',
-                    color: showCommentsDrawer ? theme.accent : theme.text,
-                  }}
-                >
-                  <MessageSquare className="w-3 h-3" /> Commentaires ({(activeNote.comments ?? []).filter((x) => !x.resolved).length})
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Cover Banner & Page Icon Customization */}
           {!zenMode && activeNote && (activeNote.cover_url || activeNote.icon || showCoverPicker) && (
             <div className="border-b shrink-0" style={{ borderColor: theme.border, background: theme.cardBg }}>
