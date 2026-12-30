@@ -1256,5 +1256,9 @@ test('Editor formatting toolbar is collapsible and header tools live in right dr
     false,
     'docs_viewer.rs must avoid slow Add-Type C# compilation when calling PowerPoint COM',
   );
+  assert.ok(
+    rustDocsViewerSrc.includes('PrintOptions.Ranges.Add') && rustDocsViewerSrc.includes('0xEFu8'),
+    'docs_viewer.rs must pass valid COM PrintRange object and UTF-8 BOM to PowerShell',
+  );
 });
 

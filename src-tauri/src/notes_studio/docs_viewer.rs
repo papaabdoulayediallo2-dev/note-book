@@ -2276,10 +2276,10 @@ pub fn render_office_file_to_pdf_data_url(
         Some(false) => "n0",
         None => "auto",
     };
-    let key = format!("v3_{notes_tag}_{doc_hash:x}");
+    let key = format!("v4_{notes_tag}_{doc_hash:x}");
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
-    let alt_slides_pdf = cache_dir.join(format!("v3_n0_{doc_hash:x}.pdf"));
-    let alt_notes_pdf = cache_dir.join(format!("v3_n1_{doc_hash:x}.pdf"));
+    let alt_slides_pdf = cache_dir.join(format!("v4_n0_{doc_hash:x}.pdf"));
+    let alt_notes_pdf = cache_dir.join(format!("v4_n1_{doc_hash:x}.pdf"));
 
     static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _com_guard = OFFICE_COM_LOCK.lock().ok();
@@ -2294,6 +2294,7 @@ pub fn render_office_file_to_pdf_data_url(
         };
 
         let mut converted = false;
+        let mut diagnostics: Vec<String> = Vec::new();
 
         // 1. On Windows, prefer official Microsoft PowerPoint / Word / Excel COM automation
         //    Direct PowerShell COM enum ints avoid slow inline C# JIT compilation and export both slides + notes in one session.
@@ -2336,33 +2337,47 @@ try {{ $hadOpen = ($app.Presentations.Count -gt 0) }} catch {{}}
 $p = $null
 try {{
   try {{
-    $p = $app.Presentations.Open($src, 0, 0, 0)
+    $p = $app.Presentations.Open($src, -1, 0, 0)
   }} catch {{
     try {{ $app.WindowState = 2 }} catch {{}}
     try {{
       $pvw = $app.ProtectedViewWindows.Open($src, "", 0)
       $p = $pvw.Edit()
     }} catch {{
-      $p = $app.Presentations.Open($src, 0, 0, -1)
+      $p = $app.Presentations.Open($src, -1, 0, -1)
     }}
   }}
   foreach ($sl in $p.Slides) {{
     try {{ $sl.SlideShowTransition.Hidden = 0 }} catch {{}}
   }}
+  $r = $null
+  try {{
+    if ($p.Slides.Count -gt 0) {{
+      $r = $p.PrintOptions.Ranges.Add(1, $p.Slides.Count)
+    }}
+  }} catch {{}}
   if ($dstSlides) {{
-    try {{
-      $p.ExportAsFixedFormat($dstSlides, 2, 1, 0, 1, 1, -1, $null, 1, "", $false, $false, $true, $true, $false)
-    }} catch {{
+    if ($r -ne $null) {{
+      try {{
+        $p.ExportAsFixedFormat($dstSlides, 2, 1, 0, 1, 1, -1, $r, 1, "", $false, $false, $true, $true, $false)
+      }} catch {{
+        $p.SaveAs($dstSlides, 32)
+      }}
+    }} else {{
       $p.SaveAs($dstSlides, 32)
     }}
   }}
   if ($dstNotes) {{
-    try {{
-      $p.ExportAsFixedFormat($dstNotes, 2, 1, 0, 1, 5, -1, $null, 1, "", $false, $false, $true, $true, $false)
-    }} catch {{
-      if ($primaryOutType -eq 5 -and -not (Test-Path $dstNotes)) {{
-        $p.SaveAs($dstNotes, 32)
+    if ($r -ne $null) {{
+      try {{
+        $p.ExportAsFixedFormat($dstNotes, 2, 1, 0, 1, 5, -1, $r, 1, "", $false, $false, $true, $true, $false)
+      }} catch {{
+        if ($primaryOutType -eq 5 -and -not (Test-Path $dstNotes)) {{
+          $p.SaveAs($dstNotes, 32)
+        }}
       }}
+    }} elseif ($primaryOutType -eq 5) {{
+      $p.SaveAs($dstNotes, 32)
     }}
   }}
   try {{ $p.Saved = -1 }} catch {{}}
@@ -2384,9 +2399,11 @@ try {{
             };
             if !ps_script.is_empty() {
                 let ps1_path = cache_dir.join(format!("{key}_export.ps1"));
-                if fs::write(&ps1_path, ps_script.as_bytes()).is_ok() {
+                let mut payload = vec![0xEFu8, 0xBB, 0xBF];
+                payload.extend_from_slice(ps_script.as_bytes());
+                if fs::write(&ps1_path, &payload).is_ok() {
                     use std::os::windows::process::CommandExt;
-                    let st = std::process::Command::new("powershell")
+                    let out = std::process::Command::new("powershell")
                         .creation_flags(0x08000000) // CREATE_NO_WINDOW
                         .args([
                             "-NoProfile",
@@ -2396,10 +2413,23 @@ try {{
                             "-File",
                             &ps1_path.to_string_lossy(),
                         ])
-                        .status();
+                        .output();
                     let _ = fs::remove_file(&ps1_path);
-                    if st.is_ok_and(|s| s.success()) && cached_pdf.is_file() {
-                        converted = true;
+                    match out {
+                        Ok(o) if o.status.success() && cached_pdf.is_file() => {
+                            converted = true;
+                        }
+                        Ok(o) => {
+                            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                            if !err.is_empty() {
+                                diagnostics.push(format!("Office COM: {err}"));
+                            } else {
+                                diagnostics.push("Office COM n'a pas produit le PDF.".to_string());
+                            }
+                        }
+                        Err(e) => {
+                            diagnostics.push(format!("PowerShell COM: {e}"));
+                        }
                     }
                 }
             }
@@ -2430,7 +2460,7 @@ try {{
                 if (bin.contains('\\') || bin.contains('/')) && !Path::new(bin).is_file() {
                     continue;
                 }
-                let status = std::process::Command::new(bin)
+                let out = std::process::Command::new(bin)
                     .args([
                         "--headless",
                         "--norestore",
@@ -2440,8 +2470,10 @@ try {{
                         &cache_dir.to_string_lossy(),
                         &work_src.to_string_lossy(),
                     ])
-                    .status();
-                if status.is_ok_and(|s| s.success()) {
+                    .output();
+                if let Ok(o) = out
+                    && o.status.success()
+                {
                     let produced = cache_dir.join(format!("{out_stem}.pdf"));
                     if produced.is_file() {
                         let _ = fs::rename(&produced, &cached_pdf);
@@ -2457,7 +2489,16 @@ try {{
         }
 
         if !converted {
-            return Err("Ni Microsoft Office (COM) ni LibreOffice n'a pu convertir ce document en PDF sur ce poste.".to_string());
+            let detail = diagnostics
+                .first()
+                .map(|s| {
+                    let line = s.lines().next().unwrap_or(s).trim();
+                    format!(" ({line})")
+                })
+                .unwrap_or_default();
+            return Err(format!(
+                "Ni Microsoft Office (COM) ni LibreOffice n'est disponible pour le rendu PDF natif sur ce poste{detail}."
+            ));
         }
     }
 

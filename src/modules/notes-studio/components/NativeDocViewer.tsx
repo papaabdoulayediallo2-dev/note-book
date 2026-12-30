@@ -89,6 +89,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     notes: null,
   });
   const [renderingOfficePdf, setRenderingOfficePdf] = useState(false);
+  const [officePdfError, setOfficePdfError] = useState<string | null>(null);
   const [rawBytes, setRawBytes] = useState<Uint8Array | null>(null);
   const pptxPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const docxPreviewHostRef = useRef<HTMLDivElement | null>(null);
@@ -120,6 +121,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
         }
       }
     }
+    setOfficePdfError(null);
     setRenderingOfficePdf(true);
     notesApi
       .renderOfficeToPdf(targetPath, withNotes)
@@ -139,8 +141,8 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           });
         }
       })
-      .catch(() => {
-        // Silently fall back to built-in OOXML engines if Office/LibreOffice isn't installed
+      .catch((err) => {
+        setOfficePdfError(String(err));
       })
       .finally(() => setRenderingOfficePdf(false));
   };
@@ -535,13 +537,21 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               />
             ) : doc.ext.toLowerCase() === 'pptx' ? (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
-                {renderingOfficePdf && (
+                {renderingOfficePdf ? (
                   <div
                     className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
                     style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.accent }}
                   >
                     <RefreshCw className="w-3 h-3 animate-spin" />
                     Préparation du rendu officiel Microsoft PowerPoint (diapos masquées & pages de notes incluses)...
+                  </div>
+                ) : officePdfError && (
+                  <div
+                    className="px-3 py-1 border-b text-[11px] truncate shrink-0"
+                    style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.muted }}
+                    title={officePdfError}
+                  >
+                    Aperçu intégré — rendu natif Office indisponible sur ce poste ({officePdfError})
                   </div>
                 )}
                 <div
@@ -563,8 +573,10 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                 )}
                 <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
                   {!renderingOfficePdf && (
-                    <div className="text-[11px] opacity-70 text-center">
-                      Affichage des diapositives et notes extraites :
+                    <div className="text-[11px] opacity-75 text-center" title={officePdfError ?? undefined}>
+                      {officePdfError
+                        ? `Rendu natif Office indisponible sur ce poste : ${officePdfError}`
+                        : 'Affichage des diapositives et notes extraites :'}
                     </div>
                   )}
                   {doc.pptx_slides.map((s) => (
