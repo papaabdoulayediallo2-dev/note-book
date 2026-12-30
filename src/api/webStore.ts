@@ -1,0 +1,1114 @@
+import type { Snippet, SnippetFormField, TextExpanderConfig } from '../types';
+import type {
+  BacklinkHit,
+  CreateNoteInput,
+  NoteAttachment,
+  NoteFolder,
+  NoteRecord,
+  NotesSearchQuery,
+  NotesStudioConfig,
+  NotesWorkspaceSnapshot,
+  NoteTemplate,
+  PageMetaInput,
+  SaveNoteInput,
+  SyncedBlockRecord,
+  TagMeta,
+} from '../modules/notes-studio/types';
+
+const WORKSPACE_KEY = 'notebook.workspace.v1';
+const SNIPPETS_KEY = 'notebook.snippets.v1';
+const ATTACHMENTS_KEY = 'notebook.attachments.v1';
+
+interface WebWorkspaceState {
+  notes: NoteRecord[];
+  folders: NoteFolder[];
+  tag_metas: Record<string, TagMeta>;
+  templates: NoteTemplate[];
+  config: NotesStudioConfig;
+  notion_databases: unknown[];
+  synced_blocks: Record<string, SyncedBlockRecord>;
+  canvases: unknown[];
+}
+
+const DEFAULT_CONFIG: NotesStudioConfig = {
+  theme: 'bear_dark',
+  font_body: 'Inter, system-ui, sans-serif',
+  font_heading: 'Inter, system-ui, sans-serif',
+  font_code: 'JetBrains Mono, Consolas, monospace',
+  font_size_px: 15,
+  line_height: 1.65,
+  editor_width_px: 840,
+  paragraph_spacing_px: 12,
+  hide_markdown_in_reading: false,
+  app_icon: 'feather',
+  sort_by: 'updated_desc',
+  auto_extract_tags: true,
+  auto_lock_minutes: 0,
+  git_sync_mirror: false,
+  bear_smart_hide: false,
+};
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function genId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function extractTags(content: string): string[] {
+  const found = new Set<string>();
+  const re = /(?:^|\s)#([a-zA-Z0-9_\-/À-ÿ]{1,48})/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    found.add(m[1]);
+  }
+  return Array.from(found);
+}
+
+function extractWikiLinks(content: string): string[] {
+  const found = new Set<string>();
+  const re = /\[\[([^\]]+)\]\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const raw = m[1].split('|')[0].split('#')[0].trim();
+    if (raw) found.add(raw);
+  }
+  return Array.from(found);
+}
+
+function computeStats(note: NoteRecord, autoTags = true): NoteRecord {
+  const words = note.content.trim() ? note.content.trim().split(/\s+/).length : 0;
+  const char_count = note.content.length;
+  const reading_minutes = Math.max(1, Math.round(words / 200));
+  let todo_total = 0;
+  let todo_done = 0;
+  for (const line of note.content.split('\n')) {
+    const t = line.trim();
+    if (/^-\s+\[\s\]\s+/.test(t)) todo_total++;
+    else if (/^-\s+\[[xX]\]\s+/.test(t)) {
+      todo_total++;
+      todo_done++;
+    }
+  }
+  const tags = autoTags && !note.is_locked ? extractTags(note.content) : note.tags;
+  return {
+    ...note,
+    tags,
+    word_count: words,
+    char_count,
+    reading_minutes,
+    todo_total,
+    todo_done,
+  };
+}
+
+function buildWelcomeNote(): NoteRecord {
+  const ts = nowIso();
+  const content = [
+    '# Bienvenue dans Note-Book',
+    '',
+    '#guides/demarrage #productivite',
+    '',
+    'Bienvenue dans **Note-Book**, votre espace de notes Markdown, Wiki personnel, formules visuelles, bases de données et tableau blanc infini.',
+    '',
+    '## Fonctionnalités prêtes à tester',
+    '- **Rédaction fluide** : mode **Direct (WYSIWYG)**, **Éditeur**, **Split** ou **Lecture**.',
+    '- **Organisation** : Dossiers par projets/cours, `#tags/imbriqués`, `[[WikiLinks]]` et transclusion `![[Note#Section]]`.',
+    '- **Maths & Diagrammes** : éditeur visuel sans connaître LaTeX (340+ symboles) et blocs Mermaid.',
+    '- **Sécurité** : chiffrement **AES-256-GCM** individuel par mot de passe sur chaque note.',
+    '',
+    '```mermaid',
+    'flowchart LR',
+    '  A[Idée] --> B[Markdown & Direct]',
+    '  B --> C[WikiLinks & Bases]',
+    '  C --> D[Exports HTML / PDF / ZIP]',
+    '```',
+    '',
+    '## Liste de tâches',
+    '- [ ] Créer votre première note ou dossier',
+    '- [ ] Tester la palette de commandes (`Ctrl+K` / `Cmd+K`)',
+    '- [x] Prêt à écrire sans aucune installation requise',
+  ].join('\n');
+
+  return computeStats({
+    id: 'note_welcome',
+    title: 'Bienvenue dans Note-Book',
+    content,
+    tags: [],
+    aliases: ['Accueil', 'Welcome'],
+    parent_id: null,
+    folder_id: null,
+    icon: '📓',
+    cover_url: null,
+    cover_offset: null,
+    comments: [],
+    is_pinned: true,
+    is_archived: false,
+    is_trashed: false,
+    is_read_only: false,
+    is_journal: false,
+    journal_date: null,
+    direction: 'auto',
+    view_mode: 'split',
+    is_locked: false,
+    word_goal: null,
+    created_at: ts,
+    updated_at: ts,
+    word_count: 0,
+    char_count: 0,
+    reading_minutes: 1,
+    todo_total: 0,
+    todo_done: 0,
+    attachments: [],
+    link_previews: [],
+    snapshots: [],
+  });
+}
+
+function loadWorkspace(): WebWorkspaceState {
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<WebWorkspaceState>;
+      return {
+        notes: Array.isArray(parsed.notes) ? parsed.notes : [buildWelcomeNote()],
+        folders: Array.isArray(parsed.folders) ? parsed.folders : [],
+        tag_metas: parsed.tag_metas ?? {},
+        templates: Array.isArray(parsed.templates) ? parsed.templates : [],
+        config: { ...DEFAULT_CONFIG, ...(parsed.config ?? {}) },
+        notion_databases: Array.isArray(parsed.notion_databases) ? parsed.notion_databases : [],
+        synced_blocks: parsed.synced_blocks ?? {},
+        canvases: Array.isArray(parsed.canvases) ? parsed.canvases : [],
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const initial: WebWorkspaceState = {
+    notes: [buildWelcomeNote()],
+    folders: [],
+    tag_metas: {},
+    templates: [],
+    config: DEFAULT_CONFIG,
+    notion_databases: [],
+    synced_blocks: {},
+    canvases: [],
+  };
+  saveWorkspace(initial);
+  return initial;
+}
+
+function saveWorkspace(state: WebWorkspaceState): void {
+  try {
+    window.localStorage.setItem(WORKSPACE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadAttachmentStore(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(ATTACHMENTS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAttachmentStore(map: Record<string, string>): void {
+  try {
+    window.localStorage.setItem(ATTACHMENTS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadSnippets(): Snippet[] {
+  try {
+    const raw = window.localStorage.getItem(SNIPPETS_KEY);
+    if (raw) return JSON.parse(raw) as Snippet[];
+  } catch {
+    // ignore
+  }
+  const seed: Snippet[] = [
+    {
+      id: 'snip_sig',
+      name: 'Signature rapide',
+      keyword: ';sig',
+      content: 'Cordialement,\nNote-Book · {{date}}',
+      category: 'Général',
+      auto_expand: true,
+      usage_count: 0,
+    },
+  ];
+  window.localStorage.setItem(SNIPPETS_KEY, JSON.stringify(seed));
+  return seed;
+}
+
+function downloadBlob(filename: string, content: string | Blob, mime = 'text/plain;charset=utf-8'): void {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function pickBrowserFile(accept: string): Promise<{ name: string; text?: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.onchange = () => {
+      const f = inp.files?.[0];
+      if (!f) {
+        reject('Sélection annulée');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (f.type.startsWith('text/') || /\.(md|txt|html|htm|json)$/i.test(f.name)) {
+          f.text()
+            .then((text) => resolve({ name: f.name, text, dataUrl }))
+            .catch(() => resolve({ name: f.name, dataUrl }));
+        } else {
+          resolve({ name: f.name, dataUrl });
+        }
+      };
+      reader.onerror = () => reject('Lecture fichier impossible');
+      reader.readAsDataURL(f);
+    };
+    inp.click();
+  });
+}
+
+async function deriveWebAesKey(password: string, saltBytes: Uint8Array): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const saltCopy = new Uint8Array(saltBytes.length);
+  saltCopy.set(saltBytes);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: saltCopy, iterations: 100_000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function encryptTextWeb(plaintext: string, password: string): Promise<{ cipher_b64: string; nonce_b64: string; salt_b64: string }> {
+  if (password.length < 3) throw 'Le mot de passe doit contenir au moins 3 caractères.';
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveWebAesKey(password, salt);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, new TextEncoder().encode(plaintext));
+  return {
+    cipher_b64: bytesToB64(new Uint8Array(ct)),
+    nonce_b64: bytesToB64(nonce),
+    salt_b64: bytesToB64(salt),
+  };
+}
+
+async function decryptTextWeb(note: NoteRecord, password: string): Promise<string> {
+  if (!note.is_locked) return note.content;
+  if (!note.cipher_b64 || !note.nonce_b64 || !note.salt_b64) throw 'Données chiffrées manquantes.';
+  try {
+    const key = await deriveWebAesKey(password, b64ToBytes(note.salt_b64));
+    const nonce = b64ToBytes(note.nonce_b64);
+    const nonceCopy = new Uint8Array(nonce.length);
+    nonceCopy.set(nonce);
+    const ct = b64ToBytes(note.cipher_b64);
+    const ctCopy = new Uint8Array(ct.length);
+    ctCopy.set(ct);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonceCopy }, key, ctCopy);
+    return new TextDecoder().decode(plain);
+  } catch {
+    throw 'Mot de passe incorrect ou note corrompue.';
+  }
+}
+
+function makeSnapshot(ws: WebWorkspaceState): NotesWorkspaceSnapshot {
+  return {
+    notes: ws.notes,
+    folders: ws.folders,
+    tag_metas: ws.tag_metas,
+    templates: ws.templates,
+    config: ws.config,
+    data_dir: 'navigateur://localStorage/note-book',
+    notion_databases: ws.notion_databases,
+    synced_blocks: ws.synced_blocks,
+    canvases: ws.canvases,
+  };
+}
+
+function expandDynamicTokens(raw: string): string {
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('fr-FR');
+  const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const uid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+  return raw
+    .replace(/\{\{date\}\}/g, dateStr)
+    .replace(/\{\{heure\}\}/g, timeStr)
+    .replace(/\{\{datetime\}\}/g, `${dateStr} ${timeStr}`)
+    .replace(/\{\{uuid\}\}/g, uid);
+}
+
+const listeners = new Set<() => void>();
+export function subscribeWebWorkspaceUpdated(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+function notifyWebUpdated(): void {
+  listeners.forEach((fn) => fn());
+}
+
+export async function runWebBackendCommand<T>(command: string, rawArgs?: object): Promise<T> {
+  const args = (rawArgs ?? {}) as Record<string, any>;
+  const ws = loadWorkspace();
+
+  switch (command) {
+    case 'notes_get_workspace':
+      return makeSnapshot(ws) as T;
+
+    case 'notes_search': {
+      const q = (args.query ?? {}) as NotesSearchQuery;
+      const text = (q.query ?? '').trim().toLowerCase();
+      const hits = ws.notes.filter((n) => {
+        if (q.section === 'trash') {
+          if (!n.is_trashed) return false;
+        } else if (q.section === 'archive') {
+          if (!n.is_archived || n.is_trashed) return false;
+        } else if (q.section === 'pinned') {
+          if (!n.is_pinned || n.is_trashed) return false;
+        } else if (q.section === 'todo') {
+          if (n.is_trashed || n.todo_total === 0) return false;
+        } else if (q.section === 'journal') {
+          if (n.is_trashed || !n.is_journal) return false;
+        } else if (q.section === 'untagged') {
+          if (n.is_trashed || n.tags.length > 0) return false;
+        } else if (n.is_trashed || n.is_archived) {
+          return false;
+        }
+        if (q.tag_filter && !n.tags.some((t) => t === q.tag_filter || t.startsWith(`${q.tag_filter}/`))) {
+          return false;
+        }
+        if (q.folder_filter === '__unfiled__' && n.folder_id) return false;
+        if (q.folder_filter && q.folder_filter !== '__unfiled__' && n.folder_id !== q.folder_filter) {
+          return false;
+        }
+        if (text) {
+          return `${n.title}\n${n.content}\n${n.tags.join(' ')}`.toLowerCase().includes(text);
+        }
+        return true;
+      });
+      return hits as T;
+    }
+
+    case 'notes_create': {
+      const inp = (args.input ?? {}) as CreateNoteInput;
+      const ts = nowIso();
+      const created = computeStats(
+        {
+          id: genId('note'),
+          title: inp.title?.trim() || 'Nouvelle note',
+          content: inp.content ?? '# Nouvelle note\n\n',
+          tags: inp.tags ?? [],
+          aliases: [],
+          parent_id: inp.parent_id ?? null,
+          folder_id: inp.folder_id ?? null,
+          icon: null,
+          cover_url: null,
+          cover_offset: null,
+          comments: [],
+          is_pinned: false,
+          is_archived: false,
+          is_trashed: false,
+          is_read_only: false,
+          is_journal: Boolean(inp.is_journal),
+          journal_date: inp.journal_date ?? null,
+          direction: inp.direction ?? 'auto',
+          view_mode: inp.view_mode ?? 'split',
+          is_locked: false,
+          word_goal: null,
+          created_at: ts,
+          updated_at: ts,
+          word_count: 0,
+          char_count: 0,
+          reading_minutes: 1,
+          todo_total: 0,
+          todo_done: 0,
+          attachments: [],
+          link_previews: [],
+          snapshots: [],
+        },
+        ws.config.auto_extract_tags,
+      );
+      ws.notes.unshift(created);
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return created as T;
+    }
+
+    case 'notes_get_or_create_journal_today': {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayTitle = `Journal - ${todayIso}`;
+      const existing = ws.notes.find((n) => (n.journal_date === todayIso || n.title === todayTitle) && !n.is_trashed);
+      if (existing) return existing as T;
+      return runWebBackendCommand<T>('notes_create', {
+        input: {
+          title: todayTitle,
+          content: `# ${todayTitle}\n\n#journal\n\n## Objectifs du jour\n- [ ] `,
+          is_journal: true,
+          journal_date: todayIso,
+        },
+      });
+    }
+
+    case 'notes_save': {
+      const inp = (args.input ?? {}) as SaveNoteInput;
+      const idx = ws.notes.findIndex((n) => n.id === inp.id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      const next = computeStats(
+        {
+          ...cur,
+          title: inp.title.trim() || cur.title,
+          content: cur.is_locked ? cur.content : inp.content,
+          tags: inp.tags ?? cur.tags,
+          is_pinned: inp.is_pinned ?? cur.is_pinned,
+          is_archived: inp.is_archived ?? cur.is_archived,
+          is_read_only: inp.is_read_only ?? cur.is_read_only,
+          direction: inp.direction ?? cur.direction,
+          view_mode: inp.view_mode ?? cur.view_mode,
+          updated_at: nowIso(),
+        },
+        ws.config.auto_extract_tags,
+      );
+      ws.notes[idx] = next;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return next as T;
+    }
+
+    case 'notes_set_flags': {
+      const idx = ws.notes.findIndex((n) => n.id === args.id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      const next = {
+        ...cur,
+        is_pinned: args.is_pinned ?? cur.is_pinned,
+        is_archived: args.is_archived ?? cur.is_archived,
+        is_trashed: args.is_trashed ?? cur.is_trashed,
+        is_read_only: args.is_read_only ?? cur.is_read_only,
+        updated_at: nowIso(),
+      };
+      ws.notes[idx] = next;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return next as T;
+    }
+
+    case 'notes_set_page_meta': {
+      const inp = (args.input ?? {}) as PageMetaInput;
+      const idx = ws.notes.findIndex((n) => n.id === inp.id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      const next: NoteRecord = {
+        ...cur,
+        parent_id: inp.clear_parent ? null : inp.parent_id !== undefined ? inp.parent_id : cur.parent_id,
+        icon: inp.icon !== undefined ? inp.icon : cur.icon,
+        cover_url: inp.cover_url !== undefined ? inp.cover_url : cur.cover_url,
+        cover_offset: inp.cover_offset !== undefined ? inp.cover_offset : cur.cover_offset,
+        comments: inp.comments !== undefined ? (inp.comments ?? []) : cur.comments,
+        updated_at: nowIso(),
+      };
+      ws.notes[idx] = next;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return next as T;
+    }
+
+    case 'notes_create_folder': {
+      const folder: NoteFolder = {
+        id: genId('folder'),
+        name: String(args.name || 'Nouveau dossier').trim() || 'Nouveau dossier',
+        parent_id: args.parent_id ?? null,
+        icon: String(args.icon || '📁'),
+        color: String(args.color || '#64748b'),
+        created_at: nowIso(),
+      };
+      ws.folders.push(folder);
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return folder as T;
+    }
+
+    case 'notes_rename_folder': {
+      const idx = ws.folders.findIndex((f) => f.id === args.id);
+      if (idx < 0) throw 'Dossier introuvable.';
+      const next: NoteFolder = {
+        ...ws.folders[idx],
+        name: String(args.name || ws.folders[idx].name).trim(),
+        icon: args.icon !== undefined ? args.icon : ws.folders[idx].icon,
+        color: args.color !== undefined ? args.color : ws.folders[idx].color,
+      };
+      ws.folders[idx] = next;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return next as T;
+    }
+
+    case 'notes_delete_folder': {
+      const target = ws.folders.find((f) => f.id === args.id);
+      const parentId = target?.parent_id ?? null;
+      let updated = 0;
+      ws.notes = ws.notes.map((n) => {
+        if (n.folder_id === args.id) {
+          updated++;
+          return { ...n, folder_id: parentId };
+        }
+        return n;
+      });
+      ws.folders = ws.folders
+        .filter((f) => f.id !== args.id)
+        .map((f) => (f.parent_id === args.id ? { ...f, parent_id: parentId } : f));
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return updated as T;
+    }
+
+    case 'notes_move_notes_to_folder': {
+      const ids = new Set<string>(args.note_ids ?? []);
+      let count = 0;
+      ws.notes = ws.notes.map((n) => {
+        if (ids.has(n.id)) {
+          count++;
+          return { ...n, folder_id: args.folder_id ?? null, updated_at: nowIso() };
+        }
+        return n;
+      });
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return count as T;
+    }
+
+    case 'notes_delete_permanently': {
+      ws.notes = ws.notes.filter((n) => n.id !== args.id);
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return undefined as T;
+    }
+
+    case 'notes_empty_trash': {
+      const before = ws.notes.length;
+      ws.notes = ws.notes.filter((n) => !n.is_trashed);
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return (before - ws.notes.length) as T;
+    }
+
+    case 'notes_set_tag_meta': {
+      const meta = args.meta as TagMeta;
+      ws.tag_metas[meta.tag] = meta;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return meta as T;
+    }
+
+    case 'notes_rename_tag': {
+      const oldTag = String(args.old_tag || '');
+      const newTag = String(args.new_tag || '');
+      let count = 0;
+      if (oldTag && newTag) {
+        const re = new RegExp(`#${oldTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+        ws.notes = ws.notes.map((n) => {
+          if (!n.content.includes(`#${oldTag}`)) return n;
+          count++;
+          return computeStats({ ...n, content: n.content.replace(re, `#${newTag}`) }, ws.config.auto_extract_tags);
+        });
+        saveWorkspace(ws);
+        notifyWebUpdated();
+      }
+      return count as T;
+    }
+
+    case 'notes_save_config': {
+      ws.config = { ...ws.config, ...(args.config ?? {}) };
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return ws.config as T;
+    }
+
+    case 'notes_get_backlinks': {
+      const target = ws.notes.find((n) => n.id === args.note_id);
+      if (!target) return [] as T;
+      const needle = target.title.toLowerCase();
+      const hits: BacklinkHit[] = ws.notes
+        .filter((n) => !n.is_locked && n.id !== target.id && !n.is_trashed && extractWikiLinks(n.content).some((w) => w.toLowerCase() === needle))
+        .map((n) => ({
+          source_id: n.id,
+          source_title: n.title,
+          snippet: n.content.slice(0, 140),
+        }));
+      return hits as T;
+    }
+
+    case 'notes_lock': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      if (cur.is_locked) throw 'Cette note est déjà chiffrée.';
+      const enc = await encryptTextWeb(cur.content, String(args.password || ''));
+      const locked: NoteRecord = {
+        ...cur,
+        ...enc,
+        content: '',
+        is_locked: true,
+        updated_at: nowIso(),
+      };
+      ws.notes[idx] = locked;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return locked as T;
+    }
+
+    case 'notes_unlock': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      const plaintext = await decryptTextWeb(cur, String(args.password || ''));
+      if (args.permanent && cur.is_locked) {
+        const unlocked = computeStats(
+          {
+            ...cur,
+            content: plaintext,
+            is_locked: false,
+            cipher_b64: null,
+            nonce_b64: null,
+            salt_b64: null,
+            updated_at: nowIso(),
+          },
+          ws.config.auto_extract_tags,
+        );
+        ws.notes[idx] = unlocked;
+        saveWorkspace(ws);
+        notifyWebUpdated();
+        return { note: unlocked, plaintext } as T;
+      }
+      return { note: cur, plaintext } as T;
+    }
+
+    case 'notes_save_locked': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      if (cur.is_locked) await decryptTextWeb(cur, String(args.password || ''));
+      const enc = await encryptTextWeb(String(args.plaintext || ''), String(args.password || ''));
+      const saved: NoteRecord = {
+        ...cur,
+        ...enc,
+        title: String(args.title || cur.title).trim() || cur.title,
+        content: '',
+        is_locked: true,
+        updated_at: nowIso(),
+      };
+      ws.notes[idx] = saved;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return saved as T;
+    }
+
+    case 'notes_add_attachment_data_url': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const attId = genId('att');
+      const name = String(args.name || 'croquis.png');
+      const dataUrl = String(args.data_url || '');
+      const kind: NoteAttachment['kind'] = args.sketch_strokes_json
+        ? 'sketch'
+        : name.toLowerCase().endsWith('.pdf')
+        ? 'pdf'
+        : dataUrl.startsWith('data:image/')
+        ? 'image'
+        : dataUrl.startsWith('data:video/')
+        ? 'video'
+        : 'file';
+      const att: NoteAttachment = {
+        id: attId,
+        name,
+        rel_path: dataUrl,
+        mime: dataUrl.slice(5).split(';')[0] || 'application/octet-stream',
+        kind,
+        size_bytes: Math.round(dataUrl.length * 0.75),
+        created_at: nowIso(),
+        sketch_strokes_json: args.sketch_strokes_json ?? null,
+        ocr_text: '',
+      };
+      const store = loadAttachmentStore();
+      store[attId] = dataUrl;
+      saveAttachmentStore(store);
+      ws.notes[idx] = {
+        ...ws.notes[idx],
+        attachments: [...ws.notes[idx].attachments, att],
+        updated_at: nowIso(),
+      };
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return { note: ws.notes[idx], attachment: att } as T;
+    }
+
+    case 'notes_add_attachment_file': {
+      const picked = await pickBrowserFile('*/*');
+      return runWebBackendCommand<T>('notes_add_attachment_data_url', {
+        note_id: args.note_id,
+        name: picked.name,
+        data_url: picked.dataUrl,
+      });
+    }
+
+    case 'notes_update_attachment_image': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const store = loadAttachmentStore();
+      store[String(args.attachment_id)] = String(args.data_url || '');
+      saveAttachmentStore(store);
+      let updatedAtt: NoteAttachment | undefined;
+      ws.notes[idx] = {
+        ...ws.notes[idx],
+        attachments: ws.notes[idx].attachments.map((a) => {
+          if (a.id !== args.attachment_id) return a;
+          updatedAtt = {
+            ...a,
+            rel_path: String(args.data_url || ''),
+            sketch_strokes_json: args.sketch_strokes_json ?? a.sketch_strokes_json,
+          };
+          return updatedAtt;
+        }),
+        updated_at: nowIso(),
+      };
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return { note: ws.notes[idx], attachment: updatedAtt } as T;
+    }
+
+    case 'notes_read_attachment_data_url': {
+      const store = loadAttachmentStore();
+      if (store[String(args.attachment_id)]) return store[String(args.attachment_id)] as T;
+      const note = ws.notes.find((n) => n.id === args.note_id);
+      const att = note?.attachments.find((a) => a.id === args.attachment_id);
+      return (att?.rel_path ?? '') as T;
+    }
+
+    case 'notes_remove_attachment': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const store = loadAttachmentStore();
+      delete store[String(args.attachment_id)];
+      saveAttachmentStore(store);
+      ws.notes[idx] = {
+        ...ws.notes[idx],
+        attachments: ws.notes[idx].attachments.filter((a) => a.id !== args.attachment_id),
+        updated_at: nowIso(),
+      };
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return ws.notes[idx] as T;
+    }
+
+    case 'notes_run_attachment_ocr': {
+      const note = ws.notes.find((n) => n.id === args.note_id);
+      if (!note) throw 'Note introuvable.';
+      return { note, ocr_text: 'OCR natif disponible dans la version Desktop Tauri.' } as T;
+    }
+
+    case 'notes_scan_wia_attachment':
+      throw 'Le scanner physique WIA nécessite la version Desktop Windows. Importez une image ou utilisez la webcam.';
+
+    case 'notes_import_file': {
+      const picked = await pickBrowserFile('.md,.txt,.html,.htm,.json');
+      const title = picked.name.replace(/\.[^.]+$/, '') || 'Note importée';
+      return runWebBackendCommand<T>('notes_create', {
+        input: { title, content: picked.text ?? `# ${title}\n` },
+      });
+    }
+
+    case 'notes_export_file': {
+      const note = ws.notes.find((n) => n.id === args.note_id);
+      if (!note) throw 'Note introuvable.';
+      const fmt = String(args.format || 'markdown').toLowerCase();
+      const body = String(args.plaintext_override ?? note.content);
+      const safeTitle = (note.title || 'note').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      if (fmt === 'pdf' || fmt === 'pdf_normal' || fmt === 'pdf_interactive') {
+        window.print();
+        return `${safeTitle}.pdf (impression navigateur)` as T;
+      }
+      const ext = fmt === 'html' ? 'html' : fmt === 'text' ? 'txt' : fmt === 'rtf' ? 'rtf' : 'md';
+      const payload =
+        ext === 'html'
+          ? `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${note.title}</title></head><body><pre style="font-family:sans-serif;white-space:pre-wrap">${body.replace(/</g, '&lt;')}</pre></body></html>`
+          : body;
+      downloadBlob(`${safeTitle}.${ext}`, payload);
+      return `${safeTitle}.${ext}` as T;
+    }
+
+    case 'notes_save_jpg_export': {
+      const safeTitle = String(args.title || 'note').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const bytes = b64ToBytes(String(args.data_url || '').split(',')[1] || '');
+      const bytesCopy = new Uint8Array(bytes.length);
+      bytesCopy.set(bytes);
+      downloadBlob(`${safeTitle}.jpg`, new Blob([bytesCopy], { type: 'image/jpeg' }));
+      return `${safeTitle}.jpg` as T;
+    }
+
+    case 'notes_backup_workspace_zip': {
+      const fname = `NoteBook_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      downloadBlob(fname, JSON.stringify(ws, null, 2), 'application/json;charset=utf-8');
+      return fname as T;
+    }
+
+    case 'notes_export_wiki_book': {
+      const md = ws.notes
+        .filter((n) => !n.is_trashed && !n.is_locked)
+        .map((n) => `# ${n.title}\n\n${n.content}`)
+        .join('\n\n---\n\n');
+      const fname = `NoteBook_Wiki_${new Date().toISOString().slice(0, 10)}.html`;
+      downloadBlob(
+        fname,
+        `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Note-Book Wiki</title></head><body><pre style="font-family:sans-serif;white-space:pre-wrap">${md.replace(/</g, '&lt;')}</pre></body></html>`,
+        'text/html;charset=utf-8',
+      );
+      return fname as T;
+    }
+
+    case 'notes_open_detached_window': {
+      const idParam = args.note_id ? `&id=${encodeURIComponent(String(args.note_id))}` : '';
+      window.open(`${window.location.pathname}?mode=notes_studio${idParam}`, '_blank', 'noopener');
+      return 'web_tab' as T;
+    }
+
+    case 'notes_save_snapshot': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      const rev = {
+        id: genId('rev'),
+        created_at: nowIso(),
+        label: String(args.label || 'Instantané'),
+        title: cur.title,
+        content: cur.content,
+        word_count: cur.word_count,
+      };
+      ws.notes[idx] = { ...cur, snapshots: [rev, ...(cur.snapshots ?? [])].slice(0, 20) };
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return ws.notes[idx] as T;
+    }
+
+    case 'notes_restore_revision': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const cur = ws.notes[idx];
+      const rev = (cur.snapshots ?? []).find((r) => r.id === args.revision_id);
+      if (!rev) throw 'Révision introuvable.';
+      ws.notes[idx] = computeStats(
+        { ...cur, title: rev.title, content: rev.content, updated_at: nowIso() },
+        ws.config.auto_extract_tags,
+      );
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return ws.notes[idx] as T;
+    }
+
+    case 'notes_set_word_goal': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      ws.notes[idx] = { ...ws.notes[idx], word_goal: args.goal ?? null };
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return ws.notes[idx] as T;
+    }
+
+    case 'notes_duplicate': {
+      const orig = ws.notes.find((n) => n.id === args.note_id);
+      if (!orig) throw 'Note introuvable.';
+      return runWebBackendCommand<T>('notes_create', {
+        input: {
+          title: `${orig.title} (Copie)`,
+          content: orig.content,
+          folder_id: orig.folder_id,
+          direction: orig.direction,
+        },
+      });
+    }
+
+    case 'notes_merge': {
+      const ids: string[] = args.source_ids ?? [];
+      const parts = ws.notes.filter((n) => ids.includes(n.id));
+      return runWebBackendCommand<T>('notes_create', {
+        input: {
+          title: String(args.new_title || 'Note fusionnée'),
+          content: parts.map((p) => `# ${p.title}\n\n${p.content}`).join('\n\n---\n\n'),
+        },
+      });
+    }
+
+    case 'notes_toggle_task_line': {
+      const idx = ws.notes.findIndex((n) => n.id === args.note_id);
+      if (idx < 0) throw 'Note introuvable.';
+      const lines = ws.notes[idx].content.split('\n');
+      const li = Number(args.line_index);
+      if (lines[li]) {
+        if (lines[li].includes('[ ]')) lines[li] = lines[li].replace('[ ]', '[x]');
+        else if (lines[li].includes('[x]') || lines[li].includes('[X]')) lines[li] = lines[li].replace(/\[[xX]\]/, '[ ]');
+      }
+      ws.notes[idx] = computeStats(
+        { ...ws.notes[idx], content: lines.join('\n'), updated_at: nowIso() },
+        ws.config.auto_extract_tags,
+      );
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return ws.notes[idx] as T;
+    }
+
+    case 'notes_save_template': {
+      const tpl: NoteTemplate = {
+        id: genId('tpl'),
+        name: String(args.name || 'Modèle'),
+        category: String(args.category || 'Général'),
+        description: String(args.description || ''),
+        content: String(args.content || ''),
+        is_builtin: false,
+      };
+      ws.templates.push(tpl);
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return tpl as T;
+    }
+
+    case 'notes_delete_template': {
+      ws.templates = ws.templates.filter((t) => t.id !== args.id);
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return undefined as T;
+    }
+
+    case 'notes_save_notion_databases': {
+      ws.notion_databases = Array.isArray(args.databases) ? args.databases : [];
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return undefined as T;
+    }
+
+    case 'notes_save_synced_block': {
+      const rec: SyncedBlockRecord = {
+        id: String(args.id),
+        title: String(args.title || 'Bloc synchronisé'),
+        content: String(args.content || ''),
+        updated_at: nowIso(),
+      };
+      ws.synced_blocks[rec.id] = rec;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return rec as T;
+    }
+
+    case 'notes_save_canvases': {
+      ws.canvases = Array.isArray(args.canvases) ? args.canvases : [];
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return undefined as T;
+    }
+
+    case 'notes_send_desktop_notification': {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        new Notification(String(args.title || 'Note-Book'), { body: String(args.body || '') });
+      }
+      return undefined as T;
+    }
+
+    case 'list_snippets':
+      return loadSnippets() as T;
+
+    case 'save_snippet': {
+      const list = loadSnippets();
+      const s = args.snippet as Snippet;
+      const idx = list.findIndex((x) => x.id === s.id);
+      const next = idx >= 0 ? list.map((x, i) => (i === idx ? s : x)) : [...list, { ...s, id: s.id || genId('snip') }];
+      window.localStorage.setItem(SNIPPETS_KEY, JSON.stringify(next));
+      return next as T;
+    }
+
+    case 'delete_snippet': {
+      const next = loadSnippets().filter((s) => s.id !== args.id);
+      window.localStorage.setItem(SNIPPETS_KEY, JSON.stringify(next));
+      return next as T;
+    }
+
+    case 'get_text_expander_config':
+      return {
+        enabled: true,
+        trigger_mode: 'instant',
+        char_delay_ms: 4,
+        backspace_delay_ms: 4,
+        paste_mode: 'auto',
+        form_opacity: 94,
+      } satisfies TextExpanderConfig as T;
+
+    case 'expand_snippet_for_editor': {
+      const s = loadSnippets().find((x) => x.id === args.id);
+      if (!s) throw 'Raccourci introuvable.';
+      const expanded = expandDynamicTokens(s.content);
+      return {
+        snippet_name: s.name,
+        expanded,
+        raw_content: s.content,
+        pending_fields: [] as SnippetFormField[],
+      } as T;
+    }
+
+    case 'copy_text_to_clipboard': {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(String(args.text ?? '')).catch(() => {});
+      }
+      return undefined as T;
+    }
+
+    case 'whisper_get_status':
+      return { engine_available: false, downloaded_models: [], active_model: '' } as T;
+
+    case 'whisper_start_dictation':
+    case 'whisper_download_engine':
+    case 'whisper_download_model':
+      throw 'La dictée locale Whisper nécessite la version Desktop Tauri.';
+
+    case 'whisper_stop_and_transcribe':
+      return { text: '', duration_ms: 0 } as T;
+
+    case 'open_file_in_os':
+    case 'reveal_in_explorer':
+    case 'notes_fetch_link_preview':
+    default:
+      return undefined as T;
+  }
+}

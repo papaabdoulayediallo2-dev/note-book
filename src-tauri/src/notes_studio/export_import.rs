@@ -1,0 +1,900 @@
+//! Importation (.md, .txt, .html, .textbundle) et Exportation multi-format
+//! (.md, .txt, .html, .rtf, .textbundle, .docx, .pdf, .epub) hors-ligne.
+
+use super::{
+    compute_note_stats, infer_title_from_content, now_iso, CreateNoteInput, NoteRecord,
+    NotesStudioStore,
+};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use lopdf::content::{Content, Operation};
+use lopdf::{Dictionary, Document, Object, Stream};
+use scraper::{Html, Selector};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+pub fn markdown_to_plain_text(md: &str) -> String {
+    let mut out = Vec::new();
+    for line in md.lines() {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") || t.trim() == "===" || t.trim() == "+++" {
+            continue;
+        }
+        let cleaned = t
+            .trim_start_matches('#')
+            .trim_start()
+            .trim_start_matches("+++ ")
+            .replace("- [ ] ", "[ ] ")
+            .replace("- [x] ", "[x] ")
+            .replace("- [X] ", "[x] ")
+            .replace("**", "")
+            .replace("__", "")
+            .replace("~~", "")
+            .replace("==", "")
+            .replace("<u>", "")
+            .replace("</u>", "")
+            .replace("<sup>", "^")
+            .replace("</sup>", "")
+            .replace("<sub>", "_")
+            .replace("</sub>", "");
+        out.push(cleaned);
+    }
+    out.join("\n")
+}
+
+pub fn markdown_to_standalone_html(
+    title: &str,
+    md: &str,
+    rtl: bool,
+    embedded_images: &[(String, String)],
+) -> String {
+    super::interactive_export::build_interactive_html(title, md, rtl, embedded_images, false)
+}
+
+fn inline_md_to_html(line: &str) -> String {
+    super::interactive_export::inline_md_to_html(line)
+}
+
+pub fn markdown_to_rtf(title: &str, md: &str) -> String {
+    fn rtf_escape(text: &str) -> String {
+        let mut out = String::new();
+        for ch in text.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '{' => out.push_str("\\{"),
+                '}' => out.push_str("\\}"),
+                '\t' => out.push_str("\\tab "),
+                c if (c as u32) < 128 => out.push(c),
+                c => out.push_str(&format!("\\u{}?", c as i32)),
+            }
+        }
+        out
+    }
+
+    let mut rtf = String::from(
+        "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Segoe UI;}{\\f1 Consolas;}}\n\\viewkind4\\uc1\\pard\\sa160\\sl288\\slmult1\\f0\\fs22 ",
+    );
+    rtf.push_str(&format!("{{\\b\\fs36 {}}}\\par\n", rtf_escape(title)));
+    for line in md.lines() {
+        let t = line.trim_start();
+        if let Some(h1) = t.strip_prefix("# ") {
+            rtf.push_str(&format!("{{\\b\\fs32 {}}}\\par\n", rtf_escape(h1)));
+        } else if let Some(h2) = t.strip_prefix("## ") {
+            rtf.push_str(&format!("{{\\b\\fs28 {}}}\\par\n", rtf_escape(h2)));
+        } else if let Some(h3) = t.strip_prefix("### ") {
+            rtf.push_str(&format!("{{\\b\\fs24 {}}}\\par\n", rtf_escape(h3)));
+        } else if let Some(done) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) {
+            rtf.push_str(&format!("[x] {}\\par\n", rtf_escape(done)));
+        } else if let Some(todo) = t.strip_prefix("- [ ] ") {
+            rtf.push_str(&format!("[ ] {}\\par\n", rtf_escape(todo)));
+        } else {
+            rtf.push_str(&format!("{}\\par\n", rtf_escape(line)));
+        }
+    }
+    rtf.push('}');
+    rtf
+}
+
+fn write_fallback_lopdf(title: &str, md: &str, out_path: &Path) -> Result<(), String> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.new_object_id();
+
+    let mut font_dict = Dictionary::new();
+    font_dict.set("Type", Object::Name(b"Font".to_vec()));
+    font_dict.set("Subtype", Object::Name(b"Type1".to_vec()));
+    font_dict.set("BaseFont", Object::Name(b"Helvetica".to_vec()));
+    font_dict.set("Encoding", Object::Name(b"WinAnsiEncoding".to_vec()));
+    doc.objects.insert(font_id, Object::Dictionary(font_dict));
+
+    let plain = format!("{}\n\n{}", title, markdown_to_plain_text(md));
+    let mut wrapped_lines: Vec<String> = Vec::new();
+    for para in plain.lines() {
+        if para.trim().is_empty() {
+            wrapped_lines.push(String::new());
+            continue;
+        }
+        let mut current = String::new();
+        for word in para.split_whitespace() {
+            if current.chars().count() + word.chars().count() + 1 > 88 {
+                wrapped_lines.push(current);
+                current = word.to_string();
+            } else {
+                if !current.is_empty() {
+                    current.push(' ');
+                }
+                current.push_str(word);
+            }
+        }
+        if !current.is_empty() {
+            wrapped_lines.push(current);
+        }
+    }
+    if wrapped_lines.is_empty() {
+        wrapped_lines.push(title.to_string());
+    }
+
+    let mut page_ids = Vec::new();
+    for chunk in wrapped_lines.chunks(46) {
+        let mut ops = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec![Object::Name(b"F1".to_vec()), Object::Real(11.0)]),
+        ];
+        let mut y = 785.0f32;
+        for line in chunk {
+            let safe_latin: Vec<u8> = line
+                .chars()
+                .map(|c| {
+                    let code = c as u32;
+                    if (32..=255).contains(&code) {
+                        code as u8
+                    } else {
+                        b'?'
+                    }
+                })
+                .collect();
+            ops.push(Operation::new(
+                "Tm",
+                vec![
+                    Object::Real(1.0),
+                    Object::Real(0.0),
+                    Object::Real(0.0),
+                    Object::Real(1.0),
+                    Object::Real(54.0),
+                    Object::Real(y),
+                ],
+            ));
+            ops.push(Operation::new(
+                "Tj",
+                vec![Object::string_literal(safe_latin)],
+            ));
+            y -= 15.5;
+        }
+        ops.push(Operation::new("ET", vec![]));
+
+        let content_bytes = Content { operations: ops }
+            .encode()
+            .map_err(|e| format!("Encodage flux PDF impossible : {}", e))?;
+        let content_id = doc.add_object(Stream::new(Dictionary::new(), content_bytes));
+
+        let mut fonts = Dictionary::new();
+        fonts.set("F1", Object::Reference(font_id));
+        let mut resources = Dictionary::new();
+        resources.set("Font", Object::Dictionary(fonts));
+
+        let mut page = Dictionary::new();
+        page.set("Type", Object::Name(b"Page".to_vec()));
+        page.set("Parent", Object::Reference(pages_id));
+        page.set(
+            "MediaBox",
+            vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Real(595.28),
+                Object::Real(841.89),
+            ],
+        );
+        page.set("Resources", Object::Dictionary(resources));
+        page.set("Contents", Object::Reference(content_id));
+        let pid = doc.add_object(page);
+        page_ids.push(Object::Reference(pid));
+    }
+
+    let mut pages_dict = Dictionary::new();
+    pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+    pages_dict.set("Count", Object::Integer(page_ids.len() as i64));
+    pages_dict.set("Kids", Object::Array(page_ids));
+    doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
+
+    let mut catalog = Dictionary::new();
+    catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+    catalog.set("Pages", Object::Reference(pages_id));
+    let cat_id = doc.add_object(catalog);
+    doc.trailer.set("Root", Object::Reference(cat_id));
+    doc.save(out_path)
+        .map_err(|e| format!("Sauvegarde PDF impossible : {}", e))?;
+    Ok(())
+}
+
+pub fn write_epub_archive(
+    id: &str,
+    title: &str,
+    html_body_content: &str,
+    out_path: &Path,
+) -> Result<(), String> {
+    let f = std::fs::File::create(out_path)
+        .map_err(|e| format!("Création fichier EPUB impossible : {}", e))?;
+    let mut zw = ZipWriter::new(f);
+
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    // EPUB spec requires `mimetype` as first uncompressed entry
+    zw.start_file("mimetype", stored).map_err(|e| e.to_string())?;
+    zw.write_all(b"application/epub+zip")
+        .map_err(|e| e.to_string())?;
+
+    zw.start_file("META-INF/container.xml", deflated)
+        .map_err(|e| e.to_string())?;
+    zw.write_all(
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let opf = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:cryptinel:{id}</dc:identifier>
+    <dc:title>{title}</dc:title>
+    <dc:language>fr</dc:language>
+    <dc:creator>Cryptinel Studio Notes Pro</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+  </spine>
+</package>"#,
+        id = xml_escape(id),
+        title = xml_escape(title)
+    );
+    zw.start_file("OEBPS/content.opf", deflated)
+        .map_err(|e| e.to_string())?;
+    zw.write_all(opf.as_bytes()).map_err(|e| e.to_string())?;
+
+    let nav = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>Navigation</title></head>
+<body>
+<nav epub:type="toc"><ol><li><a href="chapter1.xhtml">{title}</a></li></ol></nav>
+</body>
+</html>"#,
+        title = xml_escape(title)
+    );
+    zw.start_file("OEBPS/nav.xhtml", deflated)
+        .map_err(|e| e.to_string())?;
+    zw.write_all(nav.as_bytes()).map_err(|e| e.to_string())?;
+
+    let xhtml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="UTF-8"/>
+<title>{title}</title>
+<style>body {{ font-family: Georgia, serif; line-height: 1.65; margin: 1.5em; }}</style>
+</head>
+<body>
+{body}
+</body>
+</html>"#,
+        title = xml_escape(title),
+        body = html_body_content
+    );
+    zw.start_file("OEBPS/chapter1.xhtml", deflated)
+        .map_err(|e| e.to_string())?;
+    zw.write_all(xhtml.as_bytes()).map_err(|e| e.to_string())?;
+    zw.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+impl NotesStudioStore {
+    pub fn export_note_to_path(
+        &self,
+        note_id: &str,
+        format: &str,
+        output_path: &Path,
+        plaintext_override: Option<String>,
+    ) -> Result<String, String> {
+        let note = {
+            let guard = self.state.read();
+            guard
+                .notes
+                .iter()
+                .find(|n| n.id == note_id)
+                .cloned()
+                .ok_or_else(|| "Note introuvable.".to_string())?
+        };
+
+        let content = if note.is_locked {
+            plaintext_override.ok_or_else(|| {
+                "Note chiffrée : déverrouillez-la avant d'exporter.".to_string()
+            })?
+        } else {
+            plaintext_override.unwrap_or_else(|| note.content.clone())
+        };
+
+        if let Some(parent) = output_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+
+        let rtl = note.direction == "rtl" || super::has_rtl_chars(&content);
+        let fmt = format.trim().to_ascii_lowercase();
+
+        match fmt.as_str() {
+            "md" | "markdown" => {
+                std::fs::write(output_path, &content)
+                    .map_err(|e| format!("Export Markdown impossible : {}", e))?;
+            }
+            "txt" | "text" => {
+                let txt = markdown_to_plain_text(&content);
+                std::fs::write(output_path, txt)
+                    .map_err(|e| format!("Export TXT impossible : {}", e))?;
+            }
+            "rtf" => {
+                let rtf = markdown_to_rtf(&note.title, &content);
+                std::fs::write(output_path, rtf)
+                    .map_err(|e| format!("Export RTF impossible : {}", e))?;
+            }
+            "html" => {
+                let imgs = self.collect_embedded_images(&note);
+                let html = markdown_to_standalone_html(&note.title, &content, rtl, &imgs);
+                std::fs::write(output_path, html)
+                    .map_err(|e| format!("Export HTML impossible : {}", e))?;
+            }
+            "textbundle" => {
+                let f = std::fs::File::create(output_path)
+                    .map_err(|e| format!("Création TextBundle impossible : {}", e))?;
+                let mut zw = ZipWriter::new(f);
+                let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+                let info_json = serde_json::json!({
+                    "version": 2,
+                    "type": "net.shinyfrog.bear",
+                    "creatorIdentifier": "com.cryptinelstudio.desktop",
+                    "sourceURL": format!("cryptinel://note/{}", note.id),
+                    "tags": note.tags,
+                });
+                zw.start_file("info.json", opts).map_err(|e| e.to_string())?;
+                zw.write_all(serde_json::to_string_pretty(&info_json).unwrap_or_default().as_bytes())
+                    .map_err(|e| e.to_string())?;
+
+                zw.start_file("text.markdown", opts).map_err(|e| e.to_string())?;
+                zw.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+
+                for att in &note.attachments {
+                    let src = self.resolve_attachment_path(&att.rel_path);
+                    if src.is_file() && let Ok(bytes) = std::fs::read(&src) {
+                        let entry = format!("assets/{}", att.name);
+                        if zw.start_file(entry, opts).is_ok() {
+                            let _ = zw.write_all(&bytes);
+                        }
+                    }
+                }
+                zw.finish().map_err(|e| e.to_string())?;
+            }
+            "docx" => {
+                let plain = format!("{}\n\n{}", note.title, markdown_to_plain_text(&content));
+                let pages = vec![(1u32, plain)];
+                crate::pdf_helper::write_docx_from_pages(&pages, output_path)?;
+            }
+            "pdf_normal" => {
+                let imgs = self.collect_embedded_images(&note);
+                let html = super::interactive_export::build_interactive_html(
+                    &note.title,
+                    &content,
+                    rtl,
+                    &imgs,
+                    true,
+                );
+                if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path)
+                    .is_err()
+                {
+                    write_fallback_lopdf(&note.title, &content, output_path)?;
+                }
+            }
+            "pdf" | "pdf_interactive" => {
+                let imgs = self.collect_embedded_images(&note);
+                let html = super::interactive_export::build_interactive_html(
+                    &note.title,
+                    &content,
+                    rtl,
+                    &imgs,
+                    true,
+                );
+                if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path)
+                    .is_err()
+                {
+                    write_fallback_lopdf(&note.title, &content, output_path)?;
+                }
+                super::interactive_export::enrich_pdf_with_interactivity(
+                    output_path,
+                    &note.title,
+                    &content,
+                )?;
+            }
+            "epub" => {
+                let html_body = content
+                    .lines()
+                    .map(|l| format!("<p>{}</p>", inline_md_to_html(l)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                write_epub_archive(&note.id, &note.title, &html_body, output_path)?;
+            }
+            _ => {
+                return Err(format!("Format d'export non pris en charge : {}", format));
+            }
+        }
+
+        Ok(output_path.to_string_lossy().to_string())
+    }
+
+    fn collect_embedded_images(&self, note: &NoteRecord) -> Vec<(String, String)> {
+                let mut out = Vec::new();
+        for att in &note.attachments {
+            if matches!(
+                att.kind,
+                super::NoteAttachmentKind::Image | super::NoteAttachmentKind::Sketch
+            ) {
+                let abs = self.resolve_attachment_path(&att.rel_path);
+                if abs.is_file() && let Ok(bytes) = std::fs::read(&abs) {
+                    out.push((
+                        format!("{}|{}", att.id, att.name),
+                        format!("data:{};base64,{}", att.mime, B64.encode(&bytes)),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn import_note_from_path(&self, src_path: &Path) -> Result<NoteRecord, String> {
+        if !src_path.is_file() {
+            return Err(format!("Fichier introuvable : {}", src_path.display()));
+        }
+        let ext = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Note importée")
+            .to_string();
+
+        if ext == "textbundle" || ext == "zip" {
+            let f = std::fs::File::open(src_path).map_err(|e| e.to_string())?;
+            let mut za = ZipArchive::new(f).map_err(|e| format!("Archive invalide : {}", e))?;
+            let mut md_text = String::new();
+            let mut extracted_files: Vec<(String, Vec<u8>)> = Vec::new();
+
+            for i in 0..za.len() {
+                let mut file = za.by_index(i).map_err(|e| e.to_string())?;
+                let name = file.name().to_string();
+                if file.is_dir() {
+                    continue;
+                }
+                if name.ends_with("text.markdown") || name.ends_with("text.txt") || name.ends_with(".md") {
+                    if md_text.is_empty() {
+                        let _ = file.read_to_string(&mut md_text);
+                    }
+                } else if name.contains("assets/") {
+                    let fname = Path::new(&name)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "asset.bin".to_string());
+                    let mut buf = Vec::new();
+                    if file.read_to_end(&mut buf).is_ok() {
+                        extracted_files.push((fname, buf));
+                    }
+                }
+            }
+
+            let created = self.create_note(CreateNoteInput {
+                title: Some(infer_title_from_content(&stem, &md_text)),
+                content: Some(md_text),
+                ..Default::default()
+            })?;
+
+            if !extracted_files.is_empty() {
+                let note_assets = self.assets_dir().join(&created.id);
+                let _ = std::fs::create_dir_all(&note_assets);
+                for (fname, buf) in extracted_files {
+                    let tmp = note_assets.join(&fname);
+                    if std::fs::write(&tmp, &buf).is_ok() {
+                        let _ = self.add_attachment_from_path(&created.id, &tmp, false);
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                }
+            }
+            let snap = self.snapshot();
+            return snap
+                .notes
+                .into_iter()
+                .find(|n| n.id == created.id)
+                .ok_or_else(|| "Erreur lecture note importée.".to_string());
+        }
+
+        let raw = std::fs::read_to_string(src_path)
+            .map_err(|e| format!("Lecture fichier impossible : {}", e))?;
+
+        let (title, body) = if ext == "html" || ext == "htm" {
+            let doc = Html::parse_document(&raw);
+            let title_sel = Selector::parse("title").ok();
+            let html_title = title_sel
+                .and_then(|sel| doc.select(&sel).next())
+                .map(|el| el.text().collect::<String>().trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(stem);
+            let body_sel = Selector::parse("body").ok();
+            let text = body_sel
+                .and_then(|sel| doc.select(&sel).next())
+                .map(|el| el.text().collect::<Vec<_>>().join(" "))
+                .unwrap_or(raw);
+            (html_title, text.split_whitespace().collect::<Vec<_>>().join(" "))
+        } else {
+            (infer_title_from_content(&stem, &raw), raw)
+        };
+
+        let mut note = self.create_note(CreateNoteInput {
+            title: Some(title),
+            content: Some(body),
+            ..Default::default()
+        })?;
+        let mut guard = self.state.write();
+        let auto = guard.config.auto_extract_tags;
+        if let Some(n) = guard.notes.iter_mut().find(|n| n.id == note.id) {
+            compute_note_stats(n, auto);
+            n.updated_at = now_iso();
+            note = n.clone();
+            let _ = self.persist_locked(&guard);
+        }
+        Ok(note)
+    }
+
+    pub fn default_export_filename(title: &str, format: &str) -> PathBuf {
+        let safe: String = title
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let trimmed = safe.trim();
+        let base = if trimmed.is_empty() { "note" } else { trimmed };
+        let ext = match format {
+            "markdown" => "md",
+            "text" => "txt",
+            "pdf_normal" | "pdf_interactive" => "pdf",
+            other => other,
+        };
+        PathBuf::from(format!("{}.{}", base, ext))
+    }
+
+    /// Exports the entire workspace (store.json, Markdown copies, and all assets) into a portable ZIP archive.
+    /// When `password` is non-empty, wraps the archive payload encrypted with AES-256-GCM + PBKDF2.
+    pub fn backup_workspace_zip(
+        &self,
+        output_path: &Path,
+        password: Option<&str>,
+    ) -> Result<String, String> {
+        let data_clone = {
+            let guard = self.state.read();
+            guard.clone()
+        };
+        if let Some(parent) = output_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        let build_inner_zip = |buf: &mut std::io::Cursor<Vec<u8>>| -> Result<(), String> {
+            let mut zw = ZipWriter::new(buf);
+            let json_bytes = serde_json::to_vec_pretty(&data_clone)
+                .map_err(|e| format!("Sérialisation store impossible : {}", e))?;
+            zw.start_file("store.json", opts).map_err(|e| e.to_string())?;
+            zw.write_all(&json_bytes).map_err(|e| e.to_string())?;
+
+            for note in &data_clone.notes {
+                if note.is_trashed || note.is_locked {
+                    continue;
+                }
+                let fname = Self::default_export_filename(&note.title, "md");
+                let short_id = note.id.chars().take(6).collect::<String>();
+                let stem = fname.file_stem().and_then(|s| s.to_str()).unwrap_or("note");
+                let entry_name = format!("notes/{}_{}.md", stem, short_id);
+                if zw.start_file(entry_name, opts).is_ok() {
+                    let _ = zw.write_all(note.content.as_bytes());
+                }
+                for att in &note.attachments {
+                    let src = self.resolve_attachment_path(&att.rel_path);
+                    if src.is_file() && let Ok(bytes) = std::fs::read(&src) {
+                        let asset_entry = format!("assets/{}", att.rel_path.replace('\\', "/"));
+                        if zw.start_file(asset_entry, opts).is_ok() {
+                            let _ = zw.write_all(&bytes);
+                        }
+                    }
+                }
+            }
+            zw.finish().map_err(|e| e.to_string())?;
+            Ok(())
+        };
+
+        let clean_pw = password.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(pw) = clean_pw {
+            let mut inner_cursor = std::io::Cursor::new(Vec::<u8>::new());
+            build_inner_zip(&mut inner_cursor)?;
+            let inner_b64 = B64.encode(inner_cursor.into_inner());
+            let (cipher_b64, nonce_b64, salt_b64) =
+                super::crypto::encrypt_note_content(&inner_b64, pw)?;
+            let wrapper = serde_json::json!({
+                "format": "cryptinel-notes-encrypted-backup-v1",
+                "kdf": "PBKDF2-HMAC-SHA256-100000",
+                "cipher": "AES-256-GCM",
+                "salt_b64": salt_b64,
+                "nonce_b64": nonce_b64,
+                "cipher_b64": cipher_b64,
+            });
+            let f = std::fs::File::create(output_path)
+                .map_err(|e| format!("Création sauvegarde ZIP impossible : {}", e))?;
+            let mut outer = ZipWriter::new(f);
+            outer
+                .start_file("NoteBook_Encrypted_Vault.json", opts)
+                .map_err(|e| e.to_string())?;
+            let w_bytes = serde_json::to_vec_pretty(&wrapper).map_err(|e| e.to_string())?;
+            outer.write_all(&w_bytes).map_err(|e| e.to_string())?;
+            outer
+                .start_file("README_ENCRYPTED.txt", opts)
+                .map_err(|e| e.to_string())?;
+            outer
+                .write_all(b"Archive protegee par chiffrement AES-256-GCM (Note-Book).\n")
+                .map_err(|e| e.to_string())?;
+            outer.finish().map_err(|e| e.to_string())?;
+            return Ok(output_path.to_string_lossy().to_string());
+        }
+
+        let f = std::fs::File::create(output_path)
+            .map_err(|e| format!("Création sauvegarde ZIP impossible : {}", e))?;
+        let mut zw = ZipWriter::new(f);
+        let json_bytes = serde_json::to_vec_pretty(&data_clone)
+            .map_err(|e| format!("Sérialisation store impossible : {}", e))?;
+        zw.start_file("store.json", opts).map_err(|e| e.to_string())?;
+        zw.write_all(&json_bytes).map_err(|e| e.to_string())?;
+
+        for note in &data_clone.notes {
+            if note.is_trashed || note.is_locked {
+                continue;
+            }
+            let fname = Self::default_export_filename(&note.title, "md");
+            let short_id = note.id.chars().take(6).collect::<String>();
+            let stem = fname.file_stem().and_then(|s| s.to_str()).unwrap_or("note");
+            let entry_name = format!("notes/{}_{}.md", stem, short_id);
+            if zw.start_file(entry_name, opts).is_ok() {
+                let _ = zw.write_all(note.content.as_bytes());
+            }
+            for att in &note.attachments {
+                let src = self.resolve_attachment_path(&att.rel_path);
+                if src.is_file() && let Ok(bytes) = std::fs::read(&src) {
+                    let asset_entry = format!("assets/{}", att.rel_path.replace('\\', "/"));
+                    if zw.start_file(asset_entry, opts).is_ok() {
+                        let _ = zw.write_all(&bytes);
+                    }
+                }
+            }
+        }
+
+        zw.finish().map_err(|e| e.to_string())?;
+        Ok(output_path.to_string_lossy().to_string())
+    }
+
+    /// Exports all matching active notes (filtered by optional #tag) into either a static Wiki HTML site
+    /// (`html_book`) with sidebar navigation, search and SVG Knowledge Graph, or a combined PDF book (`pdf_book`).
+    pub fn export_wiki_book(
+        &self,
+        tag_filter: Option<&str>,
+        format: &str,
+        output_path: &Path,
+    ) -> Result<String, String> {
+        let notes: Vec<NoteRecord> = {
+            let guard = self.state.read();
+            let norm_tag = tag_filter
+                .map(super::normalize_tag)
+                .filter(|s| !s.is_empty());
+            guard
+                .notes
+                .iter()
+                .filter(|n| !n.is_trashed && !n.is_locked)
+                .filter(|n| match &norm_tag {
+                    None => true,
+                    Some(tf) => n
+                        .tags
+                        .iter()
+                        .any(|t| t == tf || t.starts_with(&format!("{}/", tf))),
+                })
+                .cloned()
+                .collect()
+        };
+
+        if notes.is_empty() {
+            return Err("Aucune note déverrouillée trouvée pour cet export par lot.".to_string());
+        }
+        if let Some(parent) = output_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+
+        let book_title = match tag_filter.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) => format!("Livre Wiki — #{}", t),
+            None => "Livre Wiki Complet — Notes Pro".to_string(),
+        };
+
+        if format == "pdf_book" {
+            let mut combined = format!(
+                "# {}\n\n*{} note(s) exportée(s) le {}*\n\n---\n\n",
+                book_title,
+                notes.len(),
+                now_iso()
+            );
+            for (idx, n) in notes.iter().enumerate() {
+                combined.push_str(&format!("# {}. {}\n\n", idx + 1, n.title));
+                if !n.tags.is_empty() {
+                    combined.push_str(&format!(
+                        "*Tags : {}*\n\n",
+                        n.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")
+                    ));
+                }
+                combined.push_str(&n.content);
+                combined.push_str("\n\n---\n\n");
+            }
+            let html = super::interactive_export::build_interactive_html(
+                &book_title,
+                &combined,
+                false,
+                &[],
+                true,
+            );
+            if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path).is_err()
+            {
+                write_fallback_lopdf(&book_title, &combined, output_path)?;
+            }
+            return Ok(output_path.to_string_lossy().to_string());
+        }
+
+        // Static interactive HTML Wiki Book with sidebar, instant search, and embedded SVG Knowledge Graph
+        let mut combined_md = String::new();
+        for n in &notes {
+            combined_md.push_str(&format!(
+                "\n<section class=\"wiki-chapter\" data-chapter-id=\"{}\" data-chapter-title=\"{}\">\n\n# {}\n\n{}\n\n</section>\n",
+                xml_escape(&n.id),
+                xml_escape(&n.title.to_lowercase()),
+                n.title,
+                n.content
+            ));
+        }
+
+        // Simple deterministic circular SVG Knowledge Graph of the exported notes
+        let mut graph_svg = String::from(
+            "<svg viewBox=\"0 0 640 280\" style=\"width:100%;max-height:260px;background:#0f172a;border-radius:12px;margin:12px 0\">",
+        );
+        let total = notes.len().max(1);
+        let mut coords: Vec<(f64, f64)> = Vec::with_capacity(total);
+        for i in 0..notes.len() {
+            let angle = (i as f64 / total as f64) * std::f64::consts::TAU;
+            let cx = 320.0 + angle.cos() * 210.0;
+            let cy = 140.0 + angle.sin() * 95.0;
+            coords.push((cx, cy));
+        }
+        for (i, n) in notes.iter().enumerate() {
+            let low = n.content.to_lowercase();
+            for (j, target) in notes.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                let pat = format!("[[{}", target.title.trim().to_lowercase());
+                if low.contains(&pat) {
+                    let (x1, y1) = coords[i];
+                    let (x2, y2) = coords[j];
+                    graph_svg.push_str(&format!(
+                        "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"#ef4444\" stroke-opacity=\"0.65\" stroke-width=\"1.5\"/>"
+                    ));
+                }
+            }
+        }
+        for (i, n) in notes.iter().enumerate() {
+            let (x, y) = coords[i];
+            graph_svg.push_str(&format!(
+                "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"11\" fill=\"#ef4444\"/><text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#e2e8f0\" font-size=\"10\">{}</text>",
+                y + 22.0,
+                xml_escape(&n.title.chars().take(18).collect::<String>())
+            ));
+        }
+        graph_svg.push_str("</svg>");
+
+        let sidebar_items = notes
+            .iter()
+            .map(|n| {
+                format!(
+                    "<a class=\"wiki-nav-link\" data-filter=\"{}\" href=\"#{}\" style=\"display:block;padding:6px 8px;border-radius:6px;text-decoration:none;color:inherit\">{}</a>",
+                    xml_escape(&n.title.to_lowercase()),
+                    xml_escape(&n.id),
+                    xml_escape(&n.title)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let body_sections = notes
+            .iter()
+            .map(|n| {
+                let inner_html = super::interactive_export::build_interactive_html(
+                    &n.title,
+                    &n.content,
+                    n.direction == "rtl",
+                    &self.collect_embedded_images(n),
+                    false,
+                );
+                let body_extract = inner_html
+                    .split("<body>")
+                    .nth(1)
+                    .and_then(|s| s.split("</body>").next())
+                    .unwrap_or(&inner_html);
+                format!(
+                    "<article id=\"{}\" class=\"wiki-page\" data-page-title=\"{}\" style=\"margin-bottom:36px;padding-bottom:24px;border-bottom:1px solid #e2e8f0\">{}</article>",
+                    xml_escape(&n.id),
+                    xml_escape(&format!("{} {}", n.title.to_lowercase(), n.tags.join(" "))),
+                    body_extract
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let full_wiki_html = format!(
+            "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\"/><title>{title}</title>\
+<style>body{{margin:0;font-family:Inter,Segoe UI,sans-serif;background:#f8fafc;color:#0f172a;display:flex;min-height:100vh}}\
+aside{{width:280px;background:#0f172a;color:#e2e8f0;padding:16px;position:sticky;top:0;height:100vh;overflow:auto;box-sizing:border-box}}\
+main{{flex:1;max-width:960px;margin:0 auto;padding:28px}}input#wsearch{{width:100%;padding:8px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;margin:8px 0 12px;box-sizing:border-box}}</style>\
+</head><body><aside><h2 style=\"margin:0 0 6px;font-size:15px\">{title}</h2>\
+<input id=\"wsearch\" type=\"search\" placeholder=\"Filtrer les notes...\"/>\
+{nav}</aside><main><h1>{title}</h1><h3>Graphe de Connaissances</h3>{graph}{pages}</main>\
+<script>document.getElementById('wsearch').addEventListener('input',function(e){{var q=e.target.value.toLowerCase();\
+document.querySelectorAll('.wiki-nav-link').forEach(function(a){{a.style.display=!q||a.dataset.filter.includes(q)?'block':'none';}});\
+document.querySelectorAll('.wiki-page').forEach(function(p){{p.style.display=!q||p.dataset.pageTitle.includes(q)||p.innerText.toLowerCase().includes(q)?'block':'none';}});}});</script></body></html>",
+            title = xml_escape(&book_title),
+            nav = sidebar_items,
+            graph = graph_svg,
+            pages = body_sections
+        );
+        std::fs::write(output_path, full_wiki_html).map_err(|e| e.to_string())?;
+        let _ = combined_md;
+        Ok(output_path.to_string_lossy().to_string())
+    }
+}

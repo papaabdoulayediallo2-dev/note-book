@@ -1,0 +1,960 @@
+  @import "tailwindcss";
+
+  @theme {
+    /* Default Cryptinel Pro Obsidian Neutral Scale (Linear / Vercel inspired) */
+    --color-slate-950: #09090b;
+    --color-slate-900: #0f0f12;
+    --color-slate-800: #16161b;
+    --color-slate-700: #23232b;
+    --color-slate-600: #32323d;
+    --color-slate-500: #71717a;
+    --color-slate-400: #a1a1aa;
+    --color-slate-300: #d4d4d8;
+    --color-slate-200: #e4e4e7;
+    --color-slate-100: #f4f4f5;
+    --color-slate-50: #fafafa;
+
+    /* Cryptinel Studio Signature Red Accent Scale (Refined Matte Crimson) */
+    --color-blue-950: #240b0c;
+    --color-blue-900: #3b1214;
+    --color-blue-800: #5a1a1e;
+    --color-blue-700: #b92b30;
+    --color-blue-600: #d9383e;
+    --color-blue-500: #e5484d;
+    --color-blue-400: #f26468;
+    --color-blue-300: #ff8a8a;
+    --color-blue-200: #ffc4c4;
+    --color-blue-100: #ffe4e4;
+    --color-blue-50: #fff2f2;
+
+    /* Unify Sky, Cyan, Indigo, Amber & Yellow globally into Cryptinel Signature Red */
+    --color-sky-950: #240b0c;
+    --color-sky-900: #3b1214;
+    --color-sky-800: #5a1a1e;
+    --color-sky-700: #b92b30;
+    --color-sky-600: #d9383e;
+    --color-sky-500: #e5484d;
+    --color-sky-400: #f26468;
+    --color-sky-300: #ff8a8a;
+    --color-sky-200: #ffc4c4;
+    --color-sky-100: #ffe4e4;
+    --color-sky-50: #fff2f2;
+
+    --color-cyan-950: #240b0c;
+    --color-cyan-900: #3b1214;
+    --color-cyan-800: #5a1a1e;
+    --color-cyan-700: #b92b30;
+    --color-cyan-600: #d9383e;
+    --color-cyan-500: #e5484d;
+    --color-cyan-400: #f26468;
+    --color-cyan-300: #ff8a8a;
+    --color-cyan-200: #ffc4c4;
+    --color-cyan-100: #ffe4e4;
+    --color-cyan-50: #fff2f2;
+
+    --color-indigo-950: #240b0c;
+    --color-indigo-900: #3b1214;
+    --color-indigo-800: #5a1a1e;
+    --color-indigo-700: #b92b30;
+    --color-indigo-600: #d9383e;
+    --color-indigo-500: #e5484d;
+    --color-indigo-400: #f26468;
+    --color-indigo-300: #ff8a8a;
+    --color-indigo-200: #ffc4c4;
+    --color-indigo-100: #ffe4e4;
+    --color-indigo-50: #fff2f2;
+
+    --color-amber-950: #240b0c;
+    --color-amber-900: #3b1214;
+    --color-amber-800: #5a1a1e;
+    --color-amber-700: #b92b30;
+    --color-amber-600: #d9383e;
+    --color-amber-500: #e5484d;
+    --color-amber-400: #f26468;
+    --color-amber-300: #ff8a8a;
+    --color-amber-200: #ffc4c4;
+    --color-amber-100: #ffe4e4;
+    --color-amber-50: #fff2f2;
+
+    --color-yellow-950: #240b0c;
+    --color-yellow-900: #3b1214;
+    --color-yellow-800: #5a1a1e;
+    --color-yellow-700: #b92b30;
+    --color-yellow-600: #d9383e;
+    --color-yellow-500: #e5484d;
+    --color-yellow-400: #f26468;
+    --color-yellow-300: #ff8a8a;
+    --color-yellow-200: #ffc4c4;
+    --color-yellow-100: #ffe4e4;
+    --color-yellow-50: #fff2f2;
+
+    /* Neutral Steel-Silver Scale (Replaces neon emerald/green/teal/lime globally on desktop) */
+    --color-emerald-950: #141418;
+    --color-emerald-900: #1c1c22;
+    --color-emerald-800: #272730;
+    --color-emerald-700: #32323e;
+    --color-emerald-600: #3f3f4c;
+    --color-emerald-500: #525263;
+    --color-emerald-400: #d4d4d8;
+    --color-emerald-300: #e4e4e7;
+    --color-emerald-200: #f4f4f5;
+    --color-emerald-100: #fafafa;
+    --color-emerald-50: #ffffff;
+
+    --color-green-950: #141418;
+    --color-green-900: #1c1c22;
+    --color-green-800: #272730;
+    --color-green-700: #32323e;
+    --color-green-600: #3f3f4c;
+    --color-green-500: #525263;
+    --color-green-400: #d4d4d8;
+    --color-green-300: #e4e4e7;
+    --color-green-200: #f4f4f5;
+    --color-green-100: #fafafa;
+    --color-green-50: #ffffff;
+
+    --color-teal-950: #141418;
+    --color-teal-900: #1c1c22;
+    --color-teal-800: #272730;
+    --color-teal-700: #32323e;
+    --color-teal-600: #3f3f4c;
+    --color-teal-500: #525263;
+    --color-teal-400: #d4d4d8;
+    --color-teal-300: #e4e4e7;
+    --color-teal-200: #f4f4f5;
+    --color-teal-100: #fafafa;
+    --color-teal-50: #ffffff;
+
+    --color-lime-950: #141418;
+    --color-lime-900: #1c1c22;
+    --color-lime-800: #272730;
+    --color-lime-700: #32323e;
+    --color-lime-600: #3f3f4c;
+    --color-lime-500: #525263;
+    --color-lime-400: #d4d4d8;
+    --color-lime-300: #e4e4e7;
+    --color-lime-200: #f4f4f5;
+    --color-lime-100: #fafafa;
+    --color-lime-50: #ffffff;
+  }
+
+  @layer base {
+
+    :root,
+    html[data-theme="cryptinelhack"] {
+      --bg-primary: #09090b;
+      --bg-secondary: #0f0f12;
+      --bg-card: #16161b;
+      --border-color: #23232b;
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --accent: #e5484d;
+      --accent-hover: #d9383e;
+      --accent-soft: #f26468;
+      --accent-bg: rgba(229, 72, 77, 0.13);
+      --accent-border: rgba(229, 72, 77, 0.34);
+      --success: #d4d4d8;
+      --warning: #e5484d;
+      --danger: #e5484d;
+    }
+
+    /* ── Theme 2: Windows 11 Settings — Sober Dark (Mica #202020 + Steel Blue #9EABAE) ── */
+    html[data-theme="windows-dark"] {
+      --color-slate-950: #1c1c1c;
+      --color-slate-900: #202020;
+      --color-slate-800: #2b2b2b;
+      --color-slate-700: #383838;
+      --color-slate-600: #4c4c4c;
+      --color-slate-500: #8e8e93;
+      --color-slate-400: #b3b3b8;
+      --color-slate-300: #d6d6da;
+      --color-slate-200: #e6e6e8;
+      --color-slate-100: #f3f3f3;
+      --color-slate-50: #ffffff;
+
+      --color-blue-950: #232829;
+      --color-blue-900: #2c3335;
+      --color-blue-800: #3b4447;
+      --color-blue-700: #7f8e91;
+      --color-blue-600: #9eabae;
+      --color-blue-500: #9eabae;
+      --color-blue-400: #9eabae;
+      --color-blue-300: #b3bec0;
+      --color-blue-200: #c8d0d2;
+      --color-blue-100: #dfe4e5;
+      --color-blue-50: #f0f2f3;
+
+      --color-sky-600: #9eabae;
+      --color-sky-500: #9eabae;
+      --color-sky-400: #9eabae;
+      --color-sky-300: #b3bec0;
+      --color-cyan-400: #9eabae;
+      --color-cyan-300: #b3bec0;
+
+      --bg-primary: #202020;
+      --bg-secondary: #202020;
+      --bg-card: #2b2b2b;
+      --border-color: #383838;
+      --text-primary: #f3f3f3;
+      --text-secondary: #b3b3b8;
+      --accent: #9eabae;
+      --accent-hover: #8b9a9d;
+      --accent-soft: #9eabae;
+      --accent-bg: rgba(158, 171, 174, 0.16);
+      --accent-border: rgba(158, 171, 174, 0.4);
+    }
+
+    /* ── Theme 3: Windows 11 Settings — Sober Light (Soft Stone #E4E2DC / #D9D7D0 + Steel Blue #9EABAE) ── */
+    html[data-theme="windows-light"] {
+      --color-slate-950: #e4e2dc;
+      --color-slate-900: #d9d7d0;
+      --color-slate-800: #ceccc4;
+      --color-slate-700: #bebbb2;
+      --color-slate-600: #a6a39a;
+      --color-slate-500: #63625c;
+      --color-slate-400: #4c4b46;
+      --color-slate-300: #343330;
+      --color-slate-200: #232220;
+      --color-slate-100: #181816;
+      --color-slate-50: #0d0d0c;
+
+      --color-blue-950: #d4dadb;
+      --color-blue-900: #c5ced0;
+      --color-blue-800: #b1bec1;
+      --color-blue-700: #77878b;
+      --color-blue-600: #9eabae;
+      --color-blue-500: #9eabae;
+      --color-blue-400: #9eabae;
+      --color-blue-300: #7d8d91;
+      --color-blue-200: #647377;
+      --color-blue-100: #4b585c;
+      --color-blue-50: #343e41;
+
+      --color-sky-600: #9eabae;
+      --color-sky-500: #9eabae;
+      --color-sky-400: #9eabae;
+      --color-sky-300: #556568;
+      --color-cyan-400: #9eabae;
+      --color-cyan-300: #556568;
+
+      --bg-primary: #d9d7d0;
+      --bg-secondary: #e4e2dc;
+      --bg-card: #e4e2dc;
+      --border-color: #bebbb2;
+      --text-primary: #181816;
+      --text-secondary: #4c4b46;
+      --accent: #9eabae;
+      --accent-hover: #89979b;
+      --accent-soft: #9eabae;
+      --accent-bg: rgba(158, 171, 174, 0.24);
+      --accent-border: rgba(124, 139, 143, 0.55);
+    }
+
+    /* ── Theme 4: Bear Graphite (Notes Sombre) ── */
+    html[data-theme="bear-dark"] {
+      --color-slate-950: #121317;
+      --color-slate-900: #16171b;
+      --color-slate-800: #1e2026;
+      --color-slate-700: #2a2d35;
+      --color-slate-600: #3d424e;
+      --color-slate-500: #7c8291;
+      --color-slate-400: #9499a6;
+      --color-slate-300: #cbd0da;
+      --color-slate-200: #e8eaed;
+      --color-slate-100: #f3f4f6;
+      --color-slate-50: #ffffff;
+
+      --color-blue-950: #2a1215;
+      --color-blue-900: #3f161a;
+      --color-blue-800: #5c1e24;
+      --color-blue-700: #b91c1c;
+      --color-blue-600: #ef4444;
+      --color-blue-500: #ef4444;
+      --color-blue-400: #f87171;
+      --color-blue-300: #fca5a5;
+
+      --bg-primary: #16171b;
+      --bg-secondary: #1b1d22;
+      --bg-card: #1e2026;
+      --border-color: rgba(255, 255, 255, 0.09);
+      --text-primary: #e8eaed;
+      --text-secondary: #9499a6;
+      --accent: #ef4444;
+      --accent-hover: #dc2626;
+      --accent-soft: #f87171;
+      --accent-bg: rgba(239, 68, 68, 0.16);
+      --accent-border: rgba(239, 68, 68, 0.42);
+    }
+
+    /* ── Theme 5: Papier Bear (Notes Clair) ── */
+    html[data-theme="paper-light"] {
+      --color-slate-950: #ffffff;
+      --color-slate-900: #f8f9fb;
+      --color-slate-800: #f1f3f6;
+      --color-slate-700: #e2e8f0;
+      --color-slate-600: #cbd5e1;
+      --color-slate-500: #64748b;
+      --color-slate-400: #475569;
+      --color-slate-300: #334155;
+      --color-slate-200: #1f2328;
+      --color-slate-100: #0f172a;
+      --color-slate-50: #020617;
+
+      --color-blue-950: #fee2e2;
+      --color-blue-900: #fecaca;
+      --color-blue-800: #fca5a5;
+      --color-blue-700: #b91c1c;
+      --color-blue-600: #dc2626;
+      --color-blue-500: #dc2626;
+      --color-blue-400: #dc2626;
+      --color-blue-300: #b91c1c;
+
+      --bg-primary: #f8f9fb;
+      --bg-secondary: #f1f3f6;
+      --bg-card: #ffffff;
+      --border-color: rgba(15, 23, 42, 0.11);
+      --text-primary: #1f2328;
+      --text-secondary: #64748b;
+      --accent: #dc2626;
+      --accent-hover: #b91c1c;
+      --accent-soft: #dc2626;
+      --accent-bg: rgba(220, 38, 38, 0.1);
+      --accent-border: rgba(220, 38, 38, 0.35);
+    }
+
+    /* ── Theme 6: Sépia Doux (Notes Lecture) ── */
+    html[data-theme="sepia"] {
+      --color-slate-950: #faf6ee;
+      --color-slate-900: #f4efe6;
+      --color-slate-800: #ebe4d8;
+      --color-slate-700: #ded3bf;
+      --color-slate-600: #c6b69d;
+      --color-slate-500: #7a6958;
+      --color-slate-400: #5c4b3b;
+      --color-slate-300: #463729;
+      --color-slate-200: #3b2f24;
+      --color-slate-100: #231a12;
+      --color-slate-50: #140e09;
+
+      --color-blue-950: #fef3c7;
+      --color-blue-900: #fde68a;
+      --color-blue-800: #fcd34d;
+      --color-blue-700: #92400e;
+      --color-blue-600: #b45309;
+      --color-blue-500: #b45309;
+      --color-blue-400: #b45309;
+      --color-blue-300: #92400e;
+
+      --bg-primary: #f4efe6;
+      --bg-secondary: #ebe4d8;
+      --bg-card: #faf6ee;
+      --border-color: rgba(92, 70, 40, 0.16);
+      --text-primary: #3b2f24;
+      --text-secondary: #7a6958;
+      --accent: #b45309;
+      --accent-hover: #92400e;
+      --accent-soft: #b45309;
+      --accent-bg: rgba(180, 83, 9, 0.12);
+      --accent-border: rgba(180, 83, 9, 0.36);
+    }
+
+    /* ── Theme 7: Nord Arctique (Notes) ── */
+    html[data-theme="nord"] {
+      --color-slate-950: #1f242d;
+      --color-slate-900: #242933;
+      --color-slate-800: #2e3440;
+      --color-slate-700: #3b4252;
+      --color-slate-600: #4c566a;
+      --color-slate-500: #818ea3;
+      --color-slate-400: #9ba6b8;
+      --color-slate-300: #d8dee9;
+      --color-slate-200: #e5e9f0;
+      --color-slate-100: #eceff4;
+      --color-slate-50: #ffffff;
+
+      --color-blue-950: #1c2d36;
+      --color-blue-900: #263d48;
+      --color-blue-800: #355565;
+      --color-blue-700: #5e81ac;
+      --color-blue-600: #88c0d0;
+      --color-blue-500: #88c0d0;
+      --color-blue-400: #88c0d0;
+      --color-blue-300: #8fbcbb;
+
+      --color-sky-600: #88c0d0;
+      --color-sky-500: #88c0d0;
+      --color-sky-400: #88c0d0;
+      --color-cyan-400: #8fbcbb;
+
+      --bg-primary: #242933;
+      --bg-secondary: #2e3440;
+      --bg-card: #323946;
+      --border-color: rgba(216, 222, 233, 0.11);
+      --text-primary: #eceff4;
+      --text-secondary: #9ba6b8;
+      --accent: #88c0d0;
+      --accent-hover: #70adc0;
+      --accent-soft: #88c0d0;
+      --accent-bg: rgba(136, 192, 208, 0.16);
+      --accent-border: rgba(136, 192, 208, 0.42);
+    }
+
+    /* ── Theme 8: Contraste OLED Pur (Notes) ── */
+    html[data-theme="oled-contrast"] {
+      --color-slate-950: #000000;
+      --color-slate-900: #050507;
+      --color-slate-800: #101016;
+      --color-slate-700: #1c1c26;
+      --color-slate-600: #2c2c38;
+      --color-slate-500: #71717a;
+      --color-slate-400: #a1a1aa;
+      --color-slate-300: #d4d4d8;
+      --color-slate-200: #e4e4e7;
+      --color-slate-100: #f8fafc;
+      --color-slate-50: #ffffff;
+
+      --color-blue-950: #2d0914;
+      --color-blue-900: #4c0d1f;
+      --color-blue-800: #881337;
+      --color-blue-700: #e11d48;
+      --color-blue-600: #f43f5e;
+      --color-blue-500: #f43f5e;
+      --color-blue-400: #fb7185;
+      --color-blue-300: #fda4af;
+
+      --bg-primary: #000000;
+      --bg-secondary: #050507;
+      --bg-card: #101016;
+      --border-color: rgba(255, 255, 255, 0.14);
+      --text-primary: #f8fafc;
+      --text-secondary: #a1a1aa;
+      --accent: #f43f5e;
+      --accent-hover: #e11d48;
+      --accent-soft: #fb7185;
+      --accent-bg: rgba(244, 63, 94, 0.2);
+      --accent-border: rgba(244, 63, 94, 0.48);
+    }
+
+    html,
+    body,
+    #root {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    body {
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: "Segoe UI Variable", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      letter-spacing: -0.005em;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    h1,
+    h2,
+    h3 {
+      letter-spacing: -0.018em;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+        border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+        color 140ms cubic-bezier(0.2, 0, 0, 1),
+        box-shadow 140ms cubic-bezier(0.2, 0, 0, 1),
+        opacity 140ms ease;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--accent-border);
+    }
+
+    .font-mono,
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    input,
+    textarea,
+    [contenteditable="true"] {
+      user-select: text;
+    }
+
+    /* Prevent dragging images/logos out of the WebView onto the Windows Desktop */
+    img {
+      -webkit-user-drag: none;
+      user-select: none;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    /* Subtle translucent scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    html[data-theme="windows-light"] ::-webkit-scrollbar-thumb,
+    html[data-theme="paper-light"] ::-webkit-scrollbar-thumb,
+    html[data-theme="sepia"] ::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.2);
+    }
+
+    html[data-theme="windows-light"] ::-webkit-scrollbar-thumb:hover,
+    html[data-theme="paper-light"] ::-webkit-scrollbar-thumb:hover,
+    html[data-theme="sepia"] ::-webkit-scrollbar-thumb:hover {
+      background: rgba(0, 0, 0, 0.34);
+    }
+  }
+
+  /* ── Harmonize legacy coral accent classes into Cryptinel Signature / Active Theme Accent ── */
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff6363]"],
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff7a7a]"],
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff9393]"],
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff8a8a]"],
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff9a9a]"],
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ffb4b4]"] {
+    color: var(--accent-soft) !important;
+  }
+
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="bg-[#ff6363]/"],
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="bg-[#e5484d]/"] {
+    background-color: var(--accent-bg) !important;
+  }
+
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="border-[#ff6363]"] {
+    border-color: var(--accent-border) !important;
+  }
+
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="bg-[#e5484d]"]:not([class*="bg-[#e5484d]/"]),
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="bg-[#ff6363]"]:not([class*="bg-[#ff6363]/"]) {
+    background-color: var(--accent-hover) !important;
+    color: #ffffff !important;
+  }
+
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="bg-[#e5484d]"]:not([class*="bg-[#e5484d]/"]):hover,
+  html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="bg-[#ff6363]"]:not([class*="bg-[#ff6363]/"]):hover {
+    background-color: var(--accent) !important;
+  }
+
+  /* Neutralize flashy colored neon glows across all themes for clean flat software elevation */
+  [class*="shadow-cyan-"],
+  [class*="shadow-purple-"],
+  [class*="shadow-indigo-"],
+  [class*="shadow-violet-"],
+  [class*="shadow-fuchsia-"],
+  [class*="shadow-pink-"],
+  [class*="shadow-rose-"],
+  [class*="shadow-emerald-"],
+  [class*="shadow-amber-"],
+  [class*="shadow-blue-"],
+  [class*="shadow-red-"] {
+    --tw-shadow-color: rgba(0, 0, 0, 0.28) !important;
+  }
+
+  /* ── Harmonize arbitrary Cryptinelhack Coral accent classes in Windows Sober themes ── */
+  html[data-theme="windows-dark"] [class*="text-[#ff6363]"],
+  html[data-theme="windows-dark"] [class*="text-[#ff7a7a]"],
+  html[data-theme="windows-dark"] [class*="text-[#ff9393]"],
+  html[data-theme="windows-dark"] [class*="text-[#ff8a8a]"],
+  html[data-theme="windows-dark"] [class*="text-[#ffb4b4]"],
+  html[data-theme="windows-light"] [class*="text-[#ff6363]"],
+  html[data-theme="windows-light"] [class*="text-[#ff7a7a]"],
+  html[data-theme="windows-light"] [class*="text-[#ff9393]"],
+  html[data-theme="windows-light"] [class*="text-[#ff8a8a]"],
+  html[data-theme="windows-light"] [class*="text-[#ffb4b4]"] {
+    color: var(--accent-soft) !important;
+  }
+
+  html[data-theme="windows-dark"] [class*="bg-[#ff6363]/"],
+  html[data-theme="windows-light"] [class*="bg-[#ff6363]/"] {
+    background-color: var(--accent-bg) !important;
+  }
+
+  html[data-theme="windows-dark"] [class*="border-[#ff6363]"],
+  html[data-theme="windows-light"] [class*="border-[#ff6363]"] {
+    border-color: var(--accent-border) !important;
+  }
+
+  html[data-theme="windows-dark"] [class*="bg-[#e5484d]"],
+  html[data-theme="windows-dark"] [class*="bg-[#ff6363]"]:not([class*="bg-[#ff6363]/"]),
+  html[data-theme="windows-dark"] .bg-blue-600,
+  html[data-theme="windows-dark"] .bg-sky-600,
+  html[data-theme="windows-light"] [class*="bg-[#e5484d]"],
+  html[data-theme="windows-light"] [class*="bg-[#ff6363]"]:not([class*="bg-[#ff6363]/"]),
+  html[data-theme="windows-light"] .bg-blue-600,
+  html[data-theme="windows-light"] .bg-sky-600 {
+    background-color: #9eabae !important;
+    color: #16191b !important;
+  }
+
+  html[data-theme="windows-dark"] [class*="bg-[#e5484d]"]:hover,
+  html[data-theme="windows-dark"] .bg-blue-600:hover,
+  html[data-theme="windows-dark"] .bg-sky-600:hover,
+  html[data-theme="windows-light"] [class*="bg-[#e5484d]"]:hover,
+  html[data-theme="windows-light"] .bg-blue-600:hover,
+  html[data-theme="windows-light"] .bg-sky-600:hover {
+    background-color: #8b9a9d !important;
+  }
+
+  /* Force #9EABAE on accent icons (lucide SVGs) across both Windows Sober themes */
+  html[data-theme="windows-dark"] svg[class*="text-[#ff"],
+  html[data-theme="windows-dark"] svg.text-blue-400,
+  html[data-theme="windows-dark"] svg.text-sky-400,
+  html[data-theme="windows-dark"] svg.text-cyan-400,
+  html[data-theme="windows-light"] svg[class*="text-[#ff"],
+  html[data-theme="windows-light"] svg.text-blue-400,
+  html[data-theme="windows-light"] svg.text-sky-400,
+  html[data-theme="windows-light"] svg.text-cyan-400 {
+    color: #9eabae !important;
+  }
+
+  /* Keep translucent pill text readable on the soft stone light surface while icons stay #9EABAE */
+  html[data-theme="windows-light"] [class*="bg-[#ff6363]/"][class*="text-[#ff"],
+  html[data-theme="windows-light"] [class*="bg-sky-500/"] {
+    color: #2f3b3e !important;
+  }
+
+  html[data-theme="windows-dark"] .bg-slate-950,
+  html[data-theme="windows-dark"] .bg-slate-900 {
+    --tw-shadow-color: rgba(0, 0, 0, 0.35);
+  }
+
+  /* ── Nord Arctique Accent Overrides ── */
+  html[data-theme="nord"] [class*="text-[#ff6363]"],
+  html[data-theme="nord"] [class*="text-[#ff7a7a]"],
+  html[data-theme="nord"] [class*="text-[#ff9393]"],
+  html[data-theme="nord"] [class*="text-[#ff8a8a]"],
+  html[data-theme="nord"] [class*="text-[#ffb4b4]"] {
+    color: #88c0d0 !important;
+  }
+  html[data-theme="nord"] [class*="bg-[#ff6363]/"],
+  html[data-theme="nord"] [class*="bg-[#e5484d]/"] {
+    background-color: var(--accent-bg) !important;
+  }
+  html[data-theme="nord"] [class*="border-[#ff6363]"] {
+    border-color: var(--accent-border) !important;
+  }
+  html[data-theme="nord"] [class*="bg-[#e5484d]"],
+  html[data-theme="nord"] [class*="bg-[#ff6363]"]:not([class*="bg-[#ff6363]/"]),
+  html[data-theme="nord"] .bg-blue-600,
+  html[data-theme="nord"] .bg-sky-600 {
+    background-color: #88c0d0 !important;
+    color: #191d24 !important;
+  }
+
+  /* ── Light Themes Surface & Contrast Refinements (Windows Light, Papier Bear, Sépia) ── */
+  html[data-theme="windows-light"] [class*="bg-white/["],
+  html[data-theme="paper-light"] [class*="bg-white/["],
+  html[data-theme="sepia"] [class*="bg-white/["] {
+    background-color: rgba(0, 0, 0, 0.045) !important;
+  }
+
+  html[data-theme="windows-light"] [class*="hover:bg-white/["]:hover,
+  html[data-theme="paper-light"] [class*="hover:bg-white/["]:hover,
+  html[data-theme="sepia"] [class*="hover:bg-white/["]:hover {
+    background-color: rgba(0, 0, 0, 0.08) !important;
+  }
+
+  html[data-theme="windows-light"] [class*="border-white/["],
+  html[data-theme="paper-light"] [class*="border-white/["],
+  html[data-theme="sepia"] [class*="border-white/["] {
+    border-color: rgba(0, 0, 0, 0.1) !important;
+  }
+
+  html[data-theme="windows-light"] aside nav button.text-white {
+    color: #181816 !important;
+    background-color: rgba(158, 171, 174, 0.25) !important;
+    border-color: rgba(124, 139, 143, 0.45) !important;
+  }
+
+  html[data-theme="paper-light"] aside nav button.text-white {
+    color: #0f172a !important;
+    background-color: rgba(220, 38, 38, 0.11) !important;
+    border-color: rgba(220, 38, 38, 0.35) !important;
+  }
+
+  html[data-theme="sepia"] aside nav button.text-white {
+    color: #231a12 !important;
+    background-color: rgba(180, 83, 9, 0.14) !important;
+    border-color: rgba(180, 83, 9, 0.36) !important;
+  }
+
+  html[data-theme="windows-light"] [class*="bg-black/"],
+  html[data-theme="paper-light"] [class*="bg-black/"],
+  html[data-theme="sepia"] [class*="bg-black/"] {
+    background-color: rgba(0, 0, 0, 0.045) !important;
+  }
+
+  html[data-theme="windows-light"] .ck-shell {
+    background: rgba(228, 226, 220, 0.98) !important;
+    border-color: rgba(0, 0, 0, 0.14) !important;
+    box-shadow: 0 20px 52px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.06) !important;
+  }
+
+  html[data-theme="paper-light"] .ck-shell {
+    background: rgba(255, 255, 255, 0.98) !important;
+    border-color: rgba(15, 23, 42, 0.14) !important;
+    box-shadow: 0 20px 52px rgba(15, 23, 42, 0.12) !important;
+  }
+
+  html[data-theme="sepia"] .ck-shell {
+    background: rgba(250, 246, 238, 0.98) !important;
+    border-color: rgba(92, 70, 40, 0.18) !important;
+    box-shadow: 0 20px 52px rgba(60, 42, 20, 0.14) !important;
+  }
+
+  html[data-theme="windows-light"] .ck-kbd,
+  html[data-theme="paper-light"] .ck-kbd,
+  html[data-theme="sepia"] .ck-kbd {
+    color: #3f3f46;
+    background: rgba(0, 0, 0, 0.05);
+    border-color: rgba(0, 0, 0, 0.14);
+  }
+
+  html[data-theme="windows-dark"] .ck-shell {
+    background: rgba(32, 32, 32, 0.97) !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+  }
+
+  html[data-theme="bear-dark"] .ck-shell {
+    background: rgba(27, 29, 34, 0.98) !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+  }
+
+  html[data-theme="nord"] .ck-shell {
+    background: rgba(46, 52, 64, 0.98) !important;
+    border-color: rgba(216, 222, 233, 0.14) !important;
+  }
+
+  html[data-theme="oled-contrast"] .ck-shell {
+    background: rgba(9, 9, 13, 0.99) !important;
+    border-color: rgba(255, 255, 255, 0.16) !important;
+  }
+
+  html[data-theme="windows-light"] .text-emerald-300,
+  html[data-theme="windows-light"] .text-emerald-400,
+  html[data-theme="paper-light"] .text-emerald-300,
+  html[data-theme="paper-light"] .text-emerald-400,
+  html[data-theme="sepia"] .text-emerald-300,
+  html[data-theme="sepia"] .text-emerald-400 {
+    color: #15803d !important;
+  }
+
+  html[data-theme="windows-light"] .text-amber-300,
+  html[data-theme="windows-light"] .text-amber-400,
+  html[data-theme="paper-light"] .text-amber-300,
+  html[data-theme="paper-light"] .text-amber-400,
+  html[data-theme="sepia"] .text-amber-300,
+  html[data-theme="sepia"] .text-amber-400 {
+    color: #b45309 !important;
+  }
+
+  html[data-theme="windows-light"] .text-red-200,
+  html[data-theme="windows-light"] .text-red-300,
+  html[data-theme="windows-light"] .text-red-400,
+  html[data-theme="paper-light"] .text-red-200,
+  html[data-theme="paper-light"] .text-red-300,
+  html[data-theme="paper-light"] .text-red-400,
+  html[data-theme="sepia"] .text-red-200,
+  html[data-theme="sepia"] .text-red-300,
+  html[data-theme="sepia"] .text-red-400 {
+    color: #c42b1c !important;
+  }
+
+  html[data-theme="windows-light"] .bg-red-950\/60,
+  html[data-theme="windows-light"] .bg-red-950\/70,
+  html[data-theme="windows-light"] .bg-red-950\/95,
+  html[data-theme="paper-light"] .bg-red-950\/60,
+  html[data-theme="paper-light"] .bg-red-950\/70,
+  html[data-theme="paper-light"] .bg-red-950\/95,
+  html[data-theme="sepia"] .bg-red-950\/60,
+  html[data-theme="sepia"] .bg-red-950\/70,
+  html[data-theme="sepia"] .bg-red-950\/95 {
+    background-color: #fde7e9 !important;
+  }
+
+  html[data-theme="windows-light"] .bg-emerald-950\/45,
+  html[data-theme="paper-light"] .bg-emerald-950\/45,
+  html[data-theme="sepia"] .bg-emerald-950\/45 {
+    background-color: #dcfce7 !important;
+  }
+
+  html[data-theme="windows-light"] .text-emerald-200,
+  html[data-theme="paper-light"] .text-emerald-200,
+  html[data-theme="sepia"] .text-emerald-200 {
+    color: #166534 !important;
+  }
+
+  /* Transparent root for the floating frameless Spotlight, HUD & Drop Cube windows (always stays transparent!) */
+  html.spotlight-mode,
+  html.spotlight-mode body,
+  html.spotlight-mode #root {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  /* Hide third-party canvas attribution watermark */
+  .react-flow__attribution {
+    display: none !important;
+  }
+
+  /* Cryptinelhack beveled keycap chip */
+  .ck-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.35rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    color: #d4d4d8;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    line-height: 1;
+  }
+
+  /* Cryptinel Studio command bar shell — ZERO outer blurred box-shadow halo in frameless transparent Spotlight! */
+  .ck-shell {
+    background: #111114;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  /* Mac Liquid Glass Blanc (macOS Spotlight Frosted White — identical smooth rounded-2xl geometry) */
+  .ck-shell.ck-liquid-glass.ck-liquid-light {
+    background: linear-gradient(
+      160deg,
+      rgba(255, 255, 255, var(--ck-glass-light-top, 0.90)) 0%,
+      rgba(238, 243, 251, var(--ck-glass-light-bot, 0.84)) 100%
+    ) !important;
+    border: 1px solid rgba(255, 255, 255, 0.92) !important;
+    color: #0f172a !important;
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.96),
+      inset 0 -1px 0 rgba(15, 23, 42, 0.08) !important;
+    backdrop-filter: blur(var(--ck-glass-blur, 34px)) saturate(185%) !important;
+    -webkit-backdrop-filter: blur(var(--ck-glass-blur, 34px)) saturate(185%) !important;
+  }
+
+  .ck-shell.ck-liquid-light .ck-glass-header {
+    background: radial-gradient(
+      120% 90% at 15% 0%,
+      rgba(255, 255, 255, 0.65) 0%,
+      rgba(255, 255, 255, 0.15) 60%,
+      transparent 100%
+    );
+  }
+
+  .ck-shell.ck-liquid-light .text-slate-100,
+  .ck-shell.ck-liquid-light .text-white {
+    color: #0f172a !important;
+  }
+
+  .ck-shell.ck-liquid-light .text-slate-200,
+  .ck-shell.ck-liquid-light .text-slate-300 {
+    color: #1e293b !important;
+  }
+
+  .ck-shell.ck-liquid-light .text-slate-400,
+  .ck-shell.ck-liquid-light .text-slate-500 {
+    color: #475569 !important;
+  }
+
+  .ck-shell.ck-liquid-light input::placeholder {
+    color: #64748b !important;
+  }
+
+  .ck-shell.ck-liquid-light .ck-kbd {
+    color: #1e293b;
+    background: rgba(15, 23, 42, 0.08);
+    border-color: rgba(15, 23, 42, 0.16);
+  }
+
+  .ck-shell.ck-liquid-light [class*="bg-white/[0.03]"],
+  .ck-shell.ck-liquid-light [class*="bg-white/[0.04]"],
+  .ck-shell.ck-liquid-light [class*="bg-black/25"],
+  .ck-shell.ck-liquid-light [class*="bg-black/30"] {
+    background-color: rgba(15, 23, 42, 0.055) !important;
+  }
+
+  .ck-shell.ck-liquid-light [class*="bg-white/[0.085]"] {
+    background-color: rgba(15, 23, 42, 0.11) !important;
+  }
+
+  .ck-shell.ck-liquid-light [class*="border-white/"] {
+    border-color: rgba(15, 23, 42, 0.12) !important;
+  }
+
+  html.spotlight-mode .ck-shell:not(.ck-liquid-glass),
+  html[data-theme="windows-light"].spotlight-mode .ck-shell:not(.ck-liquid-glass),
+  html[data-theme="windows-dark"].spotlight-mode .ck-shell:not(.ck-liquid-glass) {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  html:not(.spotlight-mode) .ck-shell.ck-liquid-glass {
+    box-shadow:
+      0 26px 70px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.42),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.1) !important;
+  }
+
+  html.spotlight-mode .ck-shell input:focus,
+  html.spotlight-mode .ck-shell input:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+    border-color: transparent !important;
+  }
+
+  /* Executive desktop surface polish for primary cards & headers (non-floating main views) */
+  html:not(.spotlight-mode) main header {
+    backdrop-filter: blur(12px);
+  }
+
+  html:not(.spotlight-mode) main .rounded-xl.bg-slate-950 {
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  }
+
+  html[data-theme="windows-light"]:not(.spotlight-mode) main .rounded-xl.bg-slate-950,
+  html[data-theme="paper-light"]:not(.spotlight-mode) main .rounded-xl.bg-slate-950,
+  html[data-theme="sepia"]:not(.spotlight-mode) main .rounded-xl.bg-slate-950 {
+    box-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.06),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }

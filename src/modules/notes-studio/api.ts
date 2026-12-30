@@ -1,0 +1,175 @@
+import { invokeCmd, listenEvent, type TauriCommandName } from '@api/client';
+import type { UnlistenFn } from '@tauri-apps/api/event';
+import type { Snippet, SnippetFormField, TextExpanderConfig } from '../../types';
+import type {
+  BacklinkHit, CreateNoteInput, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded, NotesOcrResult,
+  NotesSearchQuery, NotesStudioConfig, NotesUnlockResult, NotesWorkspaceSnapshot,
+  PageMetaInput, SaveNoteInput, SyncedBlockRecord, TagMeta,
+} from './types';
+
+export type NotesStudioCommand =
+  | 'copy_text_to_clipboard'
+  | 'delete_snippet'
+  | 'expand_snippet_for_editor'
+  | 'get_text_expander_config'
+  | 'list_snippets'
+  | 'save_snippet'
+  | 'notes_add_attachment_data_url'
+  | 'notes_add_attachment_file'
+  | 'notes_backup_workspace_zip'
+  | 'notes_create'
+  | 'notes_create_folder'
+  | 'notes_delete_folder'
+  | 'notes_delete_permanently'
+  | 'notes_delete_template'
+  | 'notes_duplicate'
+  | 'notes_empty_trash'
+  | 'notes_export_file'
+  | 'notes_export_wiki_book'
+  | 'notes_fetch_link_preview'
+  | 'notes_get_backlinks'
+  | 'notes_get_or_create_journal_today'
+  | 'notes_get_workspace'
+  | 'notes_import_file'
+  | 'notes_lock'
+  | 'notes_merge'
+  | 'notes_move_notes_to_folder'
+  | 'notes_open_detached_window'
+  | 'notes_read_attachment_data_url'
+  | 'notes_remove_attachment'
+  | 'notes_rename_folder'
+  | 'notes_rename_tag'
+  | 'notes_restore_revision'
+  | 'notes_run_attachment_ocr'
+  | 'notes_save'
+  | 'notes_save_canvases'
+  | 'notes_save_config'
+  | 'notes_save_jpg_export'
+  | 'notes_save_locked'
+  | 'notes_save_notion_databases'
+  | 'notes_save_snapshot'
+  | 'notes_save_synced_block'
+  | 'notes_save_template'
+  | 'notes_scan_wia_attachment'
+  | 'notes_search'
+  | 'notes_send_desktop_notification'
+  | 'notes_set_flags'
+  | 'notes_set_page_meta'
+  | 'notes_set_tag_meta'
+  | 'notes_set_word_goal'
+  | 'notes_toggle_task_line'
+  | 'notes_unlock'
+  | 'notes_update_attachment_image'
+  | 'open_file_in_os'
+  | 'reveal_in_explorer'
+  | 'whisper_cancel_dictation'
+  | 'whisper_download_engine'
+  | 'whisper_download_model'
+  | 'whisper_get_status'
+  | 'whisper_start_dictation'
+  | 'whisper_stop_and_transcribe';
+
+export function notesCall<T = unknown>(
+  command: NotesStudioCommand & TauriCommandName,
+  args?: object,
+): Promise<T> {
+  return invokeCmd<T>(command, args);
+}
+
+export const notesApi = {
+  getWorkspace: () => notesCall<NotesWorkspaceSnapshot>('notes_get_workspace'),
+  search: (query: NotesSearchQuery) => notesCall<NoteRecord[]>('notes_search', { query }),
+  create: (input: CreateNoteInput) => notesCall<NoteRecord>('notes_create', { input }),
+  getOrCreateJournalToday: () => notesCall<NoteRecord>('notes_get_or_create_journal_today'),
+  save: (input: SaveNoteInput) => notesCall<NoteRecord>('notes_save', { input }),
+  setFlags: (args: { id: string; is_pinned?: boolean; is_archived?: boolean; is_trashed?: boolean; is_read_only?: boolean }) =>
+    notesCall<NoteRecord>('notes_set_flags', args),
+  setPageMeta: (input: PageMetaInput) => notesCall<NoteRecord>('notes_set_page_meta', { input }),
+  createFolder: (args: { name: string; parent_id?: string | null; icon?: string | null; color?: string | null }) =>
+    notesCall<NoteFolder>('notes_create_folder', {
+      name: args.name,
+      parent_id: args.parent_id ?? null,
+      icon: args.icon ?? null,
+      color: args.color ?? null,
+    }),
+  renameFolder: (args: { id: string; name: string; icon?: string | null; color?: string | null }) =>
+    notesCall<NoteFolder>('notes_rename_folder', {
+      id: args.id,
+      name: args.name,
+      icon: args.icon ?? null,
+      color: args.color ?? null,
+    }),
+  deleteFolder: (id: string) => notesCall<number>('notes_delete_folder', { id }),
+  moveNotesToFolder: (noteIds: string[], folderId: string | null) =>
+    notesCall<number>('notes_move_notes_to_folder', { note_ids: noteIds, folder_id: folderId }),
+  deletePermanently: (id: string) => notesCall<void>('notes_delete_permanently', { id }),
+  emptyTrash: () => notesCall<number>('notes_empty_trash'),
+  setTagMeta: (meta: TagMeta) => notesCall<TagMeta>('notes_set_tag_meta', { meta }),
+  renameTag: (oldTag: string, newTag: string) => notesCall<number>('notes_rename_tag', { old_tag: oldTag, new_tag: newTag }),
+  saveConfig: (config: NotesStudioConfig) => notesCall<NotesStudioConfig>('notes_save_config', { config }),
+  getBacklinks: (noteId: string) => notesCall<BacklinkHit[]>('notes_get_backlinks', { note_id: noteId }),
+  lockNote: (noteId: string, password: string) => notesCall<NoteRecord>('notes_lock', { note_id: noteId, password }),
+  unlockNote: (noteId: string, password: string, permanent: boolean) => notesCall<NotesUnlockResult>('notes_unlock', { note_id: noteId, password, permanent }),
+  saveLockedNote: (noteId: string, password: string, title: string, plaintext: string) =>
+    notesCall<NoteRecord>('notes_save_locked', { note_id: noteId, password, title, plaintext }),
+  addAttachmentFile: (noteId: string, filePath?: string | null, runOcr = true) =>
+    notesCall<NotesAttachmentAdded>('notes_add_attachment_file', { note_id: noteId, file_path: filePath ?? null, run_ocr: runOcr }),
+  addAttachmentDataUrl: (noteId: string, name: string, dataUrl: string, sketchStrokesJson?: string | null, runOcr = false) =>
+    notesCall<NotesAttachmentAdded>('notes_add_attachment_data_url', { note_id: noteId, name, data_url: dataUrl, sketch_strokes_json: sketchStrokesJson ?? null, run_ocr: runOcr }),
+  updateAttachmentImage: (noteId: string, attachmentId: string, dataUrl: string, sketchStrokesJson?: string | null) =>
+    notesCall<NotesAttachmentAdded>('notes_update_attachment_image', { note_id: noteId, attachment_id: attachmentId, data_url: dataUrl, sketch_strokes_json: sketchStrokesJson ?? null }),
+  runAttachmentOcr: (noteId: string, attachmentId: string) => notesCall<NotesOcrResult>('notes_run_attachment_ocr', { note_id: noteId, attachment_id: attachmentId }),
+  removeAttachment: (noteId: string, attachmentId: string) => notesCall<NoteRecord>('notes_remove_attachment', { note_id: noteId, attachment_id: attachmentId }),
+  readAttachmentDataUrl: (noteId: string, attachmentId: string) => notesCall<string>('notes_read_attachment_data_url', { note_id: noteId, attachment_id: attachmentId }),
+  scanWiaAttachment: (noteId: string, runOcr = true) => notesCall<NotesAttachmentAdded>('notes_scan_wia_attachment', { note_id: noteId, run_ocr: runOcr }),
+  fetchLinkPreview: (noteId: string, url: string) => notesCall<NoteRecord>('notes_fetch_link_preview', { note_id: noteId, url }),
+  exportFile: (noteId: string, format: string, outputPath?: string | null, plaintextOverride?: string | null) =>
+    notesCall<string>('notes_export_file', { note_id: noteId, format, output_path: outputPath ?? null, plaintext_override: plaintextOverride ?? null }),
+  saveJpgExport: (title: string, dataUrl: string, outputPath?: string | null) =>
+    notesCall<string>('notes_save_jpg_export', { title, data_url: dataUrl, output_path: outputPath ?? null }),
+  importFile: (filePath?: string | null) => notesCall<NoteRecord>('notes_import_file', { file_path: filePath ?? null }),
+  openDetachedWindow: (noteId?: string | null, title?: string | null) =>
+    notesCall<string>('notes_open_detached_window', { note_id: noteId ?? null, title: title ?? null }),
+  saveSnapshot: (noteId: string, label?: string | null) => notesCall<NoteRecord>('notes_save_snapshot', { note_id: noteId, label: label ?? null }),
+  restoreRevision: (noteId: string, revisionId: string) => notesCall<NoteRecord>('notes_restore_revision', { note_id: noteId, revision_id: revisionId }),
+  setWordGoal: (noteId: string, goal: number | null) => notesCall<NoteRecord>('notes_set_word_goal', { note_id: noteId, goal }),
+  duplicateNote: (noteId: string) => notesCall<NoteRecord>('notes_duplicate', { note_id: noteId }),
+  mergeNotes: (sourceIds: string[], newTitle?: string | null) => notesCall<NoteRecord>('notes_merge', { source_ids: sourceIds, new_title: newTitle ?? null }),
+  toggleTaskLine: (noteId: string, lineIndex: number) => notesCall<NoteRecord>('notes_toggle_task_line', { note_id: noteId, line_index: lineIndex }),
+  saveTemplate: (args: { name: string; category: string; description: string; content: string }) => notesCall<NoteTemplate>('notes_save_template', args),
+  deleteTemplate: (id: string) => notesCall<void>('notes_delete_template', { id }),
+  backupWorkspaceZip: (outputPath?: string | null, password?: string | null) =>
+    notesCall<string>('notes_backup_workspace_zip', { output_path: outputPath ?? null, password: password ?? null }),
+  exportWikiBook: (tagFilter?: string | null, format: 'html_book' | 'pdf_book' = 'html_book', outputPath?: string | null) =>
+    notesCall<string>('notes_export_wiki_book', { tag_filter: tagFilter ?? null, format, output_path: outputPath ?? null }),
+  saveNotionDatabases: (databases: unknown) => notesCall<void>('notes_save_notion_databases', { databases }),
+  saveSyncedBlock: (id: string, title: string, content: string) => notesCall<SyncedBlockRecord>('notes_save_synced_block', { id, title, content }),
+  saveCanvases: (canvases: unknown) => notesCall<void>('notes_save_canvases', { canvases }),
+  sendDesktopNotification: (title: string, body: string) => notesCall<void>('notes_send_desktop_notification', { title, body }),
+  whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),
+  whisperDownloadEngine: () => notesCall<unknown>('whisper_download_engine'),
+  whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { modelId }),
+  whisperStart: (audioSource?: string | null) => notesCall<unknown>('whisper_start_dictation', { audioSource: audioSource ?? null }),
+  whisperStopAndTranscribe: () => notesCall<{ text: string; duration_ms: number }>('whisper_stop_and_transcribe'),
+  whisperCancel: () => notesCall<unknown>('whisper_cancel_dictation'),
+  openFileInOs: (path: string) => notesCall<string>('open_file_in_os', { path }),
+  revealInExplorer: (path: string) => notesCall<void>('reveal_in_explorer', { path }),
+  copyText: (text: string) =>
+    notesCall<void>('copy_text_to_clipboard', { text, auto_paste: false }),
+  listSnippets: () => notesCall<Snippet[]>('list_snippets'),
+  getTextExpanderConfig: () => notesCall<TextExpanderConfig>('get_text_expander_config'),
+  saveSnippet: (snippet: Snippet) => notesCall<Snippet[]>('save_snippet', { snippet }),
+  deleteSnippet: (id: string) => notesCall<Snippet[]>('delete_snippet', { id }),
+  expandSnippetForEditor: (id: string, formValues?: Record<string, string>) =>
+    notesCall<{
+      snippet_name: string;
+      expanded: string;
+      raw_content: string;
+      pending_fields: SnippetFormField[];
+    }>('expand_snippet_for_editor', {
+      id,
+      form_values: formValues ?? null,
+    }),
+  onUpdated: (cb: () => void): Promise<UnlistenFn> =>
+    listenEvent('notes-studio-updated', () => cb()),
+};

@@ -1,0 +1,350 @@
+import React, { useState } from 'react';
+import { Palette, Save, Sparkles, X } from 'lucide-react';
+import { notesThemeToAppTheme, setAppTheme } from '@shared';
+import type { NotesStudioConfig } from '../types';
+import {
+  APP_ICON_OPTIONS,
+  BODY_FONT_OPTIONS,
+  CODE_FONT_OPTIONS,
+  NOTES_THEME_PRESETS,
+  resolveNotesTheme,
+} from '../utils/tagIconsCatalog';
+
+interface NotesSettingsModalProps {
+  config: NotesStudioConfig;
+  onSave: (cfg: NotesStudioConfig) => Promise<void>;
+  onOpenMaintenance?: () => void;
+  onClose: () => void;
+}
+
+export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
+  config,
+  onSave,
+  onOpenMaintenance,
+  onClose,
+}) => {
+  const [draft, setDraft] = useState<NotesStudioConfig>(config);
+  const [saving, setSaving] = useState(false);
+  const [syncWithGlobal, setSyncWithGlobal] = useState(true);
+  const [syncedGlobal, setSyncedGlobal] = useState(false);
+  const theme = resolveNotesTheme(draft.theme);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await onSave(draft);
+      if (syncWithGlobal) {
+        setAppTheme(notesThemeToAppTheme(draft.theme), true);
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div
+        className="w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+      >
+        <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: theme.border }}>
+          <div className="flex items-center gap-2 font-bold text-sm" style={{ color: theme.heading }}>
+            <Palette className="w-4 h-4" style={{ color: theme.accent }} />
+            Apparence, Typographie & Espace de rédaction
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-white/10 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 flex-1 min-h-0 overflow-y-auto space-y-5 text-xs">
+          {/* Themes */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="font-semibold" style={{ color: theme.heading }}>
+                Thème visuel (Clair / Sépia / Sombre / Nord / OLED)
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncWithGlobal}
+                    onChange={(e) => setSyncWithGlobal(e.target.checked)}
+                    className="accent-rose-500"
+                  />
+                  <span>Sync barre &amp; app globale</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppTheme(notesThemeToAppTheme(draft.theme), true);
+                    setSyncedGlobal(true);
+                    setTimeout(() => setSyncedGlobal(false), 2200);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+                  style={{
+                    borderColor: syncedGlobal ? theme.accent : theme.border,
+                    color: theme.accent,
+                    background: theme.accentSoft,
+                  }}
+                  title="Appliquer ce thème immédiatement à Cryptinel Studio et sa barre de titre"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  {syncedGlobal ? 'Appliqué à Cryptinel Studio ✓' : 'Appliquer maintenant'}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {NOTES_THEME_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setDraft((d) => ({ ...d, theme: preset.id }))}
+                  className="p-2.5 rounded-xl border text-left cursor-pointer flex items-center gap-2.5"
+                  style={{
+                    background: preset.editorBg,
+                    color: preset.text,
+                    borderColor: draft.theme === preset.id ? preset.accent : preset.border,
+                    boxShadow: draft.theme === preset.id ? `0 0 0 2px ${preset.accent}` : 'none',
+                  }}
+                >
+                  <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: preset.accent }} />
+                  <span className="font-medium truncate">{preset.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Fonts */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Police du texte</span>
+              <select
+                value={draft.font_body}
+                onChange={(e) => setDraft((d) => ({ ...d, font_body: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                {BODY_FONT_OPTIONS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Police des titres</span>
+              <select
+                value={draft.font_heading}
+                onChange={(e) => setDraft((d) => ({ ...d, font_heading: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                {BODY_FONT_OPTIONS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Police des blocs de code</span>
+              <select
+                value={draft.font_code}
+                onChange={(e) => setDraft((d) => ({ ...d, font_code: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                {CODE_FONT_OPTIONS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* Sliders */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Taille de police ({draft.font_size_px} px)</span>
+              <input
+                type="range"
+                min={12}
+                max={22}
+                value={draft.font_size_px}
+                onChange={(e) => setDraft((d) => ({ ...d, font_size_px: Number(e.target.value) }))}
+                className="w-full accent-rose-500"
+              />
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Hauteur de ligne ({draft.line_height.toFixed(2)})</span>
+              <input
+                type="range"
+                min={130}
+                max={215}
+                step={5}
+                value={Math.round(draft.line_height * 100)}
+                onChange={(e) => setDraft((d) => ({ ...d, line_height: Number(e.target.value) / 100 }))}
+                className="w-full accent-rose-500"
+              />
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Largeur colonne texte ({draft.editor_width_px} px)</span>
+              <input
+                type="range"
+                min={540}
+                max={1140}
+                step={20}
+                value={draft.editor_width_px}
+                onChange={(e) => setDraft((d) => ({ ...d, editor_width_px: Number(e.target.value) }))}
+                className="w-full accent-rose-500"
+              />
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Espacement paragraphes ({draft.paragraph_spacing_px} px)</span>
+              <input
+                type="range"
+                min={4}
+                max={28}
+                step={2}
+                value={draft.paragraph_spacing_px}
+                onChange={(e) => setDraft((d) => ({ ...d, paragraph_spacing_px: Number(e.target.value) }))}
+                className="w-full accent-rose-500"
+              />
+            </label>
+          </div>
+
+          {/* App Badge Icon & Toggles */}
+          <div className="space-y-2">
+            <div className="font-semibold" style={{ color: theme.heading }}>
+              Icône de l’espace Notes Pro
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {APP_ICON_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDraft((d) => ({ ...d, app_icon: opt.id }))}
+                  className="px-3 py-1.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: draft.app_icon === opt.id ? theme.accentSoft : theme.appBg,
+                    borderColor: draft.app_icon === opt.id ? theme.accent : theme.border,
+                  }}
+                >
+                  <span>{opt.glyph}</span>
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={draft.hide_markdown_in_reading}
+                onChange={(e) => setDraft((d) => ({ ...d, hide_markdown_in_reading: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Masquer la syntaxe Markdown en mode Lecture</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={Boolean(draft.bear_smart_hide)}
+                onChange={(e) => setDraft((d) => ({ ...d, bear_smart_hide: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Masquage intelligent Bear dans l’éditeur (ligne active seule en brut)</span>
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Tri de la liste des notes</span>
+              <select
+                value={draft.sort_by}
+                onChange={(e) => setDraft((d) => ({ ...d, sort_by: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                <option value="updated_desc">Modifiées récemment</option>
+                <option value="created_desc">Créées récemment</option>
+                <option value="title_asc">Alphabétique (A-Z)</option>
+              </select>
+            </label>
+          </div>
+
+          {/* Security Auto-Lock, Git Sync Mirror & Vault Maintenance */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t" style={{ borderColor: theme.border }}>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Verrouillage auto par inactivité</span>
+              <select
+                value={draft.auto_lock_minutes ?? 0}
+                onChange={(e) => setDraft((d) => ({ ...d, auto_lock_minutes: Number(e.target.value) }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                <option value={0}>Désactivé</option>
+                <option value={5}>Après 5 minutes</option>
+                <option value={15}>Après 15 minutes</option>
+                <option value={30}>Après 30 minutes</option>
+                <option value={60}>Après 60 minutes</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer self-end" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={Boolean(draft.git_sync_mirror)}
+                onChange={(e) => setDraft((d) => ({ ...d, git_sync_mirror: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Miroir fichiers .md individuel (Sync Git / Syncthing / WebDAV)</span>
+            </label>
+          </div>
+
+          {onOpenMaintenance && (
+            <div className="flex items-center justify-between p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div>
+                <div className="font-semibold" style={{ color: theme.heading }}>Nettoyage & Maintenance du coffre</div>
+                <div className="text-[11px] opacity-70">Détecter liens cassés [[...]], pièces jointes non liées et notes doublons</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenMaintenance();
+                }}
+                className="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer hover:opacity-85"
+                style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
+              >
+                Auditer le coffre
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="px-4 py-3 border-t flex justify-end gap-2" style={{ borderColor: theme.border }}>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3 py-1.5 rounded-lg text-xs border cursor-pointer"
+            style={{ borderColor: theme.border }}
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+            style={{ background: theme.accent }}
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? 'Sauvegarde...' : 'Enregistrer'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
