@@ -2278,6 +2278,9 @@ pub fn render_office_file_to_pdf_data_url(
     let key = format!("v3_{notes_tag}_{:x}", hasher.finish());
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
+    static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _com_guard = OFFICE_COM_LOCK.lock().ok();
+
     if !cached_pdf.is_file() {
         // Copy source to a clean temp ASCII path so Zone.Identifier / long or locked paths never block COM/LibreOffice
         let temp_src = cache_dir.join(format!("{key}_src.{ext}"));
@@ -2320,7 +2323,17 @@ public static class NbPptOfficialExporter {{
     try {{ hadOpen = app.Presentations.Count > 0; }} catch {{}}
     Presentation p = null;
     try {{
-      p = app.Presentations.Open(src, MsoTriState.msoTrue, MsoTriState.msoFalse, MsoTriState.msoFalse);
+      try {{
+        p = app.Presentations.Open(src, MsoTriState.msoFalse, MsoTriState.msoFalse, MsoTriState.msoFalse);
+      }} catch {{
+        try {{ app.WindowState = PpWindowState.ppWindowMinimized; }} catch {{}}
+        try {{
+          var pvw = app.ProtectedViewWindows.Open(src, "", MsoTriState.msoFalse);
+          p = pvw.Edit();
+        }} catch {{
+          p = app.Presentations.Open(src, MsoTriState.msoFalse, MsoTriState.msoFalse, MsoTriState.msoTrue);
+        }}
+      }}
       bool hasNotes = false;
       foreach (Slide s in p.Slides) {{
         try {{ s.SlideShowTransition.Hidden = MsoTriState.msoFalse; }} catch {{}}
@@ -2343,7 +2356,11 @@ public static class NbPptOfficialExporter {{
       }}
       bool useNotesPages = (notesMode == 1) || (notesMode == -1 && hasNotes);
       var outType = useNotesPages ? PpPrintOutputType.ppPrintOutputNotesPages : PpPrintOutputType.ppPrintOutputSlides;
-      p.ExportAsFixedFormat(dst, PpFixedFormatType.ppFixedFormatTypePDF, PpFixedFormatIntent.ppFixedFormatIntentScreen, MsoTriState.msoFalse, PpPrintHandoutOrder.ppPrintHandoutVerticalFirst, outType, MsoTriState.msoTrue, null, PpPrintRangeType.ppPrintAll, "", false, false, true, true, false, Type.Missing);
+      try {{
+        p.ExportAsFixedFormat(dst, PpFixedFormatType.ppFixedFormatTypePDF, PpFixedFormatIntent.ppFixedFormatIntentScreen, MsoTriState.msoFalse, PpPrintHandoutOrder.ppPrintHandoutVerticalFirst, outType, MsoTriState.msoTrue, null, PpPrintRangeType.ppPrintAll, "", false, false, true, true, false, Type.Missing);
+      }} catch {{
+        p.SaveAs(dst, PpSaveAsFileType.ppSaveAsPDF, MsoTriState.msoTriStateMixed);
+      }}
       try {{ p.Saved = MsoTriState.msoTrue; }} catch {{}}
     }} finally {{
       if (p != null) try {{ p.Close(); }} catch {{}}
