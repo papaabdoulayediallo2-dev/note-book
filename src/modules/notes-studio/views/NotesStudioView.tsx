@@ -71,6 +71,7 @@ import { NotesListColumn, flattenFoldersTree } from '../components/NotesListColu
 import { NotesSettingsModal } from '../components/NotesSettingsModal';
 import { NotesSidebar } from '../components/NotesSidebar';
 import { NotionBlockEditor } from '../components/NotionBlockEditor';
+import { PaneResizer } from '../components/PaneResizer';
 import { SketchPadModal } from '../components/SketchPadModal';
 import { TagCustomizerModal } from '../components/TagCustomizerModal';
 import { TemplatesModal } from '../components/TemplatesModal';
@@ -181,6 +182,39 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showCommentsDrawer, setShowCommentsDrawer] = useState(false);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
+  const splitContainerRef = useRef<HTMLElement | null>(null);
+  const [layoutSizes, setLayoutSizes] = useState<{
+    sidebarWidth: number;
+    listWidth: number;
+    inspectorWidth: number;
+    splitRatio: number;
+  }>(() => {
+    const defaults = { sidebarWidth: 208, listWidth: 248, inspectorWidth: 240, splitRatio: 50 };
+    try {
+      const raw = window.localStorage.getItem('notebook.layout.v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<typeof defaults>;
+        return {
+          sidebarWidth: Math.min(360, Math.max(160, Number(parsed.sidebarWidth) || 208)),
+          listWidth: Math.min(460, Math.max(185, Number(parsed.listWidth) || 248)),
+          inspectorWidth: Math.min(420, Math.max(185, Number(parsed.inspectorWidth) || 240)),
+          splitRatio: Math.min(78, Math.max(22, Number(parsed.splitRatio) || 50)),
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaults;
+  });
+  const dragOriginRef = useRef({ sidebarWidth: 208, listWidth: 248, inspectorWidth: 240, splitRatio: 50, splitWidthPx: 800 });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('notebook.layout.v1', JSON.stringify(layoutSizes));
+    } catch {
+      // ignore storage errors
+    }
+  }, [layoutSizes]);
 
   const saveTimerRef = useRef<number | null>(null);
   const pendingDraftRef = useRef<{
@@ -1440,7 +1474,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {!zenMode && showSidebar && (
-          <NotesSidebar
+          <>
+            <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.sidebarWidth }}>
+              <NotesSidebar
             notes={snapshot.notes}
             folders={snapshot.folders ?? []}
             tagTree={tagTree}
@@ -1499,11 +1535,29 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onOpenVaultSync={() => setVaultSyncTab('vault')}
             externalMdMode={Boolean(snapshot.external_md_mode)}
           />
+            </div>
+            <PaneResizer
+              theme={theme}
+              title="Glisser pour redimensionner la barre latérale (double-clic = défaut)"
+              onDragStart={() => {
+                dragOriginRef.current.sidebarWidth = layoutSizes.sidebarWidth;
+              }}
+              onDragDelta={(dx) =>
+                setLayoutSizes((prev) => ({
+                  ...prev,
+                  sidebarWidth: Math.round(Math.min(360, Math.max(160, dragOriginRef.current.sidebarWidth + dx))),
+                }))
+              }
+              onReset={() => setLayoutSizes((prev) => ({ ...prev, sidebarWidth: 208 }))}
+            />
+          </>
         )}
 
         {/* Note Cards Column + Course Folders */}
         {!zenMode && showList && (
-          <NotesListColumn
+          <>
+            <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.listWidth }}>
+              <NotesListColumn
             allNotes={snapshot.notes}
             visibleNotes={visibleNotes}
             folders={snapshot.folders ?? []}
@@ -1554,6 +1608,22 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               }
             }}
           />
+            </div>
+            <PaneResizer
+              theme={theme}
+              title="Glisser pour redimensionner la liste des notes (double-clic = défaut)"
+              onDragStart={() => {
+                dragOriginRef.current.listWidth = layoutSizes.listWidth;
+              }}
+              onDragDelta={(dx) =>
+                setLayoutSizes((prev) => ({
+                  ...prev,
+                  listWidth: Math.round(Math.min(460, Math.max(185, dragOriginRef.current.listWidth + dx))),
+                }))
+              }
+              onReset={() => setLayoutSizes((prev) => ({ ...prev, listWidth: 248 }))}
+            />
+          </>
         )}
 
         {/* Editor + Multi-Note Tabs + Clean Reading Area */}
@@ -1772,7 +1842,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               )}
             </div>
           )}
-        <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
+        <main ref={splitContainerRef} className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
           {!activeNote ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
               <div className="text-4xl mb-2">{appGlyph}</div>
@@ -1880,7 +1950,10 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               )}
 
               {(viewMode === 'editor' || viewMode === 'split') && (
-                <div className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'w-1/2 border-r' : 'w-full'}`} style={{ borderColor: theme.border }}>
+                <div
+                  className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'shrink-0' : 'w-full'}`}
+                  style={viewMode === 'split' ? { width: `${layoutSizes.splitRatio}%` } : undefined}
+                >
                   <NoteEditorPane
                     note={activeNote}
                     title={draftTitle}
@@ -1960,8 +2033,28 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 </div>
               )}
 
+              {viewMode === 'split' && (
+                <PaneResizer
+                  theme={theme}
+                  title="Glisser pour redimensionner Éditeur ↔ Aperçu (double-clic = 50/50)"
+                  onDragStart={() => {
+                    dragOriginRef.current.splitRatio = layoutSizes.splitRatio;
+                    dragOriginRef.current.splitWidthPx = splitContainerRef.current?.clientWidth || 800;
+                  }}
+                  onDragDelta={(dx) => {
+                    const total = Math.max(320, dragOriginRef.current.splitWidthPx);
+                    const nextPct = dragOriginRef.current.splitRatio + (dx / total) * 100;
+                    setLayoutSizes((prev) => ({
+                      ...prev,
+                      splitRatio: Math.round(Math.min(78, Math.max(22, nextPct)) * 10) / 10,
+                    }));
+                  }}
+                  onReset={() => setLayoutSizes((prev) => ({ ...prev, splitRatio: 50 }))}
+                />
+              )}
+
               {(viewMode === 'reading' || viewMode === 'split') && (
-                <div className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'w-1/2' : 'w-full'}`} style={{ background: theme.editorBg }}>
+                <div className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'flex-1' : 'w-full'}`} style={{ background: theme.editorBg }}>
                   {viewMode === 'split' && (
                     <div
                       className="px-3 py-1 border-b flex items-center justify-between text-[11px] shrink-0"
@@ -2109,7 +2202,23 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         </div>
 
         {!zenMode && showInspector && activeNote && (
-          <NotesInspectorDrawer
+          <>
+            <PaneResizer
+              theme={theme}
+              title="Glisser pour redimensionner l'inspecteur (double-clic = défaut)"
+              onDragStart={() => {
+                dragOriginRef.current.inspectorWidth = layoutSizes.inspectorWidth;
+              }}
+              onDragDelta={(dx) =>
+                setLayoutSizes((prev) => ({
+                  ...prev,
+                  inspectorWidth: Math.round(Math.min(420, Math.max(185, dragOriginRef.current.inspectorWidth - dx))),
+                }))
+              }
+              onReset={() => setLayoutSizes((prev) => ({ ...prev, inspectorWidth: 240 }))}
+            />
+            <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.inspectorWidth }}>
+              <NotesInspectorDrawer
             note={activeNote}
             content={draftContent}
             backlinks={backlinks}
@@ -2150,9 +2259,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               }
             }}
             onOpenAttachmentOs={(att) => {
-              const base = snapshot.data_dir.replace(/[\\/]+$/, '');
-              const fullPath = `${base}\\assets\\${att.rel_path.replace(/\//g, '\\')}`;
-              notesApi.openFileInOs(fullPath).catch((e) => notify(String(e)));
+              notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
             }}
             onRemoveAttachment={async (att) => {
               try {
@@ -2164,6 +2271,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               }
             }}
           />
+            </div>
+          </>
         )}
 
         {!zenMode && showCommentsDrawer && activeNote && (

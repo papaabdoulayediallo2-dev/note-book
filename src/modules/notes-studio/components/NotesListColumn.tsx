@@ -196,7 +196,7 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
 
   return (
     <section
-      className="w-60 xl:w-64 shrink-0 border-r flex flex-col min-h-0"
+      className="w-full shrink-0 flex flex-col min-h-0"
       style={{ background: theme.listBg, borderColor: theme.border }}
     >
       {/* Header */}

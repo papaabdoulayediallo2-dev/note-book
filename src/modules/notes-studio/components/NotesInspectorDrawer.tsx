@@ -83,7 +83,7 @@ export const NotesInspectorDrawer: React.FC<NotesInspectorDrawerProps> = ({
 
   return (
     <aside
-      className="w-56 xl:w-64 shrink-0 border-l flex flex-col min-h-0"
+      className="w-full shrink-0 flex flex-col min-h-0"
       style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.text }}
     >
       <div className="grid grid-cols-5 border-b shrink-0" style={{ borderColor: theme.border }}>
