@@ -1112,7 +1112,7 @@ test('Multi-tab split workspace, folder file explorer & native PDF/Office doc vi
     assert.ok(docsViewerRs.includes(fnName), `docs_viewer.rs missing native decoder ${fnName}`);
   }
   assert.ok(!docsViewerRs.includes('convertissez-les en .docx'), 'Legacy conversion blocker message must be removed');
-  assert.ok(docsViewerRs.includes('ppPrintOutputNotesPages') && docsViewerRs.includes('Hidden = MsoTriState.msoFalse'));
+  assert.ok(docsViewerRs.includes('SlideShowTransition.Hidden = 0') && docsViewerRs.includes('ExportAsFixedFormat'));
 
   for (const updCmd of ['notes_check_github_update', 'notes_download_and_install_update']) {
     assert.ok(cmdsRs.includes(`fn ${updCmd}(`), `Rust update command missing: ${updCmd}`);
@@ -1242,6 +1242,19 @@ test('Editor formatting toolbar is collapsible and header tools live in right dr
   assert.ok(
     docViewerSrc.includes('data-doc-viewer-header="1"') && docViewerSrc.includes('flex-nowrap items-center justify-between'),
     'NativeDocViewer header bar must stay on a single line',
+  );
+  assert.ok(
+    docViewerSrc.includes('officePdfDataCache') && docViewerSrc.includes('docContentCache'),
+    'NativeDocViewer must cache parsed docs & office PDFs in memory for instant reopening',
+  );
+  const rustDocsViewerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/docs_viewer.rs'),
+    'utf8',
+  );
+  assert.equal(
+    rustDocsViewerSrc.includes('Add-Type -'),
+    false,
+    'docs_viewer.rs must avoid slow Add-Type C# compilation when calling PowerPoint COM',
   );
 });
 

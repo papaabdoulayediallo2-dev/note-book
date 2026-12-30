@@ -64,6 +64,10 @@ function base64PdfToBlobUrl(dataUrl: string): string | null {
   }
 }
 
+const docContentCache = new Map<string, ExternalDocContent>();
+const rawBytesCache = new Map<string, Uint8Array>();
+const officePdfDataCache = new Map<string, string>();
+
 export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   path,
   name,
@@ -99,11 +103,33 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     ? (pptIncludeNotes ? officePdfUrls.notes : officePdfUrls.slides)
     : (officePdfUrls.slides ?? officePdfUrls.notes);
 
-  const fetchOfficialOfficePdf = (targetPath: string, withNotes: boolean) => {
+  const fetchOfficialOfficePdf = (targetPath: string, withNotes: boolean, forceRefresh = false) => {
+    const cacheKey = `${targetPath}::${withNotes ? 1 : 0}`;
+    if (!forceRefresh) {
+      const cachedDataUrl = officePdfDataCache.get(cacheKey);
+      if (cachedDataUrl) {
+        const blob = base64PdfToBlobUrl(cachedDataUrl);
+        if (blob) {
+          setOfficePdfUrls((prev) => {
+            const slot = withNotes ? 'notes' : 'slides';
+            const old = prev[slot];
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+            return { ...prev, [slot]: blob };
+          });
+          setRenderingOfficePdf(false);
+          return;
+        }
+      }
+    }
     setRenderingOfficePdf(true);
     notesApi
       .renderOfficeToPdf(targetPath, withNotes)
       .then((dataUrl) => {
+        if (officePdfDataCache.size >= 16) {
+          const oldest = officePdfDataCache.keys().next().value;
+          if (oldest) officePdfDataCache.delete(oldest);
+        }
+        officePdfDataCache.set(cacheKey, dataUrl);
         const blob = base64PdfToBlobUrl(dataUrl);
         if (blob) {
           setOfficePdfUrls((prev) => {
@@ -120,20 +146,39 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
       .finally(() => setRenderingOfficePdf(false));
   };
 
-  const loadDoc = async () => {
-    setLoading(true);
+  const loadDoc = async (forceRefresh = false) => {
     setError(null);
     setSheetIdx(0);
     setSearchTerm('');
     setEditingText(false);
-    setRawBytes(null);
+    if (forceRefresh) {
+      docContentCache.delete(path);
+      rawBytesCache.delete(path);
+      officePdfDataCache.delete(`${path}::0`);
+      officePdfDataCache.delete(`${path}::1`);
+    }
     setOfficePdfUrls((prev) => {
       if (prev.slides && prev.slides.startsWith('blob:')) URL.revokeObjectURL(prev.slides);
       if (prev.notes && prev.notes.startsWith('blob:')) URL.revokeObjectURL(prev.notes);
       return { slides: null, notes: null };
     });
+    const memDoc = forceRefresh ? undefined : docContentCache.get(path);
+    setLoading(!memDoc);
+    if (memDoc) {
+      setDoc(memDoc);
+      setTextDraft(memDoc.text_content ?? '');
+    } else {
+      setRawBytes(null);
+    }
     try {
-      const loaded = await notesApi.readExternalDoc(path);
+      const loaded = memDoc ?? (await notesApi.readExternalDoc(path));
+      if (!memDoc) {
+        if (docContentCache.size >= 24) {
+          const oldest = docContentCache.keys().next().value;
+          if (oldest) docContentCache.delete(oldest);
+        }
+        docContentCache.set(path, loaded);
+      }
       setDoc(loaded);
       setTextDraft(loaded.text_content ?? '');
 
@@ -142,17 +187,24 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
 
       const ext = loaded.ext.toLowerCase();
       if (ext === 'pptx' || ext === 'docx') {
-        notesApi
-          .readExternalRawB64(path)
-          .then((b64) => {
-            setRawBytes(b64ToUint8Array(b64));
-          })
-          .catch(() => {});
+        const memBytes = forceRefresh ? undefined : rawBytesCache.get(path);
+        if (memBytes) {
+          setRawBytes(memBytes);
+        } else {
+          notesApi
+            .readExternalRawB64(path)
+            .then((b64) => {
+              const decoded = b64ToUint8Array(b64);
+              rawBytesCache.set(path, decoded);
+              setRawBytes(decoded);
+            })
+            .catch(() => {});
+        }
       }
 
       // Always render with official PowerPoint / Word / LibreOffice PDF engine on Desktop
       if (!path.startsWith('web-') && (loaded.kind === 'ppt' || loaded.kind === 'word')) {
-        fetchOfficialOfficePdf(path, loaded.kind === 'ppt' ? hasAnyNotes : false);
+        fetchOfficialOfficePdf(path, loaded.kind === 'ppt' ? hasAnyNotes : false, forceRefresh);
       }
     } catch (e) {
       setError(String(e));
@@ -252,11 +304,11 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
       case 'pdf':
         return { label: 'PDF', color: '#ef4444', icon: <FileText className="w-3.5 h-3.5 text-rose-400" /> };
       case 'word':
-        return { label: `WORD .${doc?.ext.toUpperCase()}`, color: '#3b82f6', icon: <FileText className="w-3.5 h-3.5 text-blue-400" /> };
+        return { label: doc?.ext.toUpperCase() || 'DOC', color: '#3b82f6', icon: <FileText className="w-3.5 h-3.5 text-blue-400" /> };
       case 'ppt':
-        return { label: `POWERPOINT .${doc?.ext.toUpperCase()}`, color: '#f97316', icon: <Presentation className="w-3.5 h-3.5 text-orange-400" /> };
+        return { label: doc?.ext.toUpperCase() || 'PPT', color: '#f97316', icon: <Presentation className="w-3.5 h-3.5 text-orange-400" /> };
       case 'excel':
-        return { label: `EXCEL .${doc?.ext.toUpperCase()}`, color: '#10b981', icon: <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" /> };
+        return { label: doc?.ext.toUpperCase() || 'XLS', color: '#10b981', icon: <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" /> };
       case 'code':
       case 'markdown':
         return { label: doc?.ext.toUpperCase() || 'CODE', color: theme.accent, icon: <FileCode2 className="w-3.5 h-3.5" style={{ color: theme.accent }} /> };
@@ -468,7 +520,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
 
           <button
             type="button"
-            onClick={() => { void loadDoc(); }}
+            onClick={() => { void loadDoc(true); }}
             title="Recharger le document depuis le disque"
             className="p-1 rounded-lg border cursor-pointer hover:bg-white/5"
             style={{ borderColor: theme.border }}
@@ -582,35 +634,43 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                   style={{ background: 'rgba(15, 23, 42, 0.45)' }}
                 />
               </div>
-            ) : renderingOfficePdf ? (
-              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs opacity-80">
-                <RefreshCw className="w-5 h-5 animate-spin" style={{ color: theme.accent }} />
-                <div>Génération du rendu officiel PowerPoint (toutes diapositives & notes)...</div>
-              </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-                <div className="text-[11px] opacity-70 text-center">
-                  Microsoft PowerPoint / LibreOffice non disponible pour le rendu PDF — affichage des diapositives et notes extraites :
-                </div>
-                {doc.pptx_slides.map((s) => (
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {renderingOfficePdf && (
                   <div
-                    key={s.index}
-                    className="max-w-3xl mx-auto rounded-xl border p-5 space-y-2.5 shadow"
-                    style={{ background: theme.cardBg, borderColor: theme.border }}
+                    className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
+                    style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.accent }}
                   >
-                    <div className="font-bold text-sm" style={{ color: theme.heading }}>
-                      Diapo {s.index} — {s.title}
-                    </div>
-                    {s.paragraphs.map((p, idx) => (
-                      <div key={idx} className="text-xs opacity-90">• {p}</div>
-                    ))}
-                    {s.notes && (
-                      <div className="pt-2 mt-2 border-t text-xs whitespace-pre-wrap opacity-85" style={{ borderColor: theme.border }}>
-                        {s.notes}
-                      </div>
-                    )}
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    Rendu officiel PowerPoint en cours (aperçu texte/notes disponible ci-dessous)...
                   </div>
-                ))}
+                )}
+                <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+                  {!renderingOfficePdf && (
+                    <div className="text-[11px] opacity-70 text-center">
+                      Affichage des diapositives et notes extraites :
+                    </div>
+                  )}
+                  {doc.pptx_slides.map((s) => (
+                    <div
+                      key={s.index}
+                      className="max-w-3xl mx-auto rounded-xl border p-5 space-y-2.5 shadow"
+                      style={{ background: theme.cardBg, borderColor: theme.border }}
+                    >
+                      <div className="font-bold text-sm" style={{ color: theme.heading }}>
+                        Diapo {s.index} — {s.title}
+                      </div>
+                      {s.paragraphs.map((p, idx) => (
+                        <div key={idx} className="text-xs opacity-90">• {p}</div>
+                      ))}
+                      {s.notes && (
+                        <div className="pt-2 mt-2 border-t text-xs whitespace-pre-wrap opacity-85" style={{ borderColor: theme.border }}>
+                          {s.notes}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

@@ -2270,13 +2270,16 @@ pub fn render_office_file_to_pdf_data_url(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     canonical.to_string_lossy().hash(&mut hasher);
     mtime.hash(&mut hasher);
+    let doc_hash = hasher.finish();
     let notes_tag = match include_notes {
         Some(true) => "n1",
         Some(false) => "n0",
         None => "auto",
     };
-    let key = format!("v3_{notes_tag}_{:x}", hasher.finish());
+    let key = format!("v3_{notes_tag}_{doc_hash:x}");
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
+    let alt_slides_pdf = cache_dir.join(format!("v3_n0_{doc_hash:x}.pdf"));
+    let alt_notes_pdf = cache_dir.join(format!("v3_n1_{doc_hash:x}.pdf"));
 
     static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _com_guard = OFFICE_COM_LOCK.lock().ok();
@@ -2293,96 +2296,79 @@ pub fn render_office_file_to_pdf_data_url(
         let mut converted = false;
 
         // 1. On Windows, prefer official Microsoft PowerPoint / Word / Excel COM automation
-        //    (PowerPoint COM unhides all hidden slides and respects explicit/auto Notes Pages option)
+        //    Direct PowerShell COM enum ints avoid slow inline C# JIT compilation and export both slides + notes in one session.
         #[cfg(target_os = "windows")]
         {
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
-            let notes_mode_lit = match include_notes {
-                Some(true) => "1",
-                Some(false) => "0",
-                None => "-1",
-            };
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
+                let (dst_slides_esc, dst_notes_esc, primary_out_type) = match include_notes {
+                    Some(true) => (
+                        if alt_slides_pdf.is_file() {
+                            String::new()
+                        } else {
+                            alt_slides_pdf.to_string_lossy().replace('\'', "''")
+                        },
+                        dst_esc.clone(),
+                        "5",
+                    ),
+                    Some(false) => (
+                        dst_esc.clone(),
+                        if alt_notes_pdf.is_file() {
+                            String::new()
+                        } else {
+                            alt_notes_pdf.to_string_lossy().replace('\'', "''")
+                        },
+                        "1",
+                    ),
+                    None => (dst_esc.clone(), String::new(), "1"),
+                };
                 format!(
                     r#"$ErrorActionPreference='Stop'
 $src='{src_esc}'
-$dst='{dst_esc}'
-$pptAsm = [Reflection.Assembly]::LoadWithPartialName('Microsoft.Office.Interop.PowerPoint')
-$offAsm = [Reflection.Assembly]::LoadWithPartialName('office')
-if ($pptAsm -and $offAsm) {{
-  Add-Type -ReferencedAssemblies $pptAsm.Location, $offAsm.Location -TypeDefinition @'
-using System;
-using Microsoft.Office.Interop.PowerPoint;
-using Microsoft.Office.Core;
-public static class NbPptOfficialExporter {{
-  public static void Export(string src, string dst, int notesMode) {{
-    var app = new Application();
-    try {{ app.DisplayAlerts = PpAlertLevel.ppAlertsNone; }} catch {{}}
-    bool hadOpen = false;
-    try {{ hadOpen = app.Presentations.Count > 0; }} catch {{}}
-    Presentation p = null;
+$dstSlides='{dst_slides_esc}'
+$dstNotes='{dst_notes_esc}'
+$primaryOutType={primary_out_type}
+$app = New-Object -ComObject PowerPoint.Application
+try {{ $app.DisplayAlerts = 1 }} catch {{}}
+$hadOpen = $false
+try {{ $hadOpen = ($app.Presentations.Count -gt 0) }} catch {{}}
+$p = $null
+try {{
+  try {{
+    $p = $app.Presentations.Open($src, 0, 0, 0)
+  }} catch {{
+    try {{ $app.WindowState = 2 }} catch {{}}
     try {{
-      try {{
-        p = app.Presentations.Open(src, MsoTriState.msoFalse, MsoTriState.msoFalse, MsoTriState.msoFalse);
-      }} catch {{
-        try {{ app.WindowState = PpWindowState.ppWindowMinimized; }} catch {{}}
-        try {{
-          var pvw = app.ProtectedViewWindows.Open(src, "", MsoTriState.msoFalse);
-          p = pvw.Edit();
-        }} catch {{
-          p = app.Presentations.Open(src, MsoTriState.msoFalse, MsoTriState.msoFalse, MsoTriState.msoTrue);
-        }}
-      }}
-      bool hasNotes = false;
-      foreach (Slide s in p.Slides) {{
-        try {{ s.SlideShowTransition.Hidden = MsoTriState.msoFalse; }} catch {{}}
-        if (notesMode == -1 && !hasNotes) {{
-          try {{
-            if (s.HasNotesPage == MsoTriState.msoTrue) {{
-              foreach (Microsoft.Office.Interop.PowerPoint.Shape sh in s.NotesPage.Shapes) {{
-                try {{
-                  if (sh.HasTextFrame == MsoTriState.msoTrue && sh.TextFrame.HasText == MsoTriState.msoTrue) {{
-                    if (sh.PlaceholderFormat.Type != PpPlaceholderType.ppPlaceholderSlideNumber && sh.TextFrame.TextRange.Text.Trim().Length > 0) {{
-                      hasNotes = true;
-                      break;
-                    }}
-                  }}
-                }} catch {{}}
-              }}
-            }}
-          }} catch {{}}
-        }}
-      }}
-      bool useNotesPages = (notesMode == 1) || (notesMode == -1 && hasNotes);
-      var outType = useNotesPages ? PpPrintOutputType.ppPrintOutputNotesPages : PpPrintOutputType.ppPrintOutputSlides;
-      try {{
-        p.ExportAsFixedFormat(dst, PpFixedFormatType.ppFixedFormatTypePDF, PpFixedFormatIntent.ppFixedFormatIntentScreen, MsoTriState.msoFalse, PpPrintHandoutOrder.ppPrintHandoutVerticalFirst, outType, MsoTriState.msoTrue, null, PpPrintRangeType.ppPrintAll, "", false, false, true, true, false, Type.Missing);
-      }} catch {{
-        p.SaveAs(dst, PpSaveAsFileType.ppSaveAsPDF, MsoTriState.msoTriStateMixed);
-      }}
-      try {{ p.Saved = MsoTriState.msoTrue; }} catch {{}}
-    }} finally {{
-      if (p != null) try {{ p.Close(); }} catch {{}}
-      if (!hadOpen) try {{ app.Quit(); }} catch {{}}
+      $pvw = $app.ProtectedViewWindows.Open($src, "", 0)
+      $p = $pvw.Edit()
+    }} catch {{
+      $p = $app.Presentations.Open($src, 0, 0, -1)
     }}
   }}
-}}
-'@
-  [NbPptOfficialExporter]::Export($src, $dst, {notes_mode_lit})
-}} else {{
-  $app = New-Object -ComObject PowerPoint.Application
-  try {{ $app.DisplayAlerts = 1 }} catch {{}}
-  $hadOpen = ($app.Presentations.Count -gt 0)
-  try {{
-    $p = $app.Presentations.Open($src, -1, 0, 0)
-    foreach ($sl in $p.Slides) {{ try {{ $sl.SlideShowTransition.Hidden = 0 }} catch {{}} }}
-    $p.SaveAs($dst, 32)
-    try {{ $p.Saved = -1 }} catch {{}}
-    $p.Close()
-  }} finally {{
-    if (-not $hadOpen) {{ $app.Quit() }}
+  foreach ($sl in $p.Slides) {{
+    try {{ $sl.SlideShowTransition.Hidden = 0 }} catch {{}}
   }}
+  if ($dstSlides) {{
+    try {{
+      $p.ExportAsFixedFormat($dstSlides, 2, 1, 0, 1, 1, -1, $null, 1, "", $false, $false, $true, $true, $false)
+    }} catch {{
+      $p.SaveAs($dstSlides, 32)
+    }}
+  }}
+  if ($dstNotes) {{
+    try {{
+      $p.ExportAsFixedFormat($dstNotes, 2, 1, 0, 1, 5, -1, $null, 1, "", $false, $false, $true, $true, $false)
+    }} catch {{
+      if ($primaryOutType -eq 5 -and -not (Test-Path $dstNotes)) {{
+        $p.SaveAs($dstNotes, 32)
+      }}
+    }}
+  }}
+  try {{ $p.Saved = -1 }} catch {{}}
+}} finally {{
+  if ($p -ne $null) {{ try {{ $p.Close() }} catch {{}} }}
+  if (-not $hadOpen) {{ try {{ $app.Quit() }} catch {{}} }}
 }}"#
                 )
             } else if matches!(ext.as_str(), "doc" | "docx" | "odt" | "rtf") {
@@ -2419,7 +2405,7 @@ public static class NbPptOfficialExporter {{
             }
         }
 
-        // 2. Fallback to LibreOffice (`soffice`) across OSes (also primary on macOS/Linux)
+        // 2. Fallback to LibreOffice (`soffice`) across OSes (skip missing absolute paths cleanly)
         if !converted {
             let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
                 vec![
@@ -2441,6 +2427,9 @@ public static class NbPptOfficialExporter {{
                 .and_then(|s| s.to_str())
                 .unwrap_or("output");
             for bin in soffice_candidates {
+                if (bin.contains('\\') || bin.contains('/')) && !Path::new(bin).is_file() {
+                    continue;
+                }
                 let status = std::process::Command::new(bin)
                     .args([
                         "--headless",
