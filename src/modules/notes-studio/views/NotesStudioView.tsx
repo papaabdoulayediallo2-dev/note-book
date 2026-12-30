@@ -1166,10 +1166,10 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     >
       {/* Top Action Bar (OS native titlebar handles title, drag & Snap Layouts when detached) */}
       <header
-        className="px-3 py-2 border-b flex flex-wrap items-center gap-2 shrink-0"
+        className="px-3 py-2 border-b flex max-sm:flex-wrap items-center gap-2 shrink-0 min-w-0"
         style={{ background: theme.sidebarBg, borderColor: theme.border }}
       >
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setShowSidebar((s) => !s)}
@@ -1212,9 +1212,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           </button>
         </div>
 
-        {/* Search Input */}
+        {/* Search Input (shrinks first when space is compressed) */}
         <div
-          className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border flex-1 min-w-[200px] max-w-md"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border flex-1 min-w-[72px] max-w-md"
           style={{ background: theme.appBg, borderColor: theme.border }}
         >
           <Search className="w-3.5 h-3.5 shrink-0" style={{ color: theme.muted }} />
@@ -1223,13 +1223,13 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Rechercher texte, #tag, @todo, @images, @today, OCR..."
-            className="w-full bg-transparent text-xs outline-none"
+            className="w-full min-w-0 bg-transparent text-xs outline-none"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="text-[10px] opacity-60 hover:opacity-100 cursor-pointer"
+              className="text-[10px] opacity-60 hover:opacity-100 cursor-pointer shrink-0"
             >
               Effacer
             </button>
@@ -1238,7 +1238,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
         {/* Active Note Toolbar Actions */}
         {activeNote ? (
-          <div className="ml-auto flex flex-wrap items-center gap-1">
+          <div className="ml-auto flex items-center gap-1 shrink-0">
             {/* View Mode Selector */}
             <div className="flex items-center rounded-lg border p-0.5" style={{ borderColor: theme.border, background: theme.appBg }}>
               {[
@@ -1292,7 +1292,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 }}
               >
                 <FileEdit className="w-3 h-3" />
-                <span className="hidden md:inline">Modifier résultat</span>
+                <span className="hidden lg:inline">Modifier résultat</span>
               </button>
             )}
 
