@@ -1054,6 +1054,7 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
     'notes_mount_external_files',
     'notes_unmount_external_file',
     'notes_read_external_doc',
+    'notes_read_external_raw_b64',
     'notes_save_external_text_file',
     'notes_render_office_to_pdf',
   ]) {
@@ -1068,6 +1069,7 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
   );
   assert.ok(viewerSrc.includes('pdf_pages') && viewerSrc.includes('docx_blocks'));
   assert.ok(viewerSrc.includes('pptx_slides') && viewerSrc.includes('sheets'));
+  assert.ok(viewerSrc.includes('pptx-preview') && viewerSrc.includes('docx-preview'));
   assert.ok(viewerSrc.includes('onInsertMarkdownIntoNote'));
 
   const resizerSrc = fs.readFileSync(

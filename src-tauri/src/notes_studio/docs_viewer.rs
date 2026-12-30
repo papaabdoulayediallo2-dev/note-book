@@ -2231,6 +2231,18 @@ fn parse_csv_rows(raw: &str, delimiter: char) -> Vec<Vec<String>> {
     rows
 }
 
+pub fn read_external_raw_b64(path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err("Fichier introuvable.".to_string());
+    }
+    let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if len > 40 * 1024 * 1024 {
+        return Err("Fichier trop volumineux (> 40 Mo).".to_string());
+    }
+    let bytes = fs::read(path).map_err(|e| format!("Lecture brute impossible : {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String> {
     if !path.is_file() {
         return Err("Fichier introuvable.".to_string());
@@ -2243,6 +2255,11 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let ext = canonical
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("dat")
+        .to_ascii_lowercase();
     let cache_dir = std::env::temp_dir().join("notebook-office-pdf");
     let _ = fs::create_dir_all(&cache_dir);
 
@@ -2254,6 +2271,14 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
     if !cached_pdf.is_file() {
+        // Copy source to a clean temp ASCII path so Zone.Identifier / long or locked paths never block COM/LibreOffice
+        let temp_src = cache_dir.join(format!("{key}_src.{ext}"));
+        let work_src = if fs::copy(&canonical, &temp_src).is_ok() {
+            temp_src.clone()
+        } else {
+            canonical.clone()
+        };
+
         // 1. Try LibreOffice (`soffice`) across OSes
         let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
             vec![
@@ -2271,7 +2296,7 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
         };
 
         let mut converted = false;
-        let out_stem = canonical
+        let out_stem = work_src
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("output");
@@ -2284,7 +2309,7 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
                     "pdf",
                     "--outdir",
                     &cache_dir.to_string_lossy(),
-                    &canonical.to_string_lossy(),
+                    &work_src.to_string_lossy(),
                 ])
                 .status();
             if status.is_ok_and(|s| s.success()) {
@@ -2297,23 +2322,22 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
             }
         }
 
-        // 2. On Windows, fallback to installed Microsoft PowerPoint / Word COM automation
+        // 2. On Windows, use installed Microsoft PowerPoint / Word / Excel COM automation
         #[cfg(target_os = "windows")]
         if !converted {
-            let ext = canonical
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let src_esc = canonical.to_string_lossy().replace('\'', "''");
+            let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
                 format!(
-                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject PowerPoint.Application; try {{ $p=$app.Presentations.Open('{src_esc}', $true, $false, $false); $p.SaveAs('{dst_esc}', 32); $p.Close() }} finally {{ $app.Quit() }}"
+                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject PowerPoint.Application; try {{ $app.DisplayAlerts=1 }} catch {{}}; $hadOpen=($app.Presentations.Count -gt 0); try {{ $p=$app.Presentations.Open('{src_esc}', -1, 0, 0); try {{ $p.ExportAsFixedFormat('{dst_esc}', 2) }} catch {{ $p.SaveAs('{dst_esc}', 32) }}; $p.Close() }} finally {{ if (-not $hadOpen) {{ $app.Quit() }} }}"
                 )
             } else if matches!(ext.as_str(), "doc" | "docx" | "odt" | "rtf") {
                 format!(
-                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject Word.Application; $app.Visible=$false; try {{ $d=$app.Documents.Open('{src_esc}', $false, $true); $d.ExportAsFixedFormat('{dst_esc}', 17); $d.Close($false) }} finally {{ $app.Quit() }}"
+                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject Word.Application; $app.Visible=$false; try {{ $app.DisplayAlerts=0 }} catch {{}}; $hadOpen=($app.Documents.Count -gt 0); try {{ $d=$app.Documents.Open('{src_esc}', $false, $true); $d.ExportAsFixedFormat('{dst_esc}', 17); $d.Close($false) }} finally {{ if (-not $hadOpen) {{ $app.Quit() }} }}"
+                )
+            } else if matches!(ext.as_str(), "xls" | "xlsx" | "xlsm" | "xlsb" | "ods") {
+                format!(
+                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject Excel.Application; $app.Visible=$false; $app.DisplayAlerts=$false; try {{ $wb=$app.Workbooks.Open('{src_esc}', 0, $true); $wb.ExportAsFixedFormat(0, '{dst_esc}'); $wb.Close($false) }} finally {{ $app.Quit() }}"
                 )
             } else {
                 String::new()
@@ -2328,6 +2352,10 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
                     converted = true;
                 }
             }
+        }
+
+        if work_src == temp_src {
+            let _ = fs::remove_file(&temp_src);
         }
 
         if !converted {

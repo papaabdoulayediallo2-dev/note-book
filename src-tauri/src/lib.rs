@@ -119,6 +119,7 @@ pub fn run() {
             commands::notes_studio::notes_list_mounted_files,
             commands::notes_studio::notes_mount_external_files,
             commands::notes_studio::notes_unmount_external_file,
+            commands::notes_studio::notes_read_external_raw_b64,
             commands::notes_studio::notes_render_office_to_pdf,
             commands::snippets_and_os::list_snippets,
             commands::snippets_and_os::save_snippet,

@@ -1888,6 +1888,23 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
       return browserMountedFiles.map((f) => f.item) as T;
     }
 
+    case 'notes_read_external_raw_b64': {
+      const targetPath = String(args.path || '');
+      let raw: Uint8Array | undefined = browserMountedFiles.find((f) => f.item.path === targetPath)?.bytes;
+      if (!raw) {
+        for (const m of browserMountedFolders) {
+          raw = m.filesByPath.get(targetPath);
+          if (raw) break;
+        }
+      }
+      if (!raw) throw 'Fichier introuvable dans le navigateur.';
+      let bin = '';
+      for (let i = 0; i < raw.length; i += 0x8000) {
+        bin += String.fromCharCode(...raw.subarray(i, i + 0x8000));
+      }
+      return btoa(bin) as T;
+    }
+
     case 'notes_render_office_to_pdf':
       throw 'La conversion Office -> PDF nécessite la version Desktop Tauri.';
 

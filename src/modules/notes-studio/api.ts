@@ -47,6 +47,7 @@ export type NotesStudioCommand =
   | 'notes_publish_github_gist'
   | 'notes_read_attachment_data_url'
   | 'notes_read_external_doc'
+  | 'notes_read_external_raw_b64'
   | 'notes_reload_vault_from_disk'
   | 'notes_remove_attachment'
   | 'notes_rename_folder'
@@ -216,6 +217,8 @@ export const notesApi = {
     notesCall<MountedFileItem[]>('notes_mount_external_files', { file_paths: filePaths ?? null }),
   unmountExternalFile: (path: string) =>
     notesCall<MountedFileItem[]>('notes_unmount_external_file', { path }),
+  readExternalRawB64: (path: string) =>
+    notesCall<string>('notes_read_external_raw_b64', { path }),
   renderOfficeToPdf: (path: string) =>
     notesCall<string>('notes_render_office_to_pdf', { path }),
   whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),

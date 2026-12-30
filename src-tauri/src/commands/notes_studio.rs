@@ -901,6 +901,15 @@ pub fn notes_unmount_external_file(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn notes_read_external_raw_b64(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::notes_studio::docs_viewer::read_external_raw_b64(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn notes_render_office_to_pdf(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         crate::notes_studio::docs_viewer::render_office_file_to_pdf_data_url(std::path::Path::new(&path))
