@@ -225,7 +225,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
     e.preventDefault();
     setDragTargetFolder(null);
     if (!onMoveNotesToFolder) return;
-    const noteId = e.dataTransfer.getData('text/cryptinel-note-id') || e.dataTransfer.getData('text/plain');
+    const noteId = e.dataTransfer.getData('text/notebook-note-id') || e.dataTransfer.getData('text/plain');
     if (noteId) {
       await onMoveNotesToFolder([noteId], targetFolderId);
     }
@@ -264,7 +264,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
         <div
           draggable
           onDragStart={(e) => {
-            e.dataTransfer.setData('text/cryptinel-note-id', n.id);
+            e.dataTransfer.setData('text/notebook-note-id', n.id);
             e.dataTransfer.setData('text/plain', n.id);
             e.dataTransfer.effectAllowed = 'move';
           }}

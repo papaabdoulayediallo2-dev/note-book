@@ -20,12 +20,12 @@ export const CODE_LANGUAGES_CATALOG: CodeLanguageSpec[] = [
   { id: 'html', label: 'HTML5', category: 'Web & Frontend', snippet: '<section class="card">\n  <h1>Titre</h1>\n</section>' },
   { id: 'css', label: 'CSS3', category: 'Web & Frontend', snippet: '.card {\n  display: flex;\n  gap: 12px;\n}' },
   { id: 'scss', label: 'SCSS / Sass', category: 'Web & Frontend', snippet: '$accent: #ef4444;\n.btn {\n  color: $accent;\n}' },
-  { id: 'json', label: 'JSON', category: 'Web & Frontend', snippet: '{\n  "name": "cryptinel",\n  "version": "1.3.0"\n}' },
+  { id: 'json', label: 'JSON', category: 'Web & Frontend', snippet: '{\n  "name": "note-book",\n  "version": "1.0.0"\n}' },
   { id: 'vue', label: 'Vue SFC', category: 'Web & Frontend', snippet: '<template>\n  <div>{{ msg }}</div>\n</template>' },
   { id: 'svelte', label: 'Svelte', category: 'Web & Frontend', snippet: '<script>\n  let count = 0;\n</script>\n<button>{count}</button>' },
 
   // Systèmes & Backend
-  { id: 'rust', label: 'Rust', category: 'Systèmes & Backend', snippet: 'pub fn main() {\n    println!("Bonjour Cryptinel !");\n}' },
+  { id: 'rust', label: 'Rust', category: 'Systèmes & Backend', snippet: 'pub fn main() {\n    println!("Bonjour Note-Book !");\n}' },
   { id: 'c', label: 'C', category: 'Systèmes & Backend', snippet: '#include <stdio.h>\nint main(void) {\n    return 0;\n}' },
   { id: 'cpp', label: 'C++', category: 'Systèmes & Backend', snippet: '#include <iostream>\nint main() {\n    return 0;\n}' },
   { id: 'csharp', label: 'C#', category: 'Systèmes & Backend', snippet: 'public class Program {\n    public static void Main() {}\n}' },
@@ -39,7 +39,7 @@ export const CODE_LANGUAGES_CATALOG: CodeLanguageSpec[] = [
   { id: 'haskell', label: 'Haskell', category: 'Systèmes & Backend', snippet: 'double :: Int -> Int\ndouble x = x * 2' },
   { id: 'ocaml', label: 'OCaml', category: 'Systèmes & Backend', snippet: 'let rec fact n = if n <= 1 then 1 else n * fact (n - 1)' },
   { id: 'lua', label: 'Lua', category: 'Systèmes & Backend', snippet: 'local function add(a, b)\n  return a + b\nend' },
-  { id: 'perl', label: 'Perl', category: 'Systèmes & Backend', snippet: 'my $name = "Cryptinel";\nprint "Bonjour $name\\n";' },
+  { id: 'perl', label: 'Perl', category: 'Systèmes & Backend', snippet: 'my $name = "Note-Book";\nprint "Bonjour $name\\n";' },
   { id: 'assembly', label: 'Assembly (x86/ARM)', category: 'Systèmes & Backend', snippet: '; x86-64\nmov rax, 1\nret' },
 
   // Python, Data & IA
@@ -71,10 +71,10 @@ export const CODE_LANGUAGES_CATALOG: CodeLanguageSpec[] = [
   { id: 'powershell', label: 'PowerShell', category: 'Shell, DevOps & Config', snippet: '$files = Get-ChildItem -Recurse\n$files.Count' },
   { id: 'cmd', label: 'Batch (.bat/.cmd)', category: 'Shell, DevOps & Config', snippet: '@echo off\necho Execution terminee' },
   { id: 'dockerfile', label: 'Dockerfile', category: 'Shell, DevOps & Config', snippet: 'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npm ci' },
-  { id: 'yaml', label: 'YAML', category: 'Shell, DevOps & Config', snippet: 'service:\n  name: cryptinel\n  port: 8080' },
-  { id: 'toml', label: 'TOML', category: 'Shell, DevOps & Config', snippet: '[package]\nname = "cryptinel"\nversion = "1.3.0"' },
+  { id: 'yaml', label: 'YAML', category: 'Shell, DevOps & Config', snippet: 'service:\n  name: note-book\n  port: 8080' },
+  { id: 'toml', label: 'TOML', category: 'Shell, DevOps & Config', snippet: '[package]\nname = "note-book"\nversion = "1.0.0"' },
   { id: 'ini', label: 'INI / .env', category: 'Shell, DevOps & Config', snippet: '[database]\nhost=localhost\nport=5432' },
-  { id: 'terraform', label: 'Terraform (HCL)', category: 'Shell, DevOps & Config', snippet: 'resource "aws_s3_bucket" "data" {\n  bucket = "cryptinel-notes"\n}' },
+  { id: 'terraform', label: 'Terraform (HCL)', category: 'Shell, DevOps & Config', snippet: 'resource "aws_s3_bucket" "data" {\n  bucket = "notebook-vault"\n}' },
   { id: 'nginx', label: 'Nginx Config', category: 'Shell, DevOps & Config', snippet: 'server {\n  listen 80;\n  location / { proxy_pass http://127.0.0.1:3000; }\n}' },
   { id: 'makefile', label: 'Makefile', category: 'Shell, DevOps & Config', snippet: 'build:\n\tcargo build --release' },
   { id: 'cmake', label: 'CMake', category: 'Shell, DevOps & Config', snippet: 'cmake_minimum_required(VERSION 3.20)\nproject(App)' },

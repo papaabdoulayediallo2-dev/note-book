@@ -1,7 +1,7 @@
   @import "tailwindcss";
 
   @theme {
-    /* Default Cryptinel Pro Obsidian Neutral Scale (Linear / Vercel inspired) */
+    /* Default Note-Book Obsidian Neutral Scale */
     --color-slate-950: #09090b;
     --color-slate-900: #0f0f12;
     --color-slate-800: #16161b;
@@ -14,7 +14,7 @@
     --color-slate-100: #f4f4f5;
     --color-slate-50: #fafafa;
 
-    /* Cryptinel Studio Signature Red Accent Scale (Refined Matte Crimson) */
+    /* Note-Book Signature Red Accent Scale (Refined Matte Crimson) */
     --color-blue-950: #240b0c;
     --color-blue-900: #3b1214;
     --color-blue-800: #5a1a1e;
@@ -27,7 +27,7 @@
     --color-blue-100: #ffe4e4;
     --color-blue-50: #fff2f2;
 
-    /* Unify Sky, Cyan, Indigo, Amber & Yellow globally into Cryptinel Signature Red */
+    /* Unify Sky, Cyan, Indigo, Amber & Yellow globally into Note-Book Signature Red */
     --color-sky-950: #240b0c;
     --color-sky-900: #3b1214;
     --color-sky-800: #5a1a1e;
@@ -141,7 +141,7 @@
   @layer base {
 
     :root,
-    html[data-theme="cryptinelhack"] {
+    html[data-theme="obsidian-crimson"] {
       --bg-primary: #09090b;
       --bg-secondary: #0f0f12;
       --bg-card: #16161b;
@@ -534,7 +534,7 @@
     }
   }
 
-  /* ── Harmonize legacy coral accent classes into Cryptinel Signature / Active Theme Accent ── */
+  /* ── Harmonize legacy coral accent classes into Active Theme Accent ── */
   html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff6363]"],
   html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff7a7a]"],
   html:not([data-theme="windows-dark"]):not([data-theme="windows-light"]):not([data-theme="nord"]) [class*="text-[#ff9393]"],
@@ -579,7 +579,7 @@
     --tw-shadow-color: rgba(0, 0, 0, 0.28) !important;
   }
 
-  /* ── Harmonize arbitrary Cryptinelhack Coral accent classes in Windows Sober themes ── */
+  /* ── Harmonize accent classes in Windows Sober themes ── */
   html[data-theme="windows-dark"] [class*="text-[#ff6363]"],
   html[data-theme="windows-dark"] [class*="text-[#ff7a7a]"],
   html[data-theme="windows-dark"] [class*="text-[#ff9393]"],
@@ -826,7 +826,7 @@
     display: none !important;
   }
 
-  /* Cryptinelhack beveled keycap chip */
+  /* Note-Book beveled keycap chip */
   .ck-kbd {
     display: inline-flex;
     align-items: center;
@@ -845,7 +845,7 @@
     line-height: 1;
   }
 
-  /* Cryptinel Studio command bar shell — ZERO outer blurred box-shadow halo in frameless transparent Spotlight! */
+  /* Note-Book command bar shell */
   .ck-shell {
     background: #111114;
     border: 1px solid rgba(255, 255, 255, 0.14);

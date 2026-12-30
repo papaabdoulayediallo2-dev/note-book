@@ -2,7 +2,7 @@
 
 Application de prise de notes, Wiki personnel, bases de données relationnelles et tableau blanc infini (**open source**, autonome et multiplateforme : **Web**, **Windows**, **macOS**, **Linux**).
 
-Extraite du module Notes Pro & Wiki de Cryptinel Studio pour être utilisable **sans installer Cryptinel Studio** — soit instantanément dans un navigateur, soit en application Desktop native (Tauri 2 + Rust).
+Application autonome de prise de notes, Wiki personnel, bases de données relationnelles et lecture native de documents (PDF, Word, PowerPoint, Excel) — utilisable directement dans un navigateur ou en application Desktop native (Tauri 2 + Rust).
 
 ---
 

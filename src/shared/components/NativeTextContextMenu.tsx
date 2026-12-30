@@ -191,7 +191,7 @@ export const NativeTextContextMenu: React.FC = () => {
     if (!menu?.notesEditorKind) return;
     restoreFocusAndSelection();
     window.dispatchEvent(
-      new CustomEvent('cryptinel:notes-ctx-action', {
+      new CustomEvent('notebook:notes-ctx-action', {
         detail: { editor: menu.notesEditorKind, action },
       }),
     );
@@ -293,7 +293,7 @@ export const NativeTextContextMenu: React.FC = () => {
     const el = restoreFocusAndSelection();
     if (editorKind === 'markdown') {
       window.dispatchEvent(
-        new CustomEvent('cryptinel:notes-ctx-action', {
+        new CustomEvent('notebook:notes-ctx-action', {
           detail: { editor: 'markdown', action: op },
         }),
       );

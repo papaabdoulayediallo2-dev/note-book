@@ -132,7 +132,7 @@ export async function renderNoteToJpgDataUrl(
   c.font = '12px Inter, system-ui, sans-serif';
   c.fillStyle = theme.muted;
   c.fillText(
-    `Cryptinel Studio Notes Pro · ${note.word_count} mots · ${note.updated_at.slice(0, 16).replace('T', ' ')}`,
+    `Note-Book · ${note.word_count} mots · ${note.updated_at.slice(0, 16).replace('T', ' ')}`,
     padX,
     totalHeight - 24,
   );

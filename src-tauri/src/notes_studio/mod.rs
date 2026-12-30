@@ -2119,7 +2119,7 @@ fn seed_welcome_notes(data: &mut NotesStoreData) {
 
 #guides/demarrage #productivite #wiki personnel#
 
-Notes Pro réunit la simplicité d'écriture de **Bear** avec la puissance locale de Cryptinel Studio : **gras**, *italique*, ~~barré~~, <u>souligné</u>, ==surligné== et liens internes [[Architecture Wiki]] ou [[Architecture Wiki#Formules & Diagrammes|Voir les maths]].
+Note-Book réunit une écriture Markdown fluide, un Wiki personnel, des bases relationnelles et un tableau blanc infini en local : **gras**, *italique*, ~~barré~~, <u>souligné</u>, ==surligné== et liens internes [[Architecture Wiki]] ou [[Architecture Wiki#Formules & Diagrammes|Voir les maths]].
 
 ## Liste de tâches interactive
 - [x] Créer votre premier espace de notes hors-ligne sans compte

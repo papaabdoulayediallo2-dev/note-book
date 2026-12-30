@@ -264,8 +264,8 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           break;
       }
     };
-    window.addEventListener('cryptinel:notes-ctx-action', onCtx);
-    return () => window.removeEventListener('cryptinel:notes-ctx-action', onCtx);
+    window.addEventListener('notebook:notes-ctx-action', onCtx);
+    return () => window.removeEventListener('notebook:notes-ctx-action', onCtx);
   });
 
   const handleUndo = () => {

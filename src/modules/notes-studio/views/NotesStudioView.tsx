@@ -1003,7 +1003,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       const nowMs = Date.now();
       let fired: Record<string, boolean> = {};
       try {
-        fired = JSON.parse(localStorage.getItem('cryptinel_notes_fired_reminders_v1') || '{}');
+        fired = JSON.parse(localStorage.getItem('notebook_notes_fired_reminders_v1') || '{}');
       } catch {
         fired = {};
       }
@@ -1019,7 +1019,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       }
       if (changed) {
         try {
-          localStorage.setItem('cryptinel_notes_fired_reminders_v1', JSON.stringify(fired));
+          localStorage.setItem('notebook_notes_fired_reminders_v1', JSON.stringify(fired));
         } catch {
           // ignore
         }
@@ -2893,7 +2893,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           allTags={allTagsList}
           theme={theme}
           onCopyLink={async () => {
-            await notesApi.copyText(`cryptinel://note/${activeNote.id}`);
+            await notesApi.copyText(`notebook://note/${activeNote.id}`);
             notify('Lien direct copié dans le presse-papiers !');
           }}
           onExportWikiBook={async (tagFilter, format) => {

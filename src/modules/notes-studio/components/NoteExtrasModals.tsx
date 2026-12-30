@@ -141,7 +141,7 @@ export const NoteExportModal: React.FC<{
           <div className="flex items-center justify-between p-2.5 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
             <div className="truncate mr-2">
               <div className="font-semibold" style={{ color: theme.heading }}>Lien direct de la note</div>
-              <div className="font-mono text-[11px] opacity-70 truncate">cryptinel://note/{note.id}</div>
+              <div className="font-mono text-[11px] opacity-70 truncate">notebook://note/{note.id}</div>
             </div>
             <button
               type="button"

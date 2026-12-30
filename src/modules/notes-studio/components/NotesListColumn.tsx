@@ -182,7 +182,7 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   const handleDropOnFolder = async (e: React.DragEvent, targetFolderId: string | null) => {
     e.preventDefault();
     setDragOverFolderId(null);
-    const noteId = e.dataTransfer.getData('text/cryptinel-note-id') || e.dataTransfer.getData('text/plain');
+    const noteId = e.dataTransfer.getData('text/notebook-note-id') || e.dataTransfer.getData('text/plain');
     if (noteId) {
       await onMoveNotesToFolder([noteId], targetFolderId);
     }
@@ -548,7 +548,7 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
                   key={n.id}
                   draggable={!multiSelectMode}
                   onDragStart={(e) => {
-                    e.dataTransfer.setData('text/cryptinel-note-id', n.id);
+                    e.dataTransfer.setData('text/notebook-note-id', n.id);
                     e.dataTransfer.setData('text/plain', n.id);
                     e.dataTransfer.effectAllowed = 'move';
                   }}

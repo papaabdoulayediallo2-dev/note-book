@@ -10,7 +10,7 @@ import {
 } from '../utils/wikiFeatures';
 import { InlineMathSpan } from './MathMermaidRenderer';
 
-const SM2_STORAGE_KEY = 'cryptinel_notes_flashcards_sm2_v1';
+const SM2_STORAGE_KEY = 'notebook_notes_flashcards_sm2_v1';
 
 function loadProgressMap(): Record<string, FlashcardProgress> {
   try {

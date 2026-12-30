@@ -846,7 +846,7 @@ pub fn build_interactive_html(
     } else {
         format!(
             r#"<script>
-const STORE_KEY = 'cryptinel_note_html_' + encodeURIComponent({title_json});
+const STORE_KEY = 'notebook_note_html_' + encodeURIComponent({title_json});
 function loadState() {{ try {{ return JSON.parse(localStorage.getItem(STORE_KEY) || '{{}}'); }} catch {{ return {{}}; }} }}
 function saveState(st) {{ try {{ localStorage.setItem(STORE_KEY, JSON.stringify(st)); }} catch {{}} }}
 function updateTaskCounter() {{

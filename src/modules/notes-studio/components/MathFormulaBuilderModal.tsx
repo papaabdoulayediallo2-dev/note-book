@@ -672,7 +672,7 @@ const MATH_VISUAL_LIBRARY: VisualMathTemplate[] = [
   ...SUPERIEUR_MATH_FORMULAS,
 ];
 
-const CUSTOM_FORMULAS_STORAGE_KEY = 'cryptinel_custom_math_formulas_v1';
+const CUSTOM_FORMULAS_STORAGE_KEY = 'notebook_custom_math_formulas_v1';
 
 interface SavedCustomFormula {
   id: string;

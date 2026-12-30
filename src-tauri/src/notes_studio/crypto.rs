@@ -1,4 +1,4 @@
-//! Chiffrement individuel par note (AES-256-GCM + PBKDF2-HMAC-SHA256 via `cryptinel-crypto`).
+//! Chiffrement individuel par note (AES-256-GCM + PBKDF2-HMAC-SHA256 autonome).
 
 use super::{compute_note_stats, now_iso, NoteRecord, NotesStudioStore};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};

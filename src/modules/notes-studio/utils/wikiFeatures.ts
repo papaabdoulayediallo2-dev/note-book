@@ -632,7 +632,7 @@ export function resolveDynamicEmbed(rawUrl: string): DynamicEmbedInfo {
     if (host.includes('figma.com')) {
       return {
         provider: 'Figma',
-        embedUrl: `https://www.figma.com/embed?embed_host=cryptinel&url=${encodeURIComponent(clean)}`,
+        embedUrl: `https://www.figma.com/embed?embed_host=notebook&url=${encodeURIComponent(clean)}`,
         originalUrl: clean,
       };
     }

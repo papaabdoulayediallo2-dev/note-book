@@ -259,10 +259,10 @@ pub fn write_epub_archive(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:cryptinel:{id}</dc:identifier>
+    <dc:identifier id="uid">urn:notebook:{id}</dc:identifier>
     <dc:title>{title}</dc:title>
     <dc:language>fr</dc:language>
-    <dc:creator>Cryptinel Studio Notes Pro</dc:creator>
+    <dc:creator>Note-Book</dc:creator>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -378,8 +378,8 @@ impl NotesStudioStore {
                 let info_json = serde_json::json!({
                     "version": 2,
                     "type": "net.shinyfrog.bear",
-                    "creatorIdentifier": "com.cryptinelstudio.desktop",
-                    "sourceURL": format!("cryptinel://note/{}", note.id),
+                    "creatorIdentifier": "io.github.papaabdoulayediallo2.notebook",
+                    "sourceURL": format!("notebook://note/{}", note.id),
                     "tags": note.tags,
                 });
                 zw.start_file("info.json", opts).map_err(|e| e.to_string())?;
@@ -658,7 +658,7 @@ impl NotesStudioStore {
             let (cipher_b64, nonce_b64, salt_b64) =
                 super::crypto::encrypt_note_content(&inner_b64, pw)?;
             let wrapper = serde_json::json!({
-                "format": "cryptinel-notes-encrypted-backup-v1",
+                "format": "notebook-encrypted-backup-v1",
                 "kdf": "PBKDF2-HMAC-SHA256-100000",
                 "cipher": "AES-256-GCM",
                 "salt_b64": salt_b64,

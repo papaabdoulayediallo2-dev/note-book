@@ -133,7 +133,7 @@ test('Notes Markdown engine parses headings, tables, math, mermaid, tasks, tags 
 
 test('Notes engine RTL detection, code highlighter, tag tree & 250+ tag icons catalog', () => {
   assert.equal(hasRtlCharacters('مرحبا بكم'), true);
-  assert.equal(hasRtlCharacters('Bonjour Cryptinel'), false);
+  assert.equal(hasRtlCharacters('Bonjour Note-Book'), false);
 
   const toks = tokenizeCodeLine('pub fn hello() { let x = 42; }', 'rust');
   assert.ok(toks.some((t) => t.type === 'keyword' && t.value === 'fn'));
@@ -249,9 +249,9 @@ test('Supérieur (Prépa / Fac) visual formula catalog has >= 25 valid interacti
   }
 });
 
-test('All Notes themes are exposed globally across Cryptinel Studio themes with valid mapping', () => {
+test('All Notes themes are exposed globally across Note-Book themes with valid mapping', () => {
   const themeIds = new Set(APP_THEMES.map((t) => t.id));
-  for (const expected of ['cryptinelhack', 'windows-dark', 'windows-light', 'bear-dark', 'paper-light', 'sepia', 'nord', 'oled-contrast']) {
+  for (const expected of ['obsidian-crimson', 'windows-dark', 'windows-light', 'bear-dark', 'paper-light', 'sepia', 'nord', 'oled-contrast']) {
     assert.ok(themeIds.has(expected as any), `Missing global AppThemeId '${expected}'`);
     assert.equal(isValidAppTheme(expected), true);
   }
@@ -410,7 +410,7 @@ test('Sticky notes (folded post-its), callouts, toggles, TOC, badges, progress &
   assert.ok(html.includes('data-progress-pct="75"'));
 });
 
-test('Keyboard badges, footnotes, columns, timeline, KPI cards & global Cryptinel chrome sync work cleanly', () => {
+test('Keyboard badges, footnotes, columns, timeline, KPI cards & global Note-Book chrome sync work cleanly', () => {
   const richSample = [
     'Appuyer sur [kbd:Ctrl+S] pour enregistrer[^1].',
     '',

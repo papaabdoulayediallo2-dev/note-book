@@ -2,7 +2,7 @@ const isTauriRuntime = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 export type AppThemeId =
-  | 'cryptinelhack'
+  | 'obsidian-crimson'
   | 'windows-dark'
   | 'windows-light'
   | 'bear-dark'
@@ -50,7 +50,7 @@ export const APP_THEMES: Array<{
     swatches: ['#000000', '#101016', '#f43f5e'],
   },
   {
-    id: 'cryptinelhack',
+    id: 'obsidian-crimson',
     name: 'Obsidienne & Rouge',
     subtitle: 'Surface mate Obsidienne & Rouge Signature',
     swatches: ['#09090b', '#16161b', '#e5484d'],
@@ -87,7 +87,7 @@ export interface WindowChromeColors {
 }
 
 const CHROME_PALETTES: Record<AppThemeId, WindowChromeColors> = {
-  cryptinelhack: { bgHex: '#0f0f12', textHex: '#f4f4f5', borderHex: '#e5484d', isLight: false },
+  'obsidian-crimson': { bgHex: '#0f0f12', textHex: '#f4f4f5', borderHex: '#e5484d', isLight: false },
   'windows-dark': { bgHex: '#202020', textHex: '#f3f3f3', borderHex: '#383838', isLight: false },
   'windows-light': { bgHex: '#e4e2dc', textHex: '#181816', borderHex: '#bebbb2', isLight: true },
   'bear-dark': { bgHex: '#1b1d22', textHex: '#e8eaed', borderHex: '#ef4444', isLight: false },
@@ -129,7 +129,7 @@ export function notesThemeToAppTheme(notesThemeId?: string): AppThemeId {
 export function appThemeToNotesTheme(appTheme: AppThemeId): string | null {
   switch (appTheme) {
     case 'bear-dark':
-    case 'cryptinelhack':
+    case 'obsidian-crimson':
     case 'windows-dark':
       return 'bear_dark';
     case 'paper-light':
