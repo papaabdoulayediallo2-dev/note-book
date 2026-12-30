@@ -137,7 +137,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showList, setShowList] = useState(
     !isDetached || !initialNoteId || initialNoteId === 'main' || initialNoteId === 'active',
   );
-  const [showInspector, setShowInspector] = useState(true);
+  const [showInspector, setShowInspector] = useState(
+    typeof window !== 'undefined' ? window.innerWidth >= 1420 : false,
+  );
   const [zenMode, setZenMode] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);

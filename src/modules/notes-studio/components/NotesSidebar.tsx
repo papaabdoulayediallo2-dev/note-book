@@ -503,7 +503,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
 
   return (
     <aside
-      className="w-56 shrink-0 border-r flex flex-col min-h-0"
+      className="w-52 shrink-0 border-r flex flex-col min-h-0"
       style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.text }}
     >
       {/* Header */}

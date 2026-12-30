@@ -102,7 +102,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
   };
 
   return (
-    <div className="relative flex flex-wrap items-center gap-0.5">
+    <div className="relative flex flex-wrap items-center gap-0.5 max-w-full">
       {/* Post-it coloré (coin plié) */}
       <button
         type="button"
@@ -112,7 +112,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           onOpenStickyModal();
         }}
         title="Ajouter des Post-its colorés (coin plié)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: '#eab308' }}
       >
         <StickyNote className="w-3.5 h-3.5" />
@@ -124,7 +124,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
         disabled={disabled}
         onClick={() => setOpenMenu((m) => (m === 'callout' ? null : 'callout'))}
         title="Encart Callout (Info, Astuce, Attention, Critique...)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
           color: openMenu === 'callout' ? theme.accent : theme.text,
           background: openMenu === 'callout' ? theme.accentSoft : 'transparent',
@@ -142,7 +142,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           onInsertSnippet('\n+++ Détails à déplier\nContenu masquable ici...\n+++\n');
         }}
         title="Section pliable / Accordéon (+++ ... +++)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <ListCollapse className="w-3.5 h-3.5" />
@@ -157,7 +157,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           onInsertSnippet('\n---\n');
         }}
         title="Ligne séparatrice (---)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <Minus className="w-3.5 h-3.5" />
@@ -172,7 +172,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           onInsertSnippet('\n[TOC]\n');
         }}
         title="Sommaire automatique cliquable ([TOC])"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <ListTree className="w-3.5 h-3.5" />
@@ -187,7 +187,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           wrapOrInsert('<sup>', '</sup>', '2');
         }}
         title="Exposant (x²)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <Superscript className="w-3.5 h-3.5" />
@@ -200,7 +200,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           wrapOrInsert('<sub>', '</sub>', 'i');
         }}
         title="Indice (H₂O)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <Subscript className="w-3.5 h-3.5" />
@@ -212,7 +212,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
         disabled={disabled}
         onClick={() => setOpenMenu((m) => (m === 'palette' ? null : 'palette'))}
         title="Couleur texte, Badges statut & Barre de progression"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
           color: openMenu === 'palette' ? theme.accent : theme.text,
           background: openMenu === 'palette' ? theme.accentSoft : 'transparent',
@@ -230,7 +230,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           insertTimestamp();
         }}
         title="Insérer date et heure actuelles"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <CalendarClock className="w-3.5 h-3.5" />
@@ -242,7 +242,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
         disabled={disabled}
         onClick={() => setOpenMenu((m) => (m === 'emoji' ? null : 'emoji'))}
         title="Insérer un émoji ou symbole"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
           color: openMenu === 'emoji' ? theme.accent : theme.text,
           background: openMenu === 'emoji' ? theme.accentSoft : 'transparent',
@@ -260,7 +260,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           wrapOrInsert('[kbd:', ']', 'Ctrl+S');
         }}
         title="Badge touche clavier ([kbd:Ctrl+S])"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <Keyboard className="w-3.5 h-3.5" />
@@ -275,7 +275,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           onInsertSnippet('[^1]\n\n[^1]: Note ou source de référence.');
         }}
         title="Note de bas de page cliquable ([^1])"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{ color: theme.text }}
       >
         <BookmarkPlus className="w-3.5 h-3.5" />
@@ -287,7 +287,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
         disabled={disabled}
         onClick={() => setOpenMenu((m) => (m === 'blocks' ? null : 'blocks'))}
         title="Blocs structurés (2 colonnes, Chronologie, Cartes KPI, Réunion)"
-        className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+        className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
           color: openMenu === 'blocks' ? theme.accent : theme.text,
           background: openMenu === 'blocks' ? theme.accentSoft : 'transparent',
@@ -303,7 +303,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
           disabled={disabled}
           onClick={() => setOpenMenu((m) => (m === 'transform' ? null : 'transform'))}
           title="Transformer / Trier la sélection"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{
             color: openMenu === 'transform' ? theme.accent : theme.text,
             background: openMenu === 'transform' ? theme.accentSoft : 'transparent',
@@ -316,7 +316,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       {/* Popover Callouts */}
       {openMenu === 'callout' && (
         <div
-          className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border shadow-2xl p-2 z-40 space-y-1 text-xs"
+          className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2 z-40 space-y-1 text-xs"
           style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
         >
           <div className="px-1.5 py-0.5 text-[10px] font-bold uppercase" style={{ color: theme.muted }}>
@@ -343,7 +343,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       {/* Popover Couleur + Badges + Progression */}
       {openMenu === 'palette' && (
         <div
-          className="absolute left-0 top-full mt-1.5 w-72 rounded-xl border shadow-2xl p-2.5 z-40 space-y-2.5 text-xs"
+          className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2.5 z-40 space-y-2.5 text-xs"
           style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
         >
           <div>
@@ -430,7 +430,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       {/* Popover Émojis */}
       {openMenu === 'emoji' && (
         <div
-          className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border shadow-2xl p-2 z-40"
+          className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2 z-40"
           style={{ background: theme.cardBg, borderColor: theme.border }}
         >
           <div className="text-[10px] font-bold uppercase mb-1.5 px-1" style={{ color: theme.muted }}>
@@ -457,7 +457,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       {/* Popover Transformations texte */}
       {openMenu === 'transform' && onTransformSelection && (
         <div
-          className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border shadow-2xl p-1.5 z-40 space-y-1 text-xs"
+          className="absolute left-0 top-full mt-1.5 w-52 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-1.5 z-40 space-y-1 text-xs"
           style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
         >
           {[
@@ -485,7 +485,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       {/* Popover Blocs structurés avancés */}
       {openMenu === 'blocks' && (
         <div
-          className="absolute right-0 top-full mt-1.5 w-72 rounded-xl border shadow-2xl p-2 z-40 space-y-1.5 text-xs"
+          className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2 z-40 space-y-1.5 text-xs"
           style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
         >
           <div className="px-1 text-[10px] font-bold uppercase" style={{ color: theme.muted }}>

@@ -978,7 +978,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   }
 
   return (
-    <div className="flex flex-col h-full min-h-0" style={{ background: theme.editorBg }}>
+    <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden" style={{ background: theme.editorBg }}>
       {/* Direct WYSIWYG Toolbar */}
       <div
         onMouseDown={() => {
@@ -988,24 +988,24 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             savedWysiwygRangeRef.current = s.getRangeAt(0).cloneRange();
           }
         }}
-        className="flex flex-wrap items-center gap-0.5 px-3 py-1.5 border-b shrink-0"
+        className="flex flex-wrap items-center gap-0.5 px-2 py-1 border-b shrink-0 min-w-0 max-w-full"
         style={{ borderColor: theme.border, background: theme.cardBg }}
       >
-        <button type="button" onClick={() => exec('undo')} title="Annuler (Ctrl+Z)" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer">
+        <button type="button" onClick={() => exec('undo')} title="Annuler (Ctrl+Z)" className="p-1 rounded-md hover:opacity-80 cursor-pointer">
           <Undo2 className="w-3.5 h-3.5" />
         </button>
-        <button type="button" onClick={() => exec('redo')} title="Rétablir (Ctrl+Y)" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer">
+        <button type="button" onClick={() => exec('redo')} title="Rétablir (Ctrl+Y)" className="p-1 rounded-md hover:opacity-80 cursor-pointer">
           <Redo2 className="w-3.5 h-3.5" />
         </button>
-        <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
-        <button type="button" onClick={() => exec('formatBlock', 'h1')} title="Titre H1" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Heading1 className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('formatBlock', 'h2')} title="Titre H2" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Heading2 className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('formatBlock', 'h3')} title="Titre H3" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Heading3 className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('bold')} title="Gras (Ctrl+B)" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Bold className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('italic')} title="Italique (Ctrl+I)" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Italic className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('underline')} title="Souligné (Ctrl+U)" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Underline className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('strikeThrough')} title="Barré" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Strikethrough className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('formatBlock', 'h1')} title="Titre H1" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Heading1 className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('formatBlock', 'h2')} title="Titre H2" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Heading2 className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('formatBlock', 'h3')} title="Titre H3" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Heading3 className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('bold')} title="Gras (Ctrl+B)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Bold className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('italic')} title="Italique (Ctrl+I)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Italic className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('underline')} title="Souligné (Ctrl+U)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Underline className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('strikeThrough')} title="Barré" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Strikethrough className="w-3.5 h-3.5" /></button>
         <button
           type="button"
           onClick={() => {
@@ -1013,18 +1013,18 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             exec('insertHTML', `<mark style="padding:1px 4px;border-radius:4px;">${escapeHtml(sel)}</mark>`);
           }}
           title="Surligner"
-          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 cursor-pointer"
         >
           <Highlighter className="w-3.5 h-3.5" />
         </button>
-        <button type="button" onClick={() => exec('formatBlock', 'blockquote')} title="Citation" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Quote className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('insertUnorderedList')} title="Liste à puces" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><List className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={() => exec('insertOrderedList')} title="Liste numérotée" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><ListOrdered className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('formatBlock', 'blockquote')} title="Citation" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Quote className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('insertUnorderedList')} title="Liste à puces" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><List className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => exec('insertOrderedList')} title="Liste numérotée" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><ListOrdered className="w-3.5 h-3.5" /></button>
         <button
           type="button"
           onClick={() => insertSnippetViaMarkdown('- [ ] Nouvelle tâche')}
           title="Ajouter une tâche [ ]"
-          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 cursor-pointer"
         >
           <CheckSquare className="w-3.5 h-3.5" />
         </button>
@@ -1040,14 +1040,14 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             exec('insertHTML', `<code data-inline-code="1" style="padding:1px 5px;border-radius:4px;background:rgba(128,128,128,0.16);font-family:Consolas,monospace;font-size:0.9em;">${escapeHtml(sel)}</code>`);
           }}
           title="Code inline"
-          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 cursor-pointer"
         >
           <Code className="w-3.5 h-3.5" />
         </button>
-        <button type="button" onClick={onOpenTableModal} title="Insérer tableau" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Table className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={onOpenTableModal} title="Insérer tableau" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Table className="w-3.5 h-3.5" /></button>
         {(inTable || content.includes('| --- |') || (editorRef.current?.querySelector('table') !== null)) && !note.is_read_only && (
           <div
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold"
+            className="inline-flex flex-wrap items-center gap-0.5 px-1 py-0.5 rounded-lg border text-[10px] font-semibold max-w-full"
             style={{
               borderColor: theme.border,
               background: theme.appBg,
@@ -1066,7 +1066,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                 e.preventDefault();
                 mutateActiveTable('add_row');
               }}
-              className="px-1.5 py-0.5 rounded hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="px-1 py-0.5 rounded hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               style={{ color: theme.accent }}
               title="Ajouter une ligne en bas du tableau actif"
             >
@@ -1092,7 +1092,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                 e.preventDefault();
                 mutateActiveTable('add_col');
               }}
-              className="px-1.5 py-0.5 rounded hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="px-1 py-0.5 rounded hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               style={{ color: theme.accent }}
               title="Ajouter une colonne tout à droite du tableau actif"
             >
@@ -1118,7 +1118,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                 e.preventDefault();
                 exitCurrentBlock();
               }}
-              className="px-1.5 py-0.5 rounded hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed font-semibold"
+              className="px-1 py-0.5 rounded hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed font-semibold"
               style={{ color: theme.accent }}
               title="Sortir sous le tableau (Ctrl+Entrée ou ↓ sur la dernière ligne)"
             >
@@ -1126,10 +1126,10 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             </button>
           </div>
         )}
-        <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowCodePicker(true)} title="Bloc de code (Oracle SQL, PL/SQL, SQL*Plus, Python...)" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Code2 className="w-3.5 h-3.5" /></button>
-        <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowMathBuilder(true)} title="Insérer une formule mathématique" className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"><Sigma className="w-3.5 h-3.5" /></button>
+        <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowCodePicker(true)} title="Bloc de code (Oracle SQL, PL/SQL, SQL*Plus, Python...)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Code2 className="w-3.5 h-3.5" /></button>
+        <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowMathBuilder(true)} title="Insérer une formule mathématique" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Sigma className="w-3.5 h-3.5" /></button>
 
-        <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
         <ToolbarRichPopovers
           theme={theme}
@@ -1150,7 +1150,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
           }}
           onClick={() => setShowSnippetModal(true)}
           title="Raccourcis Texte Suite Pro (\email) — Insérer ou créer un raccourci ici"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 cursor-pointer"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
           style={{
             borderColor: theme.border,
             background: theme.appBg,
@@ -1161,18 +1161,18 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
           <span>Raccourcis</span>
         </button>
 
-        <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
-        <button type="button" onClick={onAttachFile} title="Joindre fichier / image / PDF" className="p-1.5 rounded-lg cursor-pointer" style={{ color: theme.accent }}><Paperclip className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={onOpenSketchPad} title="Dessiner un croquis" className="p-1.5 rounded-lg cursor-pointer" style={{ color: theme.accent }}><Brush className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={onOpenWebcam} title="Webcam" className="p-1.5 rounded-lg cursor-pointer"><Camera className="w-3.5 h-3.5" /></button>
-        <button type="button" onClick={onScanWia} title="Scanner WIA + OCR" className="p-1.5 rounded-lg cursor-pointer"><ScanLine className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={onAttachFile} title="Joindre fichier / image / PDF" className="p-1 rounded-md cursor-pointer" style={{ color: theme.accent }}><Paperclip className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={onOpenSketchPad} title="Dessiner un croquis" className="p-1 rounded-md cursor-pointer" style={{ color: theme.accent }}><Brush className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={onOpenWebcam} title="Webcam" className="p-1 rounded-md cursor-pointer"><Camera className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={onScanWia} title="Scanner WIA + OCR" className="p-1 rounded-md cursor-pointer"><ScanLine className="w-3.5 h-3.5" /></button>
 
         <span
-          className="ml-auto text-[10px] px-2 py-0.5 rounded-full font-semibold"
+          className="ml-auto text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap truncate max-w-full"
           style={{ background: theme.accentSoft, color: theme.accent }}
         >
-          Édition directe WYSIWYG ({attachments.length} PJ)
+          Édition directe ({attachments.length} PJ)
         </span>
       </div>
 

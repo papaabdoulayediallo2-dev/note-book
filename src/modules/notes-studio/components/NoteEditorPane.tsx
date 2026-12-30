@@ -757,10 +757,10 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   ];
 
   return (
-    <div className="flex flex-col h-full min-h-0" style={{ background: theme.editorBg }}>
+    <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden" style={{ background: theme.editorBg }}>
       {/* Formatting & Rich Media Toolbar */}
       <div
-        className="flex flex-wrap items-center gap-0.5 px-3 py-1.5 border-b shrink-0"
+        className="flex flex-wrap items-center gap-0.5 px-2 py-1 border-b shrink-0 min-w-0 max-w-full"
         style={{ borderColor: theme.border, background: theme.cardBg }}
       >
         <button
@@ -768,7 +768,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only || !undoMeta.canUndo}
           onClick={handleUndo}
           title="Annuler (Ctrl+Z)"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-30 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
           style={{ color: theme.text }}
         >
           <Undo2 className="w-3.5 h-3.5" />
@@ -778,13 +778,13 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only || !undoMeta.canRedo}
           onClick={handleRedo}
           title="Rétablir (Ctrl+Y / Ctrl+Shift+Z)"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-30 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
           style={{ color: theme.text }}
         >
           <Redo2 className="w-3.5 h-3.5" />
         </button>
 
-        <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
         {tools.map((t) => (
           <button
@@ -793,7 +793,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
             disabled={note.is_read_only}
             onClick={t.onClick}
             title={t.label}
-            className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
             style={{ color: theme.text }}
           >
             {t.icon}
@@ -802,7 +802,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
 
         {!note.is_read_only && hasMarkdownTable && (
           <div
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border text-[10px] font-medium"
+            className="inline-flex flex-wrap items-center gap-0.5 px-1 py-0.5 rounded-lg border text-[10px] font-medium max-w-full"
             style={{
               borderColor: theme.border,
               background: theme.cardBg,
@@ -823,7 +823,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
                 applyTableMutation('add_row');
               }}
               title="Ajouter une ligne en bas du tableau actif"
-              className="px-1.5 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               style={{ color: theme.accent }}
             >
               +Ligne
@@ -836,7 +836,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
                 applyTableMutation('del_row');
               }}
               title="Supprimer la ligne où se trouve le curseur"
-              className="px-1.5 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
+              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
             >
               −L
             </button>
@@ -848,7 +848,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
                 applyTableMutation('add_col');
               }}
               title="Ajouter une colonne tout à droite du tableau actif"
-              className="px-1.5 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               style={{ color: theme.accent }}
             >
               +Col
@@ -861,7 +861,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
                 applyTableMutation('del_col');
               }}
               title="Supprimer la colonne où se trouve le curseur"
-              className="px-1.5 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
+              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
             >
               −C
             </button>
@@ -910,7 +910,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
                 applyTableFormulaSum();
               }}
               title="Ajouter ligne =SUM() sur cette colonne"
-              className="px-1.5 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer font-bold"
+              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer font-bold"
               style={{ color: theme.accent }}
             >
               Σ
@@ -918,13 +918,13 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           </div>
         )}
 
-        <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
         <button
           type="button"
           onClick={() => setBearHideLocal((v) => !(v ?? Boolean(config.bear_smart_hide)))}
           title="Masquage intelligent Bear : masque la syntaxe Markdown sauf sur la ligne active"
-          className="px-2 py-1 rounded-lg border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
           style={{
             borderColor: bearSmartHide ? theme.accent : theme.border,
             background: bearSmartHide ? theme.accentSoft : 'transparent',
@@ -939,7 +939,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only}
           onClick={onAttachFile}
           title="Joindre image, GIF, vidéo, PDF ou fichier"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{ color: theme.accent }}
         >
           <Paperclip className="w-3.5 h-3.5" />
@@ -949,7 +949,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only}
           onClick={onOpenSketchPad}
           title="Dessiner à la main (croquis éditable)"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{ color: theme.accent }}
         >
           <Brush className="w-3.5 h-3.5" />
@@ -959,7 +959,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only}
           onClick={onOpenWebcam}
           title="Prendre une photo / document (Webcam)"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{ color: theme.text }}
         >
           <Camera className="w-3.5 h-3.5" />
@@ -969,7 +969,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only}
           onClick={onScanWia}
           title="Numériser depuis scanner Windows (WIA) + OCR"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{ color: theme.text }}
         >
           <ScanLine className="w-3.5 h-3.5" />
@@ -979,7 +979,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only}
           onClick={onOpenLinkPreviewModal}
           title="Ajouter un lien Web avec aperçu visuel"
-          className="p-1.5 rounded-lg hover:opacity-80 disabled:opacity-35 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{ color: theme.text }}
         >
           <Globe className="w-3.5 h-3.5" />
@@ -988,7 +988,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           type="button"
           onClick={() => setShowFindReplace((s) => !s)}
           title="Rechercher & Remplacer dans la note (Ctrl+F / Ctrl+H)"
-          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+          className="p-1 rounded-md hover:opacity-80 cursor-pointer"
           style={{
             color: showFindReplace ? theme.accent : theme.text,
             background: showFindReplace ? theme.accentSoft : 'transparent',
@@ -997,7 +997,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           <Replace className="w-3.5 h-3.5" />
         </button>
 
-        <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
         <ToolbarRichPopovers
           theme={theme}
@@ -1013,7 +1013,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           disabled={note.is_read_only}
           onClick={() => setShowSnippetModal(true)}
           title="Raccourcis Texte Suite Pro (\email) — Insérer ou créer un raccourci ici"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-35 cursor-pointer"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 disabled:opacity-35 cursor-pointer whitespace-nowrap"
           style={{
             borderColor: theme.border,
             background: theme.appBg,
@@ -1024,12 +1024,12 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           <span>Raccourcis</span>
         </button>
 
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1 shrink-0">
           <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
           <select
             value={note.direction}
             onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
-            className="text-[11px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
+            className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
             style={{
               background: theme.appBg,
               borderColor: theme.border,
