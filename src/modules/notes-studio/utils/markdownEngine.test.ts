@@ -1231,6 +1231,7 @@ test('Editor formatting toolbar is collapsible and header tools live in right dr
   );
   assert.ok(studioViewSrc.includes('NotesRightToolsDrawer') && studioViewSrc.includes('data-right-tools-toggle="1"'));
   assert.equal(studioViewSrc.includes('<FilePlus2'), false, 'Nouvelle note pill must live in right tools drawer rather than crowding top header');
-  assert.ok(studioViewSrc.includes('min-w-[72px]') && !studioViewSrc.includes('min-w-[200px]'), 'Header search bar must shrink cleanly before wrapping');
+  assert.ok(studioViewSrc.includes('min-w-[60px]') && !studioViewSrc.includes('min-w-[200px]'), 'Header search bar must shrink cleanly before wrapping');
+  assert.ok(studioViewSrc.includes('data-header-tabs="1"') && studioViewSrc.indexOf('data-header-tabs="1"') < studioViewSrc.indexOf('</header>'), 'Tabs and split switcher must sit inside top header bar');
 });
 

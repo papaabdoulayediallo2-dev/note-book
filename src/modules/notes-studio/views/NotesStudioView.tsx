@@ -1164,12 +1164,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       className="flex flex-col w-full h-full overflow-hidden border-0"
       style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
     >
-      {/* Top Action Bar (OS native titlebar handles title, drag & Snap Layouts when detached) */}
+      {/* Unified Single-Line Top Bar (Nav, Search, Open Tabs, Split Switcher, View Mode & Tools) */}
       <header
-        className="px-3 py-2 border-b flex max-sm:flex-wrap items-center gap-2 shrink-0 min-w-0"
+        className="px-2.5 py-1.5 border-b flex max-sm:flex-wrap items-center gap-1.5 shrink-0 min-w-0"
         style={{ background: theme.sidebarBg, borderColor: theme.border }}
       >
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowSidebar((s) => !s)}
@@ -1212,9 +1212,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           </button>
         </div>
 
-        {/* Search Input (shrinks first when space is compressed) */}
+        {/* Search Input (shrinks first when horizontal space is tight) */}
         <div
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border flex-1 min-w-[72px] max-w-md"
+          className="flex items-center gap-1.5 px-2 py-1 rounded-xl border flex-[0_1_175px] min-w-[60px]"
           style={{ background: theme.appBg, borderColor: theme.border }}
         >
           <Search className="w-3.5 h-3.5 shrink-0" style={{ color: theme.muted }} />
@@ -1222,7 +1222,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher texte, #tag, @todo, @images, @today, OCR..."
+            placeholder="Rechercher..."
+            title="Rechercher texte, #tag, @todo, @images, @today, OCR..."
             className="w-full min-w-0 bg-transparent text-xs outline-none"
           />
           {searchQuery && (
@@ -1231,15 +1232,176 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               onClick={() => setSearchQuery('')}
               className="text-[10px] opacity-60 hover:opacity-100 cursor-pointer shrink-0"
             >
-              Effacer
+              ×
             </button>
           )}
         </div>
 
-        {/* Active Note Toolbar Actions */}
+        {/* Open Tabs + Split Switcher integrated directly in the top bar */}
+        {!zenMode && (resolvedTabs.length > 0 || paneSplitLayout !== 'single') && (
+          <div className="flex-1 min-w-[80px] flex items-center gap-1" data-header-tabs="1">
+            <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1">
+              {resolvedTabs.map((t) => {
+                const isNote = t.kind === 'note';
+                const noteObj = isNote ? snapshot.notes.find((n) => n.id === t.noteId) : undefined;
+                const label = isNote ? (noteObj?.title || 'Sans titre') : t.name;
+                const inPane1 = primaryTabId === t.id;
+                const inPane2 = paneSplitLayout !== 'single' && secondaryTabId === t.id;
+                const active = (focusedPane === 1 && inPane1) || (focusedPane === 2 && inPane2) || (paneSplitLayout === 'single' && inPane1);
+                const badge =
+                  !isNote
+                    ? t.docKind === 'pdf'
+                      ? { text: 'PDF', color: '#f87171' }
+                      : t.docKind === 'word'
+                        ? { text: 'DOC', color: '#60a5fa' }
+                        : t.docKind === 'ppt'
+                          ? { text: 'PPT', color: '#fb923c' }
+                          : t.docKind === 'excel'
+                            ? { text: 'XLS', color: '#34d399' }
+                            : t.docKind === 'image'
+                              ? { text: 'IMG', color: '#c084fc' }
+                              : { text: (t.ext || 'DOC').toUpperCase().slice(0, 4), color: theme.accent }
+                    : null;
+
+                return (
+                  <div
+                    key={t.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setTabContextMenu({ tabId: t.id, x: e.clientX, y: e.clientY });
+                    }}
+                    className="group inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg text-[11px] border shrink-0 max-w-[175px]"
+                    style={{
+                      background: active ? theme.appBg : (inPane1 || inPane2) ? theme.cardBg : 'transparent',
+                      borderColor: active ? theme.accent : (inPane1 || inPane2) ? theme.border : 'transparent',
+                      color: active ? theme.heading : theme.muted,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (paneSplitLayout !== 'single' && secondaryTabId === t.id && focusedPane === 2) {
+                          setFocusedPane(2);
+                          if (isNote && noteObj) void selectNote(noteObj);
+                          return;
+                        }
+                        if (paneSplitLayout !== 'single' && secondaryTabId === t.id && primaryTabId !== t.id) {
+                          setFocusedPane(2);
+                          return;
+                        }
+                        if (isNote && noteObj) {
+                          void selectNote(noteObj);
+                        } else if (paneSplitLayout !== 'single' && focusedPane === 2) {
+                          setSecondaryTabId(t.id);
+                        } else {
+                          setPrimaryTabId(t.id);
+                          setFocusedPane(1);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 truncate font-medium cursor-pointer"
+                      title={isNote ? label : t.path}
+                    >
+                      {badge ? (
+                        <span
+                          className="text-[9px] font-bold px-1 rounded shrink-0"
+                          style={{ background: `${badge.color}22`, color: badge.color }}
+                        >
+                          {badge.text}
+                        </span>
+                      ) : (
+                        <FileText className="w-3 h-3 shrink-0 opacity-75" />
+                      )}
+                      <span className="truncate">{noteObj?.is_locked ? '🔒 ' : ''}{label}</span>
+                    </button>
+
+                    {paneSplitLayout !== 'single' && (inPane1 || inPane2) && (
+                      <span
+                        className="text-[9px] px-1 rounded font-bold shrink-0"
+                        style={{ background: theme.accentSoft, color: theme.accent }}
+                        title={inPane1 && inPane2 ? 'Ouvert dans Volet 1 & 2' : inPane1 ? 'Volet 1' : 'Volet 2'}
+                      >
+                        {inPane1 && inPane2 ? '1·2' : inPane1 ? '1' : '2'}
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openTabInSecondaryPane(t.id);
+                      }}
+                      className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-0 group-hover:opacity-80 hover:!opacity-100 shrink-0"
+                      title="Ouvrir côte à côte dans le Volet 2"
+                    >
+                      <Columns className="w-2.5 h-2.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeTab(t.id);
+                      }}
+                      className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-65 hover:opacity-100 shrink-0"
+                      title="Fermer cet onglet"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Split Layout Switcher */}
+            <div
+              className="inline-flex items-center rounded-lg border p-0.5 shrink-0"
+              style={{ borderColor: theme.border, background: theme.appBg }}
+            >
+              <button
+                type="button"
+                onClick={() => activateSplitMode('single')}
+                className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center cursor-pointer"
+                style={{
+                  background: paneSplitLayout === 'single' ? theme.accentSoft : 'transparent',
+                  color: paneSplitLayout === 'single' ? theme.accent : theme.muted,
+                }}
+                title="1 seul volet"
+              >
+                <Square className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => activateSplitMode('cols')}
+                className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center cursor-pointer"
+                style={{
+                  background: paneSplitLayout === 'cols' ? theme.accentSoft : 'transparent',
+                  color: paneSplitLayout === 'cols' ? theme.accent : theme.muted,
+                }}
+                title="Split horizontal (côte à côte : Note + PDF/PPT/Excel)"
+              >
+                <Columns className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => activateSplitMode('rows')}
+                className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center cursor-pointer"
+                style={{
+                  background: paneSplitLayout === 'rows' ? theme.accentSoft : 'transparent',
+                  color: paneSplitLayout === 'rows' ? theme.accent : theme.muted,
+                }}
+                title="Split vertical (haut / bas)"
+              >
+                <Rows2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active Note Compact Controls & Right Tools Toggle */}
         {activeNote ? (
           <div className="ml-auto flex items-center gap-1 shrink-0">
-            {/* View Mode Selector */}
+            {/* Compact View Mode Selector */}
             <div className="flex items-center rounded-lg border p-0.5" style={{ borderColor: theme.border, background: theme.appBg }}>
               {[
                 { id: 'direct' as const, label: 'Direct', icon: <FileEdit className="w-3 h-3" /> },
@@ -1250,24 +1412,25 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 <button
                   key={m.id}
                   type="button"
+                  title={m.label}
                   onClick={() => {
                     setBlocksMode(false);
                     setViewMode(m.id);
                   }}
-                  className="px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="px-1.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                   style={{
                     background: !blocksMode && viewMode === m.id ? theme.accentSoft : 'transparent',
                     color: !blocksMode && viewMode === m.id ? theme.accent : theme.muted,
                   }}
                 >
                   {m.icon}
-                  <span className="hidden sm:inline">{m.label}</span>
+                  <span className={!blocksMode && viewMode === m.id ? 'hidden lg:inline' : 'hidden 2xl:inline'}>{m.label}</span>
                 </button>
               ))}
               <button
                 type="button"
                 onClick={() => setBlocksMode((b) => !b)}
-                className="px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                className="px-1.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 style={{
                   background: blocksMode ? theme.accentSoft : 'transparent',
                   color: blocksMode ? theme.accent : theme.muted,
@@ -1275,74 +1438,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 title="Mode Blocs Notion (Glisser-déposer ⋮⋮ & 2 à 5 colonnes)"
               >
                 <GripVertical className="w-3 h-3" />
-                <span className="hidden md:inline">Blocs</span>
+                <span className={blocksMode ? 'hidden lg:inline' : 'hidden 2xl:inline'}>Blocs</span>
               </button>
             </div>
-
-            {viewMode === 'split' && (
-              <button
-                type="button"
-                onClick={() => setSplitDirectEdit((v) => !v)}
-                title="Activer / désactiver l’édition directe WYSIWYG sur le panneau résultat"
-                className="px-2 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  borderColor: splitDirectEdit ? theme.accent : theme.border,
-                  background: splitDirectEdit ? theme.accentSoft : theme.appBg,
-                  color: splitDirectEdit ? theme.accent : theme.muted,
-                }}
-              >
-                <FileEdit className="w-3 h-3" />
-                <span className="hidden lg:inline">Modifier résultat</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() =>
-                notesApi
-                  .setFlags({ id: activeNote.id, is_pinned: !activeNote.is_pinned })
-                  .then(() => refreshWorkspace())
-                  .catch((e) => notify(String(e)))
-              }
-              title={activeNote.is_pinned ? 'Désépingler' : 'Épingler'}
-              className="p-1.5 rounded-lg border cursor-pointer"
-              style={{
-                borderColor: activeNote.is_pinned ? theme.accent : theme.border,
-                color: activeNote.is_pinned ? theme.accent : theme.muted,
-              }}
-            >
-              <Pin className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSlideshowModal(true)}
-              title="Mode Diaporama / Présentation (--- ou ## H2)"
-              className="p-1.5 rounded-lg border cursor-pointer"
-              style={{ borderColor: theme.border, color: theme.accent }}
-            >
-              <Presentation className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowVoiceMemoModal(true)}
-              title="Mémo vocal & Transcription Whisper locale"
-              className="p-1.5 rounded-lg border cursor-pointer"
-              style={{ borderColor: theme.border, color: theme.accent }}
-            >
-              <Mic className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowHistoryModal(true)}
-              title="Historique des versions & diff"
-              className="p-1.5 rounded-lg border cursor-pointer"
-              style={{ borderColor: theme.border, color: theme.text }}
-            >
-              <History className="w-3.5 h-3.5" />
-            </button>
 
             <button
               type="button"
@@ -1359,7 +1457,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 type="button"
                 onClick={() => setShowUpdateModal(true)}
                 title={`Nouvelle version Note-Book v${updateInfo.latest_version} disponible sur GitHub`}
-                className="px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                className="px-1.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
                 style={{
                   borderColor: theme.accent,
                   background: theme.accentSoft,
@@ -1375,7 +1473,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMoreMenu((m) => !m)}
-                title="Plus d'actions sur la note (Dupliquer, Objectif, Chiffrer AES-256, Archiver, Corbeille)"
+                title="Plus d'actions sur la note (Épingler, Diaporama, Vocal, Historique, Dupliquer, Chiffrer...)"
                 className="p-1.5 rounded-lg border cursor-pointer"
                 style={{
                   borderColor: showMoreMenu ? theme.accent : theme.border,
@@ -1387,9 +1485,54 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
               {showMoreMenu && (
                 <div
-                  className="absolute right-0 mt-1.5 w-56 rounded-xl border shadow-2xl z-40 p-1.5 text-xs space-y-0.5"
+                  className="absolute right-0 mt-1.5 w-60 rounded-xl border shadow-2xl z-40 p-1.5 text-xs space-y-0.5"
                   style={{ background: theme.cardBg, borderColor: theme.border }}
                 >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      notesApi
+                        .setFlags({ id: activeNote.id, is_pinned: !activeNote.is_pinned })
+                        .then(() => refreshWorkspace())
+                        .catch((e) => notify(String(e)));
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+                  >
+                    <Pin className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+                    {activeNote.is_pinned ? 'Désépingler la note' : 'Épingler la note'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowSlideshowModal(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+                  >
+                    <Presentation className="w-3.5 h-3.5" style={{ color: theme.accent }} /> Mode Diaporama
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowVoiceMemoModal(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+                  >
+                    <Mic className="w-3.5 h-3.5" style={{ color: theme.accent }} /> Mémo vocal (Whisper)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowHistoryModal(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+                  >
+                    <History className="w-3.5 h-3.5" style={{ color: theme.accent }} /> Historique des versions
+                  </button>
+                  <div className="my-1 border-t" style={{ borderColor: theme.border }} />
                   <button
                     type="button"
                     onClick={async () => {
@@ -1505,7 +1648,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               title="Ouvrir / replier l’onglet Outils & Vues à droite"
             >
               <PanelRight className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Outils</span>
+              <span className="hidden xl:inline">Outils</span>
               {dueReminders.length > 0 && (
                 <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
               )}
@@ -1516,7 +1659,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             type="button"
             onClick={() => setShowRightTools((v) => !v)}
             data-right-tools-toggle="1"
-            className="ml-auto relative px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
+            className="ml-auto relative px-2 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
             style={{
               borderColor: showRightTools ? theme.accent : theme.border,
               background: showRightTools ? theme.accentSoft : 'transparent',
@@ -1525,7 +1668,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             title="Ouvrir / replier l’onglet Outils & Vues à droite"
           >
             <PanelRight className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Outils</span>
+            <span className="hidden xl:inline">Outils</span>
             {dueReminders.length > 0 && (
               <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
             )}
@@ -1676,171 +1819,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           </>
         )}
 
-        {/* Multi-Tab Strip + Split Panes Workspace */}
+        {/* Split Panes Workspace */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {!zenMode && (resolvedTabs.length > 0 || paneSplitLayout !== 'single') && (
-            <div
-              className="flex items-center justify-between gap-2 px-2 py-1 border-b shrink-0"
-              style={{ background: theme.sidebarBg, borderColor: theme.border }}
-            >
-              <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1">
-                {resolvedTabs.map((t) => {
-                  const isNote = t.kind === 'note';
-                  const noteObj = isNote ? snapshot.notes.find((n) => n.id === t.noteId) : undefined;
-                  const label = isNote ? (noteObj?.title || 'Sans titre') : t.name;
-                  const inPane1 = primaryTabId === t.id;
-                  const inPane2 = paneSplitLayout !== 'single' && secondaryTabId === t.id;
-                  const active = (focusedPane === 1 && inPane1) || (focusedPane === 2 && inPane2) || (paneSplitLayout === 'single' && inPane1);
-                  const badge =
-                    !isNote
-                      ? t.docKind === 'pdf'
-                        ? { text: 'PDF', color: '#f87171' }
-                        : t.docKind === 'word'
-                          ? { text: 'DOC', color: '#60a5fa' }
-                          : t.docKind === 'ppt'
-                            ? { text: 'PPT', color: '#fb923c' }
-                            : t.docKind === 'excel'
-                              ? { text: 'XLS', color: '#34d399' }
-                              : t.docKind === 'image'
-                                ? { text: 'IMG', color: '#c084fc' }
-                                : { text: (t.ext || 'DOC').toUpperCase().slice(0, 4), color: theme.accent }
-                      : null;
-
-                  return (
-                    <div
-                      key={t.id}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setTabContextMenu({ tabId: t.id, x: e.clientX, y: e.clientY });
-                      }}
-                      className="group inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-lg text-[11px] border shrink-0 max-w-[215px]"
-                      style={{
-                        background: active ? theme.appBg : (inPane1 || inPane2) ? theme.cardBg : 'transparent',
-                        borderColor: active ? theme.accent : (inPane1 || inPane2) ? theme.border : 'transparent',
-                        color: active ? theme.heading : theme.muted,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (paneSplitLayout !== 'single' && secondaryTabId === t.id && focusedPane === 2) {
-                            setFocusedPane(2);
-                            if (isNote && noteObj) void selectNote(noteObj);
-                            return;
-                          }
-                          if (paneSplitLayout !== 'single' && secondaryTabId === t.id && primaryTabId !== t.id) {
-                            setFocusedPane(2);
-                            return;
-                          }
-                          if (isNote && noteObj) {
-                            void selectNote(noteObj);
-                          } else if (paneSplitLayout !== 'single' && focusedPane === 2) {
-                            setSecondaryTabId(t.id);
-                          } else {
-                            setPrimaryTabId(t.id);
-                            setFocusedPane(1);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 truncate font-medium cursor-pointer"
-                        title={isNote ? label : t.path}
-                      >
-                        {badge ? (
-                          <span
-                            className="text-[9px] font-bold px-1 rounded shrink-0"
-                            style={{ background: `${badge.color}22`, color: badge.color }}
-                          >
-                            {badge.text}
-                          </span>
-                        ) : (
-                          <FileText className="w-3 h-3 shrink-0 opacity-75" />
-                        )}
-                        <span className="truncate">{noteObj?.is_locked ? '🔒 ' : ''}{label}</span>
-                      </button>
-
-                      {paneSplitLayout !== 'single' && (inPane1 || inPane2) && (
-                        <span
-                          className="text-[9px] px-1 rounded font-bold shrink-0"
-                          style={{ background: theme.accentSoft, color: theme.accent }}
-                          title={inPane1 && inPane2 ? 'Ouvert dans Volet 1 & 2' : inPane1 ? 'Volet 1' : 'Volet 2'}
-                        >
-                          {inPane1 && inPane2 ? '1·2' : inPane1 ? '1' : '2'}
-                        </span>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openTabInSecondaryPane(t.id);
-                        }}
-                        className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-0 group-hover:opacity-80 hover:!opacity-100 shrink-0"
-                        title="Ouvrir côte à côte dans le Volet 2"
-                      >
-                        <Columns className="w-2.5 h-2.5" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          closeTab(t.id);
-                        }}
-                        className="p-0.5 rounded hover:bg-white/10 cursor-pointer opacity-65 hover:opacity-100 shrink-0"
-                        title="Fermer cet onglet"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Split Layout Switcher */}
-              <div
-                className="inline-flex items-center rounded-lg border p-0.5 shrink-0"
-                style={{ borderColor: theme.border, background: theme.appBg }}
-              >
-                <button
-                  type="button"
-                  onClick={() => activateSplitMode('single')}
-                  className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer"
-                  style={{
-                    background: paneSplitLayout === 'single' ? theme.accentSoft : 'transparent',
-                    color: paneSplitLayout === 'single' ? theme.accent : theme.muted,
-                  }}
-                  title="1 seul volet"
-                >
-                  <Square className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => activateSplitMode('cols')}
-                  className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer"
-                  style={{
-                    background: paneSplitLayout === 'cols' ? theme.accentSoft : 'transparent',
-                    color: paneSplitLayout === 'cols' ? theme.accent : theme.muted,
-                  }}
-                  title="Split horizontal (côte à côte : Note + PDF/PPT/Excel)"
-                >
-                  <Columns className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => activateSplitMode('rows')}
-                  className="px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer"
-                  style={{
-                    background: paneSplitLayout === 'rows' ? theme.accentSoft : 'transparent',
-                    color: paneSplitLayout === 'rows' ? theme.accent : theme.muted,
-                  }}
-                  title="Split vertical (haut / bas)"
-                >
-                  <Rows2 className="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-          )}
-
           {tabContextMenu && (
             <div
               className="fixed inset-0 z-50"
