@@ -3,7 +3,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import type { Snippet, SnippetFormField, TextExpanderConfig } from '../../types';
 import type {
   BacklinkHit, BulkImportReport, CreateNoteInput, ExternalDocContent, GistPublishResult,
-  GitSyncStatus, MountedFileItem, MountedFolderTree, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded,
+  GithubUpdateCheckResult, GitSyncStatus, MountedFileItem, MountedFolderTree, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded,
   NotesOcrResult, NotesSearchQuery, NotesStudioConfig, NotesUnlockResult, NotesWorkspaceSnapshot,
   PageMetaInput, SaveNoteInput, SyncedBlockRecord, SyncOperationResult, TagMeta,
   VaultSwitchReport, VaultSyncConfig,
@@ -15,6 +15,8 @@ export type NotesStudioCommand =
   | 'expand_snippet_for_editor'
   | 'get_text_expander_config'
   | 'list_snippets'
+  | 'notes_check_github_update'
+  | 'notes_download_and_install_update'
   | 'save_snippet'
   | 'notes_add_attachment_data_url'
   | 'notes_add_attachment_file'
@@ -247,6 +249,12 @@ export const notesApi = {
     }>('expand_snippet_for_editor', {
       id,
       form_values: formValues ?? null,
+    }),
+  checkGithubUpdate: () => notesCall<GithubUpdateCheckResult>('notes_check_github_update'),
+  downloadAndInstallUpdate: (downloadUrl: string, assetName: string) =>
+    notesCall<string>('notes_download_and_install_update', {
+      download_url: downloadUrl,
+      asset_name: assetName,
     }),
   onUpdated: (cb: () => void): Promise<UnlistenFn> =>
     listenEvent('notes-studio-updated', () => cb()),

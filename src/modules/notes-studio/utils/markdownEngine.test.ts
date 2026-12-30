@@ -1111,5 +1111,12 @@ test('Multi-tab split workspace, folder file explorer & native PDF/Office doc vi
   }
   assert.ok(!docsViewerRs.includes('convertissez-les en .docx'), 'Legacy conversion blocker message must be removed');
   assert.ok(docsViewerRs.includes('ppPrintOutputNotesPages') && docsViewerRs.includes('Hidden = MsoTriState.msoFalse'));
+
+  for (const updCmd of ['notes_check_github_update', 'notes_download_and_install_update']) {
+    assert.ok(cmdsRs.includes(`fn ${updCmd}(`), `Rust update command missing: ${updCmd}`);
+    assert.ok(libRs.includes(updCmd), `lib.rs missing updater command: ${updCmd}`);
+    assert.ok(webStoreSrc.includes(`case '${updCmd}'`), `webStore fallback missing: ${updCmd}`);
+  }
+  assert.ok(viewSrc.includes('NotesUpdateModal') && viewSrc.includes('runGithubUpdateCheck'));
 });
 

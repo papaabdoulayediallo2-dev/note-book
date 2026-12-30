@@ -392,3 +392,16 @@ export interface SketchStroke {
   eraser: boolean;
   points: Array<{ x: number; y: number }>;
 }
+
+export interface GithubUpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_name: string;
+  release_notes: string;
+  html_url: string;
+  published_at: string;
+  download_url?: string | null;
+  asset_name?: string | null;
+  asset_size?: number | null;
+}

@@ -923,3 +923,262 @@ pub async fn notes_render_office_to_pdf(
     .await
     .map_err(|e| e.to_string())?
 }
+
+const GITHUB_RELEASES_API_URL: &str =
+    "https://api.github.com/repos/papaabdoulayediallo2-dev/note-book/releases/latest";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubUpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_name: String,
+    pub release_notes: String,
+    pub html_url: String,
+    pub published_at: String,
+    pub download_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub asset_size: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubApiAsset {
+    name: String,
+    browser_download_url: String,
+    size: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubApiRelease {
+    tag_name: String,
+    name: Option<String>,
+    body: Option<String>,
+    html_url: String,
+    published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<GithubApiAsset>,
+}
+
+fn parse_semver_parts(raw: &str) -> ((u64, u64, u64), bool) {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let (core, has_pre) = match trimmed.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (trimmed, false),
+    };
+    let core = core.split('+').next().unwrap_or(core);
+    let mut nums = core.split('.').map(|s| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u64>()
+            .unwrap_or(0)
+    });
+    let maj = nums.next().unwrap_or(0);
+    let min = nums.next().unwrap_or(0);
+    let pat = nums.next().unwrap_or(0);
+    ((maj, min, pat), has_pre)
+}
+
+fn is_newer_semver(current: &str, latest: &str) -> bool {
+    let (cur_v, cur_pre) = parse_semver_parts(current);
+    let (lat_v, lat_pre) = parse_semver_parts(latest);
+    if lat_v != cur_v {
+        return lat_v > cur_v;
+    }
+    cur_pre && !lat_pre
+}
+
+fn score_asset_for_platform(name: &str) -> Option<i32> {
+    let lc = name.to_ascii_lowercase();
+    if lc.ends_with(".sig") || lc.ends_with(".sha256") || lc.ends_with(".blockmap") || lc.ends_with(".json") {
+        return None;
+    }
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let arch_bonus = match arch {
+        "aarch64" => if lc.contains("aarch64") || lc.contains("arm64") || lc.contains("universal") { 20 } else { 0 },
+        "x86_64" => if lc.contains("x64") || lc.contains("x86_64") || lc.contains("amd64") || lc.contains("universal") { 20 } else { 0 },
+        _ => 0,
+    };
+
+    match os {
+        "windows" => {
+            if lc.ends_with("-setup.exe") || lc.ends_with(".exe") {
+                Some(100 + arch_bonus)
+            } else if lc.ends_with(".msi") {
+                Some(80 + arch_bonus)
+            } else {
+                None
+            }
+        }
+        "macos" => {
+            if lc.ends_with(".dmg") {
+                Some(100 + arch_bonus)
+            } else if lc.ends_with(".app.tar.gz") {
+                Some(70 + arch_bonus)
+            } else {
+                None
+            }
+        }
+        _ => {
+            if lc.ends_with(".appimage") {
+                Some(100 + arch_bonus)
+            } else if lc.ends_with(".deb") {
+                Some(85 + arch_bonus)
+            } else if lc.ends_with(".rpm") {
+                Some(70 + arch_bonus)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_check_github_update() -> Result<GithubUpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(GITHUB_RELEASES_API_URL)
+        .header("User-Agent", format!("Note-Book/{current}"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Impossible de contacter GitHub : {e}"))?;
+
+    if resp.status().as_u16() == 404 {
+        return Ok(GithubUpdateCheckResult {
+            current_version: current.clone(),
+            latest_version: current,
+            update_available: false,
+            release_name: "Aucune release publiée".to_string(),
+            release_notes: String::new(),
+            html_url: "https://github.com/papaabdoulayediallo2-dev/note-book/releases".to_string(),
+            published_at: String::new(),
+            download_url: None,
+            asset_name: None,
+            asset_size: None,
+        });
+    }
+    if !resp.status().is_success() {
+        return Err(format!("GitHub Releases HTTP {}", resp.status()));
+    }
+
+    let release: GithubApiRelease = resp
+        .json()
+        .await
+        .map_err(|e| format!("Réponse GitHub invalide : {e}"))?;
+
+    let latest = release.tag_name.trim_start_matches(['v', 'V']).to_string();
+    let update_available = is_newer_semver(&current, &latest);
+
+    let best_asset = release
+        .assets
+        .iter()
+        .filter_map(|a| score_asset_for_platform(&a.name).map(|score| (score, a)))
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, a)| a);
+
+    Ok(GithubUpdateCheckResult {
+        current_version: current,
+        latest_version: latest,
+        update_available,
+        release_name: release.name.unwrap_or_else(|| release.tag_name.clone()),
+        release_notes: release.body.unwrap_or_default(),
+        html_url: release.html_url,
+        published_at: release.published_at.unwrap_or_default(),
+        download_url: best_asset.map(|a| a.browser_download_url.clone()),
+        asset_name: best_asset.map(|a| a.name.clone()),
+        asset_size: best_asset.and_then(|a| a.size),
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_download_and_install_update(
+    download_url: String,
+    asset_name: String,
+) -> Result<String, String> {
+    let ok_host = download_url.starts_with("https://github.com/")
+        || download_url.starts_with("https://objects.githubusercontent.com/")
+        || download_url.starts_with("https://release-assets.githubusercontent.com/");
+    if !ok_host {
+        return Err("URL de téléchargement GitHub non autorisée.".to_string());
+    }
+
+    let clean_name: String = asset_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let fname = if clean_name.is_empty() {
+        "Note-Book-update.bin".to_string()
+    } else {
+        clean_name
+    };
+
+    let dir = std::env::temp_dir().join("notebook-updates");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&fname);
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let bytes = client
+        .get(&download_url)
+        .header("User-Agent", "Note-Book-Updater")
+        .send()
+        .await
+        .map_err(|e| format!("Échec téléchargement mise à jour : {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Erreur serveur GitHub : {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Lecture flux impossible : {e}"))?;
+
+    if bytes.is_empty() {
+        return Err("Fichier de mise à jour vide.".to_string());
+    }
+    std::fs::write(&dest, &bytes).map_err(|e| format!("Écriture installeur impossible : {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        if fname.to_ascii_lowercase().ends_with(".msi") {
+            std::process::Command::new("msiexec")
+                .args(["/i", &dest.to_string_lossy()])
+                .spawn()
+                .map_err(|e| format!("Lancement MSI impossible : {e}"))?;
+        } else {
+            std::process::Command::new(&dest)
+                .spawn()
+                .map_err(|e| format!("Lancement installeur impossible : {e}"))?;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dest)
+            .spawn()
+            .map_err(|e| format!("Ouverture DMG impossible : {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("chmod")
+            .args(["+x", &dest.to_string_lossy()])
+            .status();
+        let opened = std::process::Command::new("xdg-open").arg(&dest).spawn();
+        if opened.is_err() {
+            let _ = std::process::Command::new(&dest).spawn();
+        }
+    }
+
+    Ok(dest.to_string_lossy().to_string())
+}

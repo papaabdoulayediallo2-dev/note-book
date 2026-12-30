@@ -6,6 +6,7 @@ import type {
   DocxBlock,
   ExternalDocContent,
   GistPublishResult,
+  GithubUpdateCheckResult,
   GitSyncStatus,
   MountedDirNode,
   MountedFileItem,
@@ -1907,6 +1908,69 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
 
     case 'notes_render_office_to_pdf':
       throw 'La conversion Office -> PDF nécessite la version Desktop Tauri.';
+
+    case 'notes_check_github_update': {
+      const current = '1.0.0';
+      const resp = await fetch('https://api.github.com/repos/papaabdoulayediallo2-dev/note-book/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (resp.status === 404) {
+        return {
+          current_version: current,
+          latest_version: current,
+          update_available: false,
+          release_name: 'Aucune release publiée',
+          release_notes: '',
+          html_url: 'https://github.com/papaabdoulayediallo2-dev/note-book/releases',
+          published_at: '',
+          download_url: null,
+          asset_name: null,
+          asset_size: null,
+        } satisfies GithubUpdateCheckResult as T;
+      }
+      if (!resp.ok) throw `GitHub Releases HTTP ${resp.status}`;
+      const rel = (await resp.json()) as {
+        tag_name: string;
+        name?: string;
+        body?: string;
+        html_url: string;
+        published_at?: string;
+        assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
+      };
+      const latest = (rel.tag_name || '').replace(/^v/i, '');
+      const parseTuple = (v: string) =>
+        v.split('-')[0].split('+')[0].split('.').map((x) => parseInt(x, 10) || 0);
+      const a = parseTuple(current);
+      const b = parseTuple(latest);
+      let isNewer = false;
+      for (let i = 0; i < 3; i++) {
+        if ((b[i] ?? 0) !== (a[i] ?? 0)) {
+          isNewer = (b[i] ?? 0) > (a[i] ?? 0);
+          break;
+        }
+      }
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+      const targetExt = ua.includes('mac') ? '.dmg' : ua.includes('linux') ? '.appimage' : '.exe';
+      const best = (rel.assets ?? []).find((x) => x.name.toLowerCase().endsWith(targetExt)) ?? rel.assets?.[0];
+      return {
+        current_version: current,
+        latest_version: latest || current,
+        update_available: isNewer,
+        release_name: rel.name || rel.tag_name,
+        release_notes: rel.body || '',
+        html_url: rel.html_url,
+        published_at: rel.published_at || '',
+        download_url: best?.browser_download_url ?? null,
+        asset_name: best?.name ?? null,
+        asset_size: best?.size ?? null,
+      } satisfies GithubUpdateCheckResult as T;
+    }
+
+    case 'notes_download_and_install_update': {
+      const url = String(args.download_url || '');
+      if (url && typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer');
+      return url as T;
+    }
 
     case 'open_file_in_os':
     case 'reveal_in_explorer':

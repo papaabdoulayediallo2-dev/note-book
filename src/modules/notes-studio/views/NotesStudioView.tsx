@@ -35,6 +35,7 @@ import {
   Rows2,
   Search,
   ShieldCheck,
+  Sparkles,
   Split,
   Square,
   Target,
@@ -67,6 +68,7 @@ import { NotesCommandPalette, type NotesQuickCommand } from '../components/Notes
 import { NotesDatabaseModal } from '../components/NotesDatabaseModal';
 import { NotesSettingsModal } from '../components/NotesSettingsModal';
 import { NotesSidebar } from '../components/NotesSidebar';
+import { NotesUpdateModal } from '../components/NotesUpdateModal';
 import { NotionBlockEditor } from '../components/NotionBlockEditor';
 import { PaneResizer } from '../components/PaneResizer';
 import { SketchPadModal } from '../components/SketchPadModal';
@@ -76,6 +78,7 @@ import { VaultAndSyncModal } from '../components/VaultAndSyncModal';
 import { VaultMaintenanceModal } from '../components/VaultMaintenanceModal';
 import { VersionHistoryModal } from '../components/VersionHistoryModal';
 import type {
+  GithubUpdateCheckResult,
   MountedFileItem,
   MountedFolderTree,
   NoteAttachment,
@@ -178,6 +181,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showCanvasModal, setShowCanvasModal] = useState(false);
   const [showCommentsDrawer, setShowCommentsDrawer] = useState(false);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<GithubUpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
   const splitContainerRef = useRef<HTMLElement | null>(null);
   const workspaceAreaRef = useRef<HTMLDivElement | null>(null);
@@ -314,6 +320,40 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       unlisten?.();
     };
   }, []);
+
+  const runGithubUpdateCheck = useCallback(async (interactive = false) => {
+    setCheckingUpdate(true);
+    if (interactive) setShowUpdateModal(true);
+    try {
+      const res = await notesApi.checkGithubUpdate();
+      setUpdateInfo(res);
+      if (res.update_available) {
+        let ignored = '';
+        try {
+          ignored = window.localStorage.getItem('notebook.ignoredUpdateVersion') || '';
+        } catch {
+          ignored = '';
+        }
+        if (interactive || ignored !== res.latest_version) {
+          setShowUpdateModal(true);
+        }
+      }
+    } catch (err) {
+      if (interactive) {
+        notify(`Vérification mise à jour : ${String(err)}`);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
+  // Silent startup check for newer GitHub Releases (~2.5s after launch)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void runGithubUpdateCheck(false);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [runGithubUpdateCheck]);
 
   useEffect(() => {
     activeFolderRef.current = activeFolderId;
@@ -723,6 +763,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       { id: 'sync-webdav', label: 'Synchroniser via WebDAV / Nextcloud', category: 'Synchronisation', run: () => setVaultSyncTab('webdav') },
       { id: 'publish-gist', label: 'Publier sur GitHub Gist', category: 'Partage', run: () => setVaultSyncTab('gist') },
       { id: 'maintenance', label: 'Audit & Maintenance du coffre', category: 'Maintenance', run: () => setShowMaintenanceModal(true) },
+      { id: 'updates', label: 'Vérifier les mises à jour GitHub', category: 'Système', run: () => { void runGithubUpdateCheck(true); } },
       { id: 'settings', label: 'Paramètres & Thèmes Notes Pro', category: 'Réglages', run: () => setShowSettings(true) },
       { id: 'zen', label: 'Basculer Mode Focus Zen', category: 'Affichage', shortcut: 'Ctrl+Shift+F', run: () => setZenMode((z) => !z) },
       { id: 'lock-all', label: 'Tout verrouiller maintenant', category: 'Sécurité', run: triggerGlobalLock },
@@ -1466,6 +1507,22 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
             </button>
+
+            {updateInfo?.update_available && (
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(true)}
+                title={`Nouvelle version Note-Book v${updateInfo.latest_version} disponible sur GitHub`}
+                className="px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                style={{
+                  borderColor: theme.accent,
+                  background: theme.accentSoft,
+                  color: theme.accent,
+                }}
+              >
+                <Sparkles className="w-3 h-3" /> v{updateInfo.latest_version}
+              </button>
+            )}
 
             {/* More Actions Dropdown */}
             <div className="relative">
@@ -2735,7 +2792,29 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             setShowSettings(false);
             setShowMaintenanceModal(true);
           }}
+          onCheckUpdates={() => {
+            void runGithubUpdateCheck(true);
+          }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showUpdateModal && (
+        <NotesUpdateModal
+          theme={theme}
+          updateInfo={updateInfo}
+          checking={checkingUpdate}
+          onRecheck={() => runGithubUpdateCheck(true)}
+          onIgnoreVersion={(ver) => {
+            try {
+              window.localStorage.setItem('notebook.ignoredUpdateVersion', ver);
+            } catch {
+              // ignore
+            }
+            notify(`Notification ignorée pour v${ver}.`);
+          }}
+          onNotify={notify}
+          onClose={() => setShowUpdateModal(false)}
         />
       )}
 

@@ -15,6 +15,7 @@ interface NotesSettingsModalProps {
   onSave: (cfg: NotesStudioConfig) => Promise<void>;
   onOpenVaultSync?: () => void;
   onOpenMaintenance?: () => void;
+  onCheckUpdates?: () => void;
   onClose: () => void;
 }
 
@@ -23,6 +24,7 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
   onSave,
   onOpenVaultSync,
   onOpenMaintenance,
+  onCheckUpdates,
   onClose,
 }) => {
   const [draft, setDraft] = useState<NotesStudioConfig>(config);
@@ -306,6 +308,26 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
                 style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
               >
                 Auditer le coffre
+              </button>
+            </div>
+          )}
+
+          {onCheckUpdates && (
+            <div className="flex items-center justify-between p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div>
+                <div className="font-semibold" style={{ color: theme.heading }}>Mises à jour GitHub (Note-Book)</div>
+                <div className="text-[11px] opacity-70">Vérifier s&apos;il existe une nouvelle release sur GitHub</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onCheckUpdates();
+                }}
+                className="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer hover:opacity-85"
+                style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
+              >
+                Vérifier les mises à jour
               </button>
             </div>
           )}
