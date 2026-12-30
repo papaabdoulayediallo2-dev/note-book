@@ -1636,3 +1636,57 @@ export function duplicateMarkdownLines(
     nextSelEnd: e0 + shift,
   };
 }
+
+/**
+ * Déplace la ligne courante ou les lignes couvertes par [selStart, selEnd]
+ * d'une ligne vers le haut ('up') ou vers le bas ('down').
+ */
+export function moveMarkdownLines(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  direction: 'up' | 'down',
+): { content: string; nextSelStart: number; nextSelEnd: number; moved: boolean } {
+  const s0 = Math.max(0, Math.min(selStart, text.length));
+  const e0 = Math.max(s0, Math.min(selEnd, text.length));
+  const lineStart = s0 === 0 ? 0 : text.lastIndexOf('\n', s0 - 1) + 1;
+  const effectiveEnd = e0 > s0 && text[e0 - 1] === '\n' ? e0 - 1 : e0;
+  const rawLineEnd = text.indexOf('\n', effectiveEnd);
+  const lineEnd = rawLineEnd === -1 ? text.length : rawLineEnd;
+  const block = text.slice(lineStart, lineEnd);
+
+  if (direction === 'up') {
+    if (lineStart === 0) {
+      return { content: text, nextSelStart: s0, nextSelEnd: e0, moved: false };
+    }
+    const prevLineEnd = lineStart - 1;
+    const prevLineStart = prevLineEnd === 0 ? 0 : text.lastIndexOf('\n', prevLineEnd - 1) + 1;
+    const prevLine = text.slice(prevLineStart, prevLineEnd);
+    const nextContent =
+      text.slice(0, prevLineStart) + block + '\n' + prevLine + text.slice(lineEnd);
+    const shift = -(prevLine.length + 1);
+    return {
+      content: nextContent,
+      nextSelStart: Math.max(0, Math.min(nextContent.length, s0 + shift)),
+      nextSelEnd: Math.max(0, Math.min(nextContent.length, e0 + shift)),
+      moved: true,
+    };
+  }
+
+  if (lineEnd >= text.length) {
+    return { content: text, nextSelStart: s0, nextSelEnd: e0, moved: false };
+  }
+  const nextLineStart = lineEnd + 1;
+  const rawNextEnd = text.indexOf('\n', nextLineStart);
+  const nextLineEnd = rawNextEnd === -1 ? text.length : rawNextEnd;
+  const nextLine = text.slice(nextLineStart, nextLineEnd);
+  const nextContent =
+    text.slice(0, lineStart) + nextLine + '\n' + block + text.slice(nextLineEnd);
+  const shift = nextLine.length + 1;
+  return {
+    content: nextContent,
+    nextSelStart: Math.max(0, Math.min(nextContent.length, s0 + shift)),
+    nextSelEnd: Math.max(0, Math.min(nextContent.length, e0 + shift)),
+    moved: true,
+  };
+}

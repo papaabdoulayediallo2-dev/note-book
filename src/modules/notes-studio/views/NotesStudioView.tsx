@@ -1751,12 +1751,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               await refreshWorkspace();
               await refreshFilteredList(searchQuery, section, activeTag);
             }}
-            onBackupZip={() => {
-              setBackupZipPassword('');
-              setShowBackupZipModal(true);
-            }}
-            onOpenVaultSync={() => setVaultSyncTab('vault')}
-            externalMdMode={Boolean(snapshot.external_md_mode)}
             mountedFolders={mountedFolders}
             mountedFiles={mountedFiles}
             activeDocPath={activeDocPath}
@@ -2779,6 +2773,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       {showSettings && (
         <NotesSettingsModal
           config={snapshot.config}
+          externalMdMode={Boolean(snapshot.external_md_mode)}
           onSave={async (cfg: NotesStudioConfig) => {
             await notesApi.saveConfig(cfg);
             await refreshWorkspace();
@@ -2787,6 +2782,11 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           onOpenVaultSync={() => {
             setShowSettings(false);
             setVaultSyncTab('vault');
+          }}
+          onBackupZip={() => {
+            setShowSettings(false);
+            setBackupZipPassword('');
+            setShowBackupZipModal(true);
           }}
           onOpenMaintenance={() => {
             setShowSettings(false);

@@ -16,6 +16,7 @@ import {
   formatNoteImageMarkdown,
   hasRtlCharacters,
   isCursorInMarkdownTable,
+  moveMarkdownLines,
   moveTaskLine,
   mutateMarkdownTable,
   parseInlineMarkdown,
@@ -1158,5 +1159,49 @@ test('Alt+Shift+ArrowDown/ArrowUp duplicates current line or selected lines and 
   assert.ok(scrollIdx !== -1 && scrollIdx < titleIdx, 'Title input in NoteEditorPane must sit inside overflow-y-auto so title scrolls with note body');
   const cssSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/index.css'), 'utf8');
   assert.ok(cssSrc.includes('[data-notes-editor]:focus-visible') && cssSrc.includes('box-shadow: none !important'));
+});
+
+test('Alt+ArrowUp/ArrowDown moves lines cleanly and sidebar footer moved into Settings modal', () => {
+  const upMid = moveMarkdownLines('one\ntwo\nthree', 5, 5, 'up');
+  assert.equal(upMid.moved, true);
+  assert.equal(upMid.content, 'two\none\nthree');
+  assert.equal(upMid.nextSelStart, 1);
+
+  const upTop = moveMarkdownLines('one\ntwo\nthree', 1, 1, 'up');
+  assert.equal(upTop.moved, false);
+  assert.equal(upTop.content, 'one\ntwo\nthree');
+
+  const downMid = moveMarkdownLines('one\ntwo\nthree', 5, 5, 'down');
+  assert.equal(downMid.moved, true);
+  assert.equal(downMid.content, 'one\nthree\ntwo');
+  assert.equal(downMid.nextSelStart, 11);
+
+  const downMulti = moveMarkdownLines('one\ntwo\nthree', 0, 8, 'down');
+  assert.equal(downMulti.moved, true);
+  assert.equal(downMulti.content, 'three\none\ntwo');
+  assert.equal(downMulti.nextSelStart, 6);
+  assert.equal(downMulti.nextSelEnd, 13);
+
+  const downEnd = moveMarkdownLines('one\ntwo', 5, 5, 'down');
+  assert.equal(downEnd.moved, false);
+
+  const mdEditorSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'),
+    'utf8',
+  );
+  assert.ok(mdEditorSrc.includes('moveMarkdownLines'));
+
+  const sidebarSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSidebar.tsx'),
+    'utf8',
+  );
+  assert.equal(sidebarSrc.includes('Sauvegarde carnet (.zip)'), false, 'Sauvegarde carnet (.zip) must be moved out of sidebar');
+  assert.equal(sidebarSrc.includes('Coffre .md & Sync'), false, 'Coffre .md & Sync must be moved out of sidebar');
+
+  const settingsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSettingsModal.tsx'),
+    'utf8',
+  );
+  assert.ok(settingsSrc.includes('Sauvegarde carnet (.zip)') && settingsSrc.includes('Coffre .md & Sync'));
 });
 

@@ -12,8 +12,10 @@ import {
 
 interface NotesSettingsModalProps {
   config: NotesStudioConfig;
+  externalMdMode?: boolean;
   onSave: (cfg: NotesStudioConfig) => Promise<void>;
   onOpenVaultSync?: () => void;
+  onBackupZip?: () => void;
   onOpenMaintenance?: () => void;
   onCheckUpdates?: () => void;
   onClose: () => void;
@@ -21,8 +23,10 @@ interface NotesSettingsModalProps {
 
 export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
   config,
+  externalMdMode,
   onSave,
   onOpenVaultSync,
+  onBackupZip,
   onOpenMaintenance,
   onCheckUpdates,
   onClose,
@@ -273,9 +277,11 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
           </div>
 
           {onOpenVaultSync && (
-            <div className="flex items-center justify-between p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
               <div>
-                <div className="font-semibold" style={{ color: theme.heading }}>Dossier local .md, Import ZIP &amp; Sync (Git / WebDAV / Gist)</div>
+                <div className="font-semibold" style={{ color: theme.heading }}>
+                  {externalMdMode ? 'Dossier .md actif · Coffre & Sync' : 'Coffre .md & Sync (Git / WebDAV / Gist)'}
+                </div>
                 <div className="text-[11px] opacity-70">Ouvrir un vrai dossier .md, importer Obsidian/Notion ou synchroniser</div>
               </div>
               <button
@@ -287,7 +293,27 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
                 className="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer hover:opacity-85 shrink-0"
                 style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
               >
-                Ouvrir Coffre &amp; Sync
+                {externalMdMode ? 'Dossier .md · Sync' : 'Coffre .md & Sync'}
+              </button>
+            </div>
+          )}
+
+          {onBackupZip && (
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div>
+                <div className="font-semibold" style={{ color: theme.heading }}>Sauvegarde carnet (.zip)</div>
+                <div className="text-[11px] opacity-70">Exporter toutes vos notes, médias et réglages dans une archive ZIP portable (chiffrée en option)</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onBackupZip();
+                }}
+                className="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer hover:opacity-85 shrink-0"
+                style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
+              >
+                Sauvegarde carnet (.zip)
               </button>
             </div>
           )}

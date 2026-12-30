@@ -1441,6 +1441,65 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                   return;
                 }
               }
+              if (
+                e.altKey &&
+                !e.shiftKey &&
+                !ctrl &&
+                !e.metaKey &&
+                (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+                !note.is_read_only &&
+                !note.is_locked
+              ) {
+                const root = editorRef.current;
+                const sel = window.getSelection();
+                if (root && sel && sel.anchorNode && root.contains(sel.anchorNode)) {
+                  e.preventDefault();
+                  const savedRange = sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
+                  const anchorEl =
+                    sel.anchorNode.nodeType === Node.ELEMENT_NODE
+                      ? (sel.anchorNode as HTMLElement)
+                      : sel.anchorNode.parentElement;
+                  let targetBlock = anchorEl?.closest(
+                    '[data-task-item="1"], li, tr, p, h1, h2, h3, h4, h5, h6, blockquote, pre, div',
+                  ) as HTMLElement | null;
+                  if (targetBlock === root || (targetBlock && !root.contains(targetBlock))) {
+                    targetBlock = null;
+                  }
+                  if (targetBlock && targetBlock !== root) {
+                    let moved = false;
+                    if (e.key === 'ArrowUp' && targetBlock.previousElementSibling) {
+                      targetBlock.previousElementSibling.before(targetBlock);
+                      moved = true;
+                    } else if (e.key === 'ArrowDown' && targetBlock.nextElementSibling) {
+                      targetBlock.nextElementSibling.after(targetBlock);
+                      moved = true;
+                    }
+                    if (moved) {
+                      try {
+                        if (savedRange && targetBlock.contains(savedRange.startContainer)) {
+                          sel.removeAllRanges();
+                          sel.addRange(savedRange);
+                        } else {
+                          const r = document.createRange();
+                          r.selectNodeContents(targetBlock);
+                          r.collapse(false);
+                          sel.removeAllRanges();
+                          sel.addRange(r);
+                        }
+                      } catch {
+                        const r = document.createRange();
+                        r.selectNodeContents(targetBlock);
+                        r.collapse(false);
+                        sel.removeAllRanges();
+                        sel.addRange(r);
+                      }
+                      targetBlock.scrollIntoView({ block: 'nearest' });
+                      syncFromDom();
+                    }
+                  }
+                  return;
+                }
+              }
               if (ctrl && e.key === 'Enter') {
                 const root = editorRef.current;
                 const sel = window.getSelection();

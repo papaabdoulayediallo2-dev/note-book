@@ -13,8 +13,6 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
-  HardDriveDownload,
-  FolderSync,
   Layers,
   Pencil,
   Pin,
@@ -75,9 +73,6 @@ interface NotesSidebarProps {
   onOpenSettings: () => void;
   onOpenJournalToday: () => void;
   onEmptyTrash: () => void;
-  onBackupZip: () => void;
-  onOpenVaultSync?: () => void;
-  externalMdMode?: boolean;
   mountedFolders?: MountedFolderTree[];
   mountedFiles?: MountedFileItem[];
   activeDocPath?: string | null;
@@ -140,9 +135,6 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onOpenSettings,
   onOpenJournalToday,
   onEmptyTrash,
-  onBackupZip,
-  onOpenVaultSync,
-  externalMdMode = false,
   mountedFolders = [],
   mountedFiles = [],
   activeDocPath = null,
@@ -1100,36 +1092,6 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             })}
           </div>
         </div>
-      </div>
-
-      {/* Sidebar Bottom Backup & Vault Sync */}
-      <div className="p-2 border-t space-y-1.5 shrink-0" style={{ borderColor: theme.border }}>
-        {onOpenVaultSync && (
-          <button
-            type="button"
-            onClick={onOpenVaultSync}
-            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer hover:opacity-85"
-            style={{
-              background: externalMdMode ? theme.accentSoft : theme.cardBg,
-              borderColor: externalMdMode ? theme.accent : theme.border,
-              color: externalMdMode ? theme.accent : theme.text,
-            }}
-            title="Ouvrir un dossier local .md, importer un coffre Dossier/ZIP ou synchroniser (Git / WebDAV / Gist)"
-          >
-            <FolderSync className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-            {externalMdMode ? 'Dossier .md actif · Sync' : 'Coffre .md & Sync'}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onBackupZip}
-          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer hover:opacity-85"
-          style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-          title="Exporter toutes vos notes, médias et réglages dans une archive ZIP portable"
-        >
-          <HardDriveDownload className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-          Sauvegarde carnet (.zip)
-        </button>
       </div>
 
       <ItemContextMenu

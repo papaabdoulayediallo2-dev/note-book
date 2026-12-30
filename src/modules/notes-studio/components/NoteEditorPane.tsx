@@ -45,6 +45,7 @@ import {
   extractHeadingsToc,
   hasRtlCharacters,
   isCursorInMarkdownTable,
+  moveMarkdownLines,
   mutateMarkdownTable,
   setMarkdownTableColAlignment,
   type MarkdownTableAction,
@@ -1396,6 +1397,28 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
               e.preventDefault();
               const dir = e.key === 'ArrowDown' ? 'down' : 'up';
               const res = duplicateMarkdownLines(content, el.selectionStart, el.selectionEnd, dir);
+              commitContent(res.content, true);
+              setCursorOffset(res.nextSelStart);
+              requestAnimationFrame(() => {
+                el.focus();
+                el.setSelectionRange(res.nextSelStart, res.nextSelEnd);
+              });
+              return;
+            } else if (
+              e.altKey &&
+              !e.shiftKey &&
+              !ctrl &&
+              !e.metaKey &&
+              (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+              !note.is_read_only &&
+              !note.is_locked
+            ) {
+              const el = taRef.current;
+              if (!el) return;
+              e.preventDefault();
+              const dir = e.key === 'ArrowDown' ? 'down' : 'up';
+              const res = moveMarkdownLines(content, el.selectionStart, el.selectionEnd, dir);
+              if (!res.moved) return;
               commitContent(res.content, true);
               setCursorOffset(res.nextSelStart);
               requestAnimationFrame(() => {
