@@ -765,37 +765,36 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden" style={{ background: theme.editorBg }}>
-      {/* Formatting & Rich Media Toolbar */}
-      <div
-        className="flex flex-wrap items-center gap-0.5 px-2 py-1 border-b shrink-0 min-w-0 max-w-full"
-        style={{ borderColor: theme.border, background: theme.cardBg }}
-      >
-        <button
-          type="button"
-          disabled={note.is_read_only || !undoMeta.canUndo}
-          onClick={handleUndo}
-          title="Annuler (Ctrl+Z)"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
-          style={{ color: theme.text }}
+      {/* Formatting & Rich Media Toolbar (0px when collapsed; floats cleanly in corner) */}
+      {toolbarExpanded && (
+        <div
+          className="flex flex-wrap items-center gap-0.5 px-2 py-1 border-b shrink-0 min-w-0 max-w-full"
+          style={{ borderColor: theme.border, background: theme.cardBg }}
         >
-          <Undo2 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={note.is_read_only || !undoMeta.canRedo}
-          onClick={handleRedo}
-          title="Rétablir (Ctrl+Y / Ctrl+Shift+Z)"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
-          style={{ color: theme.text }}
-        >
-          <Redo2 className="w-3.5 h-3.5" />
-        </button>
+          <button
+            type="button"
+            disabled={note.is_read_only || !undoMeta.canUndo}
+            onClick={handleUndo}
+            title="Annuler (Ctrl+Z)"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
+            style={{ color: theme.text }}
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={note.is_read_only || !undoMeta.canRedo}
+            onClick={handleRedo}
+            title="Rétablir (Ctrl+Y / Ctrl+Shift+Z)"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
+            style={{ color: theme.text }}
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
 
-        {toolbarExpanded ? (
-          <>
-            <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
+          <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
-            {tools.map((t) => (
+          {tools.map((t) => (
           <button
             key={t.label}
             type="button"
@@ -1032,61 +1031,43 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           <Zap className="w-3 h-3" />
           <span>Raccourcis</span>
         </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowFindReplace((s) => !s)}
-            title="Rechercher & Remplacer dans la note (Ctrl+F / Ctrl+H)"
-            className="p-1 rounded-md hover:opacity-85 cursor-pointer"
-            style={{
-              color: showFindReplace ? theme.accent : theme.text,
-              background: showFindReplace ? theme.accentSoft : 'transparent',
-            }}
-          >
-            <Search className="w-3.5 h-3.5" />
-          </button>
-        )}
 
         <div className="ml-auto flex items-center gap-1 shrink-0">
-          {toolbarExpanded && (
-            <>
-              <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
-              <select
-                value={note.direction}
-                onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
-                className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
-                style={{
-                  background: theme.appBg,
-                  borderColor: theme.border,
-                  color: theme.text,
-                }}
-                title="Sens d’écriture (LTR / RTL Arabe-Hébreu-Persan)"
-              >
-                <option value="auto">Auto</option>
-                <option value="ltr">LTR →</option>
-                <option value="rtl">RTL ←</option>
-              </select>
-            </>
-          )}
+          <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
+          <select
+            value={note.direction}
+            onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
+            className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
+            style={{
+              background: theme.appBg,
+              borderColor: theme.border,
+              color: theme.text,
+            }}
+            title="Sens d’écriture (LTR / RTL Arabe-Hébreu-Persan)"
+          >
+            <option value="auto">Auto</option>
+            <option value="ltr">LTR →</option>
+            <option value="rtl">RTL ←</option>
+          </select>
           <button
             type="button"
             onClick={toggleToolbarExpanded}
             data-editor-toolbar-toggle="markdown"
-            title={toolbarExpanded ? 'Replier la barre de mise en forme' : 'Déplier tous les outils de mise en forme'}
+            title="Replier la barre de mise en forme"
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
             style={{
-              borderColor: toolbarExpanded ? theme.border : theme.accent,
-              background: toolbarExpanded ? theme.appBg : theme.accentSoft,
-              color: toolbarExpanded ? theme.muted : theme.accent,
+              borderColor: theme.border,
+              background: theme.appBg,
+              color: theme.muted,
             }}
           >
             <SlidersHorizontal className="w-3 h-3" />
-            <span>{toolbarExpanded ? 'Replier' : 'Déplier outils'}</span>
-            {toolbarExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            <span>Replier</span>
+            <ChevronUp className="w-3 h-3" />
           </button>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* Optional Find & Replace Bar */}
       {showFindReplace && (
@@ -1194,9 +1175,61 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
 
       {/* Scrollable Note Sheet (Title + Body scroll together seamlessly) + Pinned Autocomplete Popover */}
       <div className="relative flex-1 min-h-0 flex flex-col">
+        {!toolbarExpanded && (
+          <div
+            className="absolute top-2 right-3 z-10 flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border shadow-sm backdrop-blur-sm opacity-80 hover:opacity-100 transition-opacity"
+            style={{ background: theme.cardBg, borderColor: theme.border }}
+          >
+            <button
+              type="button"
+              disabled={note.is_read_only || !undoMeta.canUndo}
+              onClick={handleUndo}
+              title="Annuler (Ctrl+Z)"
+              className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
+              style={{ color: theme.text }}
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={note.is_read_only || !undoMeta.canRedo}
+              onClick={handleRedo}
+              title="Rétablir (Ctrl+Y / Ctrl+Shift+Z)"
+              className="p-1 rounded-md hover:opacity-80 disabled:opacity-30 cursor-pointer"
+              style={{ color: theme.text }}
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFindReplace((s) => !s)}
+              title="Rechercher & Remplacer (Ctrl+F / Ctrl+H)"
+              className="p-1 rounded-md hover:opacity-85 cursor-pointer"
+              style={{
+                color: showFindReplace ? theme.accent : theme.text,
+                background: showFindReplace ? theme.accentSoft : 'transparent',
+              }}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-px h-3.5 mx-0.5" style={{ background: theme.border }} />
+            <button
+              type="button"
+              onClick={toggleToolbarExpanded}
+              data-editor-toolbar-toggle="markdown"
+              title="Déplier tous les outils de mise en forme"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
+              style={{ color: theme.accent }}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>Outils</span>
+              <ChevronDown className="w-3 h-3" />
+            </button>
+          </div>
+        )}
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
           {/* Title Input */}
-          <div className="px-6 pt-4 pb-1 shrink-0" dir={isRtl ? 'rtl' : 'ltr'}>
+          <div className={`px-6 pt-4 pb-1 shrink-0 ${!toolbarExpanded ? 'pr-44' : ''}`} dir={isRtl ? 'rtl' : 'ltr'}>
             <input
               type="text"
               value={title}

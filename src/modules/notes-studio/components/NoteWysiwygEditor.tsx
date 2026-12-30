@@ -984,7 +984,8 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden" style={{ background: theme.editorBg }}>
-      {/* Direct WYSIWYG Toolbar */}
+      {/* Direct WYSIWYG Toolbar (0px when collapsed; floats cleanly in corner) */}
+      {toolbarExpanded && (
       <div
         onMouseDown={() => {
           const root = editorRef.current;
@@ -1002,8 +1003,6 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         <button type="button" onClick={() => exec('redo')} title="Rétablir (Ctrl+Y)" className="p-1 rounded-md hover:opacity-80 cursor-pointer">
           <Redo2 className="w-3.5 h-3.5" />
         </button>
-        {toolbarExpanded && (
-          <>
         <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
         <button type="button" onClick={() => exec('formatBlock', 'h1')} title="Titre H1" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Heading1 className="w-3.5 h-3.5" /></button>
@@ -1174,8 +1173,6 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         <button type="button" onClick={onOpenSketchPad} title="Dessiner un croquis" className="p-1 rounded-md cursor-pointer" style={{ color: theme.accent }}><Brush className="w-3.5 h-3.5" /></button>
         <button type="button" onClick={onOpenWebcam} title="Webcam" className="p-1 rounded-md cursor-pointer"><Camera className="w-3.5 h-3.5" /></button>
         <button type="button" onClick={onScanWia} title="Scanner WIA + OCR" className="p-1 rounded-md cursor-pointer"><ScanLine className="w-3.5 h-3.5" /></button>
-          </>
-        )}
 
         <div className="ml-auto flex items-center gap-1.5 shrink-0 max-w-full">
           <span
@@ -1188,23 +1185,50 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             type="button"
             onClick={toggleToolbarExpanded}
             data-editor-toolbar-toggle="wysiwyg"
-            title={toolbarExpanded ? 'Replier la barre de mise en forme' : 'Déplier tous les outils de mise en forme'}
+            title="Replier la barre de mise en forme"
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
             style={{
-              borderColor: toolbarExpanded ? theme.border : theme.accent,
-              background: toolbarExpanded ? theme.appBg : theme.accentSoft,
-              color: toolbarExpanded ? theme.muted : theme.accent,
+              borderColor: theme.border,
+              background: theme.appBg,
+              color: theme.muted,
             }}
           >
             <SlidersHorizontal className="w-3 h-3" />
-            <span>{toolbarExpanded ? 'Replier' : 'Déplier outils'}</span>
-            {toolbarExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            <span>Replier</span>
+            <ChevronUp className="w-3 h-3" />
           </button>
         </div>
       </div>
+      )}
 
       {/* Centered Bear Reading/Editing Canvas + Pinned Slash Menu */}
       <div className="relative flex-1 min-h-0 flex flex-col">
+      {!toolbarExpanded && (
+        <div
+          className="absolute top-2 right-3 z-10 flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border shadow-sm backdrop-blur-sm opacity-80 hover:opacity-100 transition-opacity"
+          style={{ background: theme.cardBg, borderColor: theme.border }}
+        >
+          <button type="button" onClick={() => exec('undo')} title="Annuler (Ctrl+Z)" className="p-1 rounded-md hover:opacity-80 cursor-pointer">
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" onClick={() => exec('redo')} title="Rétablir (Ctrl+Y)" className="p-1 rounded-md hover:opacity-80 cursor-pointer">
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-3.5 mx-0.5" style={{ background: theme.border }} />
+          <button
+            type="button"
+            onClick={toggleToolbarExpanded}
+            data-editor-toolbar-toggle="wysiwyg"
+            title="Déplier tous les outils de mise en forme"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
+            style={{ color: theme.accent }}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Outils</span>
+            <ChevronDown className="w-3 h-3" />
+          </button>
+        </div>
+      )}
       <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
@@ -1217,7 +1241,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             readOnly={note.is_read_only}
             onChange={(e) => onChangeTitle(e.target.value)}
             placeholder="Titre de la note..."
-            className="notes-title-input w-full text-2xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2"
+            className={`notes-title-input w-full text-2xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2 ${!toolbarExpanded ? 'pr-36' : ''}`}
             style={{
               color: theme.heading,
               borderColor: theme.border,

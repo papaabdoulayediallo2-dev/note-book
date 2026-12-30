@@ -2233,33 +2233,23 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               )}
 
               {(viewMode === 'reading' || viewMode === 'split') && (
-                <div className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'flex-1' : 'w-full'}`} style={{ background: theme.editorBg }}>
+                <div className={`relative min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'flex-1' : 'w-full'}`} style={{ background: theme.editorBg }}>
                   {viewMode === 'split' && (
-                    <div
-                      className="px-3 py-1 border-b flex items-center justify-between text-[11px] shrink-0"
-                      style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.muted }}
+                    <button
+                      type="button"
+                      onClick={() => setSplitDirectEdit((v) => !v)}
+                      data-split-direct-toggle="1"
+                      title={splitDirectEdit ? 'Revenir à l’Aperçu interactif' : 'Activer l’édition directe sur ce panneau'}
+                      className="absolute bottom-2.5 right-3.5 z-20 px-2.5 py-1 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-md backdrop-blur-md opacity-85 hover:opacity-100 transition-opacity"
+                      style={{
+                        borderColor: splitDirectEdit ? theme.accent : theme.border,
+                        background: splitDirectEdit ? theme.accentSoft : theme.cardBg,
+                        color: splitDirectEdit ? theme.accent : theme.text,
+                      }}
                     >
-                      <span className="font-medium flex items-center gap-1.5">
-                        {splitDirectEdit ? (
-                          <FileEdit className="w-3 h-3" style={{ color: theme.accent }} />
-                        ) : (
-                          <Eye className="w-3 h-3" style={{ color: theme.accent }} />
-                        )}
-                        {splitDirectEdit ? 'Résultat — Édition directe active (synchronisée)' : 'Résultat — Aperçu interactif'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSplitDirectEdit((v) => !v)}
-                        className="px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer hover:opacity-85"
-                        style={{
-                          borderColor: splitDirectEdit ? theme.accent : theme.border,
-                          background: splitDirectEdit ? theme.accentSoft : 'transparent',
-                          color: splitDirectEdit ? theme.accent : theme.text,
-                        }}
-                      >
-                        {splitDirectEdit ? 'Passer en Aperçu' : 'Activer modification directe'}
-                      </button>
-                    </div>
+                      {splitDirectEdit ? <Eye className="w-3 h-3" /> : <FileEdit className="w-3 h-3" />}
+                      <span>{splitDirectEdit ? 'Aperçu' : 'Édition directe'}</span>
+                    </button>
                   )}
 
                   {viewMode === 'split' && splitDirectEdit ? (
