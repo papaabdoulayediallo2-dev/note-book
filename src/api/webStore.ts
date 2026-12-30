@@ -225,14 +225,111 @@ async function decodeExternalDocWeb(path: string, bytes: Uint8Array): Promise<Ex
     const rows = raw.split(/\r?\n/).slice(0, 300).map((l) => l.split(delim).map((c) => c.trim()));
     return { path, name, ext, kind, size_bytes: bytes.length, text_content: raw, sheets: [{ name, rows }] };
   }
-  if (['doc', 'ppt', 'xls', 'odt', 'odp', 'ods'].includes(ext)) {
+  if (ext === 'odt') {
+    const files = await parseZipFilesMapFromBuffer(bytes);
+    const raw = files.get('content.xml');
+    if (!raw) throw 'content.xml introuvable.';
+    const dom = new DOMParser().parseFromString(dec.decode(raw), 'application/xml');
+    const blocks: DocxBlock[] = [];
+    const nodes = Array.from(dom.querySelectorAll('text\\:h, text\\:p, table\\:table, h, p'));
+    for (const el of nodes) {
+      const tag = el.tagName.toLowerCase();
+      const txt = (el.textContent ?? '').trim();
+      if (!txt) continue;
+      if (tag.endsWith(':h')) blocks.push({ block_type: 'heading', level: 2, text: txt });
+      else if (tag.endsWith(':p') && !el.closest('table\\:table')) blocks.push({ block_type: 'paragraph', text: txt });
+    }
+    if (blocks.length === 0) {
+      for (const el of Array.from(dom.getElementsByTagName('*'))) {
+        if (el.localName === 'h' || el.localName === 'p') {
+          const t = (el.textContent ?? '').trim();
+          if (t) blocks.push(el.localName === 'h' ? { block_type: 'heading', level: 2, text: t } : { block_type: 'paragraph', text: t });
+        }
+      }
+    }
+    return { path, name, ext, kind, size_bytes: bytes.length, docx_blocks: blocks };
+  }
+  if (ext === 'odp') {
+    const files = await parseZipFilesMapFromBuffer(bytes);
+    const raw = files.get('content.xml');
+    if (!raw) throw 'content.xml introuvable.';
+    const dom = new DOMParser().parseFromString(dec.decode(raw), 'application/xml');
+    const pages = Array.from(dom.getElementsByTagName('*')).filter((el) => el.localName === 'page');
+    const slides: PptxSlideData[] = pages.map((pg, idx) => {
+      const lines = Array.from(pg.getElementsByTagName('*'))
+        .filter((el) => el.localName === 'p' || el.localName === 'h')
+        .map((el) => (el.textContent ?? '').trim())
+        .filter(Boolean);
+      return {
+        index: idx + 1,
+        title: lines[0] ?? `Diapositive ${idx + 1}`,
+        paragraphs: lines.slice(1),
+        notes: '',
+        images: [],
+      };
+    });
+    return { path, name, ext, kind, size_bytes: bytes.length, pptx_slides: slides };
+  }
+  if (ext === 'ods') {
+    const files = await parseZipFilesMapFromBuffer(bytes);
+    const raw = files.get('content.xml');
+    if (!raw) throw 'content.xml introuvable.';
+    const dom = new DOMParser().parseFromString(dec.decode(raw), 'application/xml');
+    const tables = Array.from(dom.getElementsByTagName('*')).filter((el) => el.localName === 'table');
+    const sheets: SheetData[] = tables.map((tbl, idx) => {
+      const sname = tbl.getAttribute('table:name') || `Feuille ${idx + 1}`;
+      const rows = Array.from(tbl.getElementsByTagName('*'))
+        .filter((el) => el.localName === 'table-row')
+        .slice(0, 250)
+        .map((r) =>
+          Array.from(r.getElementsByTagName('*'))
+            .filter((c) => c.localName === 'table-cell')
+            .slice(0, 40)
+            .map((c) => (c.textContent ?? '').trim()),
+        );
+      return { name: sname, rows };
+    });
+    return { path, name, ext, kind, size_bytes: bytes.length, sheets };
+  }
+  if (ext === 'rtf') {
+    const raw = dec.decode(bytes);
+    const stripped = raw
+      .replace(/\\par[d]?|\\line/g, '\n')
+      .replace(/\\tab/g, '\t')
+      .replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict)[\s\S]*?\}/g, '')
+      .replace(/\\[a-z]+-?\d*\s?/g, '')
+      .replace(/[{}]/g, '');
+    const blocks: DocxBlock[] = stripped
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((text) => ({ block_type: 'paragraph', text }));
+    return { path, name, ext, kind, size_bytes: bytes.length, docx_blocks: blocks };
+  }
+  if (ext === 'xls' || ext === 'doc' || ext === 'ppt') {
+    const raw = dec.decode(bytes);
+    const lower = raw.toLowerCase();
+    if (ext === 'xls' && lower.includes('<table')) {
+      const dom = new DOMParser().parseFromString(raw, 'text/html');
+      const rows = Array.from(dom.querySelectorAll('tr')).slice(0, 250).map((tr) =>
+        Array.from(tr.querySelectorAll('th,td')).map((c) => (c.textContent ?? '').trim()),
+      );
+      if (rows.length > 0) return { path, name, ext, kind, size_bytes: bytes.length, sheets: [{ name, rows }] };
+    }
+    if (ext === 'doc' && (lower.includes('<html') || lower.includes('<body'))) {
+      const dom = new DOMParser().parseFromString(raw, 'text/html');
+      const blocks: DocxBlock[] = Array.from(dom.querySelectorAll('h1,h2,h3,p,li'))
+        .map((el) => ({ block_type: 'paragraph' as const, text: (el.textContent ?? '').trim() }))
+        .filter((b) => b.text.length > 0);
+      if (blocks.length > 0) return { path, name, ext, kind, size_bytes: bytes.length, docx_blocks: blocks };
+    }
     return {
       path,
       name,
       ext,
       kind,
       size_bytes: bytes.length,
-      warning: 'Format binaire hérité (.doc/.ppt/.xls) : utilisez .docx/.pptx/.xlsx/.pdf pour la lecture intégrée.',
+      warning: `Utilisez l'application Desktop Note-Book pour le décodage binaire OLE2 complet de .${ext}.`,
     };
   }
   return { path, name, ext, kind, size_bytes: bytes.length, text_content: dec.decode(bytes) };

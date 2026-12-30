@@ -1089,5 +1089,22 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
   assert.ok(!viewSrc.includes('<NotesListColumn'), 'Middle NotesListColumn panel must remain removed');
   assert.ok(viewSrc.includes('NativeDocViewer') && viewSrc.includes('paneSplitLayout'));
   assert.ok(viewSrc.includes("'single'") && viewSrc.includes("'cols'") && viewSrc.includes("'rows'"));
+
+  const docsViewerRs = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/docs_viewer.rs'),
+    'utf8',
+  );
+  for (const fnName of [
+    'parse_doc_blocks',
+    'parse_ppt_slides',
+    'parse_xls_sheets',
+    'parse_odt_blocks',
+    'parse_odp_slides',
+    'parse_spreadsheet_via_calamine',
+    'parse_rtf_to_blocks',
+  ]) {
+    assert.ok(docsViewerRs.includes(fnName), `docs_viewer.rs missing native decoder ${fnName}`);
+  }
+  assert.ok(!docsViewerRs.includes('convertissez-les en .docx'), 'Legacy conversion blocker message must be removed');
 });
 

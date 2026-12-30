@@ -27,6 +27,8 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 hmac = "0.12"
 getrandom = "0.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+cfb = "0.17"
+calamine = "0.41"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
