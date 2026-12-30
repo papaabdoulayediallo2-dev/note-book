@@ -671,3 +671,142 @@ pub fn notes_move_notes_to_folder(
     emit_notes_updated(&app);
     Ok(count)
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_open_vault_folder(
+    app: AppHandle,
+    folder_path: Option<String>,
+) -> Result<crate::notes_studio::vault::VaultSwitchReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let chosen = if let Some(p) = folder_path.filter(|s| !s.trim().is_empty()) {
+            PathBuf::from(p)
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Ouvrir un dossier local de notes (.md façon Obsidian)")
+                .pick_folder()
+                .ok_or_else(|| "Sélection de dossier annulée".to_string())?
+        };
+        let report = global_store().switch_vault_folder(&chosen)?;
+        emit_notes_updated(&app);
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_reset_default_vault(
+    app: AppHandle,
+) -> Result<crate::notes_studio::vault::VaultSwitchReport, String> {
+    let report = global_store().reset_to_default_vault()?;
+    emit_notes_updated(&app);
+    Ok(report)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_reload_vault_from_disk(app: AppHandle) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || {
+        let updated = global_store().scan_disk_into_external_vault()?;
+        emit_notes_updated(&app);
+        Ok(updated)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_import_vault_bulk(
+    app: AppHandle,
+    mode: String,
+    path: Option<String>,
+    folder_name: Option<String>,
+) -> Result<crate::notes_studio::vault::BulkImportReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let is_zip = mode.eq_ignore_ascii_case("zip");
+        let chosen = if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
+            PathBuf::from(p)
+        } else if is_zip {
+            rfd::FileDialog::new()
+                .set_title("Importer un coffre ZIP (Notion, Obsidian ou Note-Book)")
+                .add_filter("Archives ZIP", &["zip"])
+                .pick_file()
+                .ok_or_else(|| "Import ZIP annulé".to_string())?
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Importer un dossier complet de notes Markdown")
+                .pick_folder()
+                .ok_or_else(|| "Import dossier annulé".to_string())?
+        };
+
+        let report = if is_zip {
+            global_store().bulk_import_zip(&chosen, folder_name)?
+        } else {
+            global_store().bulk_import_folder(&chosen, folder_name)?
+        };
+        emit_notes_updated(&app);
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_get_sync_config() -> crate::notes_studio::sync::VaultSyncConfig {
+    global_store().get_sync_config()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_save_sync_config(
+    config: crate::notes_studio::sync::VaultSyncConfig,
+) -> Result<crate::notes_studio::sync::VaultSyncConfig, String> {
+    global_store().save_sync_config(config)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_sync_git_status() -> crate::notes_studio::sync::GitSyncStatus {
+    global_store().get_git_status()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_sync_git_run(
+    app: AppHandle,
+    commit_message: Option<String>,
+    config: Option<crate::notes_studio::sync::VaultSyncConfig>,
+) -> Result<crate::notes_studio::sync::SyncOperationResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let res = global_store().sync_git(commit_message, config)?;
+        emit_notes_updated(&app);
+        Ok(res)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_sync_webdav_push(
+    config: Option<crate::notes_studio::sync::VaultSyncConfig>,
+) -> Result<crate::notes_studio::sync::SyncOperationResult, String> {
+    global_store().sync_webdav_push(config).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_sync_webdav_pull(
+    app: AppHandle,
+    config: Option<crate::notes_studio::sync::VaultSyncConfig>,
+) -> Result<crate::notes_studio::sync::SyncOperationResult, String> {
+    let res = global_store().sync_webdav_pull(config).await?;
+    emit_notes_updated(&app);
+    Ok(res)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_publish_github_gist(
+    note_id: Option<String>,
+    description: Option<String>,
+    is_public: Option<bool>,
+    token: Option<String>,
+) -> Result<crate::notes_studio::sync::GistPublishResult, String> {
+    global_store()
+        .publish_github_gist(note_id, description, is_public, token)
+        .await
+}

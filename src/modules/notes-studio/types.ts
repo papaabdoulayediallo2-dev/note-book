@@ -157,9 +157,64 @@ export interface NotesWorkspaceSnapshot {
   templates?: NoteTemplate[];
   config: NotesStudioConfig;
   data_dir: string;
+  external_md_mode?: boolean;
+  recent_vaults?: string[];
   notion_databases?: unknown[];
   synced_blocks?: Record<string, SyncedBlockRecord>;
   canvases?: unknown[];
+}
+
+export interface VaultSwitchReport {
+  vault_dir: string;
+  external_md_mode: boolean;
+  notes_count: number;
+  folders_count: number;
+  imported_from_disk: number;
+}
+
+export interface BulkImportReport {
+  notes_imported: number;
+  folders_created: number;
+  attachments_imported: number;
+  source_label: string;
+}
+
+export interface VaultSyncConfig {
+  git_remote_url: string;
+  git_branch: string;
+  git_author_name: string;
+  git_author_email: string;
+  webdav_url: string;
+  webdav_username: string;
+  webdav_password: string;
+  github_token: string;
+  gist_public: boolean;
+  last_sync_at?: string | null;
+  last_sync_status?: string | null;
+}
+
+export interface GitSyncStatus {
+  git_available: boolean;
+  is_repo: boolean;
+  repo_dir: string;
+  branch: string;
+  remote_url: string;
+  changed_files: number;
+}
+
+export interface SyncOperationResult {
+  ok: boolean;
+  provider: string;
+  message: string;
+  details: string;
+  synced_at: string;
+}
+
+export interface GistPublishResult {
+  id: string;
+  html_url: string;
+  files_count: number;
+  is_public: boolean;
 }
 
 export interface BacklinkHit {

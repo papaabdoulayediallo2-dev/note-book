@@ -10,6 +10,7 @@ import {
   FolderPlus,
   FolderTree,
   HardDriveDownload,
+  FolderSync,
   Layers,
   Pencil,
   Pin,
@@ -59,6 +60,8 @@ interface NotesSidebarProps {
   onOpenJournalToday: () => void;
   onEmptyTrash: () => void;
   onBackupZip: () => void;
+  onOpenVaultSync?: () => void;
+  externalMdMode?: boolean;
 }
 
 const SPECIAL_FILTERS = [
@@ -111,6 +114,8 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onOpenJournalToday,
   onEmptyTrash,
   onBackupZip,
+  onOpenVaultSync,
+  externalMdMode = false,
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [creatingFolderParentId, setCreatingFolderParentId] = useState<string | null | undefined>(undefined);
@@ -758,8 +763,24 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
         </div>
       </div>
 
-      {/* Sidebar Bottom Backup */}
-      <div className="p-2 border-t shrink-0" style={{ borderColor: theme.border }}>
+      {/* Sidebar Bottom Backup & Vault Sync */}
+      <div className="p-2 border-t space-y-1.5 shrink-0" style={{ borderColor: theme.border }}>
+        {onOpenVaultSync && (
+          <button
+            type="button"
+            onClick={onOpenVaultSync}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer hover:opacity-85"
+            style={{
+              background: externalMdMode ? theme.accentSoft : theme.cardBg,
+              borderColor: externalMdMode ? theme.accent : theme.border,
+              color: externalMdMode ? theme.accent : theme.text,
+            }}
+            title="Ouvrir un dossier local .md, importer un coffre Dossier/ZIP ou synchroniser (Git / WebDAV / Gist)"
+          >
+            <FolderSync className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+            {externalMdMode ? 'Dossier .md actif · Sync' : 'Coffre .md & Sync'}
+          </button>
+        )}
         <button
           type="button"
           onClick={onBackupZip}

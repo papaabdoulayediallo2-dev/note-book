@@ -16,6 +16,7 @@ import {
   FileEdit,
   FilePlus2,
   FolderInput,
+  FolderSync,
   GitBranch,
   GripVertical,
   History,
@@ -73,6 +74,7 @@ import { NotionBlockEditor } from '../components/NotionBlockEditor';
 import { SketchPadModal } from '../components/SketchPadModal';
 import { TagCustomizerModal } from '../components/TagCustomizerModal';
 import { TemplatesModal } from '../components/TemplatesModal';
+import { VaultAndSyncModal } from '../components/VaultAndSyncModal';
 import { VaultMaintenanceModal } from '../components/VaultMaintenanceModal';
 import { VersionHistoryModal } from '../components/VersionHistoryModal';
 import type {
@@ -171,6 +173,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showVoiceMemoModal, setShowVoiceMemoModal] = useState(false);
   const [showFlashcardsModal, setShowFlashcardsModal] = useState(false);
   const [showMaintenanceModal, setShowMaintenanceModal] = useState(false);
+  const [vaultSyncTab, setVaultSyncTab] = useState<'vault' | 'git' | 'webdav' | 'gist' | null>(null);
   const [showBackupZipModal, setShowBackupZipModal] = useState(false);
   const [backupZipPassword, setBackupZipPassword] = useState('');
   const [blocksMode, setBlocksMode] = useState(false);
@@ -662,6 +665,10 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       { id: 'voice-memo', label: 'Mémo vocal & Transcription Whisper', category: 'Audio', run: () => setShowVoiceMemoModal(true) },
       { id: 'export', label: 'Exporter / Livre Wiki (.html, .pdf...)', category: 'Export', run: () => setShowExportModal(true) },
       { id: 'backup-zip', label: 'Sauvegarde ZIP (chiffrée optionnelle)', category: 'Sécurité', run: () => setShowBackupZipModal(true) },
+      { id: 'vault-folder', label: 'Ouvrir un dossier local (.md) / Import ZIP massif', category: 'Coffre', run: () => setVaultSyncTab('vault') },
+      { id: 'sync-git', label: 'Synchroniser le coffre avec Git', category: 'Synchronisation', run: () => setVaultSyncTab('git') },
+      { id: 'sync-webdav', label: 'Synchroniser via WebDAV / Nextcloud', category: 'Synchronisation', run: () => setVaultSyncTab('webdav') },
+      { id: 'publish-gist', label: 'Publier sur GitHub Gist', category: 'Partage', run: () => setVaultSyncTab('gist') },
       { id: 'maintenance', label: 'Audit & Maintenance du coffre', category: 'Maintenance', run: () => setShowMaintenanceModal(true) },
       { id: 'settings', label: 'Paramètres & Thèmes Notes Pro', category: 'Réglages', run: () => setShowSettings(true) },
       { id: 'zen', label: 'Basculer Mode Focus Zen', category: 'Affichage', shortcut: 'Ctrl+Shift+F', run: () => setZenMode((z) => !z) },
@@ -1067,6 +1074,21 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setVaultSyncTab('vault')}
+          className="px-2 py-1.5 rounded-xl text-xs border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+          style={{
+            borderColor: snapshot.external_md_mode ? theme.accent : theme.border,
+            background: snapshot.external_md_mode ? theme.accentSoft : 'transparent',
+            color: snapshot.external_md_mode ? theme.accent : theme.text,
+          }}
+          title="Ouvrir un dossier local .md, importer un coffre Dossier/ZIP ou synchroniser (Git / WebDAV / Gist)"
+        >
+          <FolderSync className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+          <span className="hidden xl:inline">{snapshot.external_md_mode ? 'Dossier .md' : 'Coffre / Sync'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setShowFlashcardsModal(true)}
           className="p-1.5 rounded-xl border cursor-pointer hover:opacity-85"
           style={{ borderColor: theme.border }}
@@ -1464,6 +1486,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               setBackupZipPassword('');
               setShowBackupZipModal(true);
             }}
+            onOpenVaultSync={() => setVaultSyncTab('vault')}
+            externalMdMode={Boolean(snapshot.external_md_mode)}
           />
         )}
 
@@ -2223,11 +2247,32 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             await refreshWorkspace();
             notify('Préférences Notes Pro enregistrées.');
           }}
+          onOpenVaultSync={() => {
+            setShowSettings(false);
+            setVaultSyncTab('vault');
+          }}
           onOpenMaintenance={() => {
             setShowSettings(false);
             setShowMaintenanceModal(true);
           }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {vaultSyncTab && (
+        <VaultAndSyncModal
+          theme={theme}
+          dataDir={snapshot.data_dir}
+          externalMdMode={Boolean(snapshot.external_md_mode)}
+          recentVaults={snapshot.recent_vaults}
+          activeNote={activeNote}
+          initialTab={vaultSyncTab}
+          onRefreshWorkspace={async () => {
+            await refreshWorkspace();
+            await refreshFilteredList(searchQuery, section, activeTag);
+          }}
+          onNotify={notify}
+          onClose={() => setVaultSyncTab(null)}
         />
       )}
 

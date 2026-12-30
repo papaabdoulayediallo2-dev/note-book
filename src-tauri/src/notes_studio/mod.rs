@@ -6,13 +6,15 @@ pub mod export_import;
 pub mod interactive_export;
 pub mod math_mermaid_html;
 pub mod media_ocr;
+pub mod sync;
+pub mod vault;
 
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use parking_lot::RwLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use uuid::Uuid;
 
@@ -313,6 +315,10 @@ pub struct NotesWorkspaceSnapshot {
     pub templates: Vec<NoteTemplate>,
     pub config: NotesStudioConfig,
     pub data_dir: String,
+    #[serde(default)]
+    pub external_md_mode: bool,
+    #[serde(default)]
+    pub recent_vaults: Vec<String>,
     pub notion_databases: serde_json::Value,
     pub synced_blocks: HashMap<String, SyncedBlockRecord>,
     pub canvases: serde_json::Value,
@@ -1037,7 +1043,8 @@ pub fn has_rtl_chars(text: &str) -> bool {
 }
 
 pub struct NotesStudioStore {
-    root_dir: PathBuf,
+    root_dir: RwLock<PathBuf>,
+    external_md_mode: RwLock<bool>,
     state: RwLock<NotesStoreData>,
 }
 
@@ -1045,19 +1052,38 @@ static GLOBAL_STORE: OnceLock<NotesStudioStore> = OnceLock::new();
 
 pub fn global_store() -> &'static NotesStudioStore {
     GLOBAL_STORE.get_or_init(|| {
-        let dir = crate::storage::app_data_dir().join("notes_studio");
-        NotesStudioStore::load_from_dir(dir)
+        let reg = vault::load_vault_registry();
+        if reg.external_md_mode
+            && let Some(ref ext_dir) = reg.active_vault_dir
+        {
+            let p = PathBuf::from(ext_dir);
+            if p.is_dir() {
+                let store = NotesStudioStore::load_from_dir_with_mode(p, true);
+                let _ = store.scan_disk_into_external_vault();
+                return store;
+            }
+        }
+        NotesStudioStore::load_from_dir_with_mode(vault::default_internal_vault_dir(), false)
     })
 }
 
 impl NotesStudioStore {
     pub fn load_from_dir(root_dir: PathBuf) -> Self {
-        let _ = std::fs::create_dir_all(root_dir.join("assets"));
-        let store_path = root_dir.join("store.json");
+        Self::load_from_dir_with_mode(root_dir, false)
+    }
+
+    pub fn load_from_dir_with_mode(root_dir: PathBuf, external_md_mode: bool) -> Self {
+        let data_dir = if external_md_mode {
+            root_dir.join(".notebook")
+        } else {
+            root_dir.clone()
+        };
+        let _ = std::fs::create_dir_all(data_dir.join("assets"));
+        let store_path = data_dir.join("store.json");
         let mut data: NotesStoreData =
             crate::storage::load_json(&store_path).unwrap_or_default();
 
-        if !data.seeded_welcome && data.notes.is_empty() {
+        if !external_md_mode && !data.seeded_welcome && data.notes.is_empty() {
             seed_welcome_notes(&mut data);
             data.seeded_welcome = true;
             let _ = crate::storage::save_json_atomic(&store_path, &data);
@@ -1069,29 +1095,47 @@ impl NotesStudioStore {
         }
 
         Self {
-            root_dir,
+            root_dir: RwLock::new(root_dir),
+            external_md_mode: RwLock::new(external_md_mode),
             state: RwLock::new(data),
         }
     }
 
-    pub fn root_dir(&self) -> &Path {
-        &self.root_dir
+    pub fn root_dir(&self) -> PathBuf {
+        self.root_dir.read().clone()
+    }
+
+    pub fn is_external_md_mode(&self) -> bool {
+        *self.external_md_mode.read()
+    }
+
+    pub fn data_store_dir(&self) -> PathBuf {
+        let root = self.root_dir();
+        if self.is_external_md_mode() {
+            root.join(".notebook")
+        } else {
+            root
+        }
     }
 
     pub fn assets_dir(&self) -> PathBuf {
-        self.root_dir.join("assets")
+        self.data_store_dir().join("assets")
     }
 
     fn persist_locked(&self, guard: &NotesStoreData) -> Result<(), String> {
-        crate::storage::save_json_atomic(&self.root_dir.join("store.json"), guard)?;
-        if guard.config.git_sync_mirror {
+        let data_dir = self.data_store_dir();
+        let _ = std::fs::create_dir_all(&data_dir);
+        crate::storage::save_json_atomic(&data_dir.join("store.json"), guard)?;
+        if self.is_external_md_mode() {
+            vault::sync_external_vault_to_disk_locked(&self.root_dir(), guard);
+        } else if guard.config.git_sync_mirror {
             self.sync_markdown_mirror_locked(guard);
         }
         Ok(())
     }
 
     fn sync_markdown_mirror_locked(&self, guard: &NotesStoreData) {
-        let mirror_dir = self.root_dir.join("markdown_mirror");
+        let mirror_dir = self.root_dir().join("markdown_mirror");
         let _ = std::fs::create_dir_all(&mirror_dir);
         let mut expected = std::collections::HashSet::new();
         for note in &guard.notes {
@@ -1135,13 +1179,16 @@ impl NotesStudioStore {
         sort_notes(&mut notes, &guard.config.sort_by);
         let mut templates = builtin_templates();
         templates.extend(guard.custom_templates.clone());
+        let reg = vault::load_vault_registry();
         NotesWorkspaceSnapshot {
             notes,
             folders: guard.folders.clone(),
             tag_metas: guard.tag_metas.clone(),
             templates,
             config: guard.config.clone(),
-            data_dir: self.root_dir.to_string_lossy().to_string(),
+            data_dir: self.root_dir().to_string_lossy().to_string(),
+            external_md_mode: self.is_external_md_mode(),
+            recent_vaults: reg.recent_vaults,
             notion_databases: guard.notion_databases.clone(),
             synced_blocks: guard.synced_blocks.clone(),
             canvases: guard.canvases.clone(),

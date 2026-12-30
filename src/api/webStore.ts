@@ -1,7 +1,10 @@
 import type { Snippet, SnippetFormField, TextExpanderConfig } from '../types';
 import type {
   BacklinkHit,
+  BulkImportReport,
   CreateNoteInput,
+  GistPublishResult,
+  GitSyncStatus,
   NoteAttachment,
   NoteFolder,
   NoteRecord,
@@ -12,12 +15,61 @@ import type {
   PageMetaInput,
   SaveNoteInput,
   SyncedBlockRecord,
+  SyncOperationResult,
   TagMeta,
+  VaultSwitchReport,
+  VaultSyncConfig,
 } from '../modules/notes-studio/types';
+import {
+  parseFrontmatterAndBody,
+  pickBrowserDirectoryFiles,
+  pickBrowserZipEntries,
+  sanitizeFsName,
+  stripNotionHexSuffix,
+  type RawVaultEntry,
+} from './webVaultHelpers';
 
 const WORKSPACE_KEY = 'notebook.workspace.v1';
 const SNIPPETS_KEY = 'notebook.snippets.v1';
 const ATTACHMENTS_KEY = 'notebook.attachments.v1';
+const SYNC_CONFIG_KEY = 'notebook.syncConfig.v1';
+
+// Optional browser File System Access handle when user opens a real local .md folder in Chrome/Edge
+let activeWebDirHandle: any = null;
+const webDiskPathMap = new Map<string, string>();
+
+const DEFAULT_WEB_SYNC_CONFIG: VaultSyncConfig = {
+  git_remote_url: '',
+  git_branch: 'main',
+  git_author_name: '',
+  git_author_email: '',
+  webdav_url: '',
+  webdav_username: '',
+  webdav_password: '',
+  github_token: '',
+  gist_public: false,
+  last_sync_at: null,
+  last_sync_status: null,
+};
+
+function loadWebSyncConfig(): VaultSyncConfig {
+  try {
+    const raw = window.localStorage.getItem(SYNC_CONFIG_KEY);
+    if (raw) return { ...DEFAULT_WEB_SYNC_CONFIG, ...(JSON.parse(raw) as Partial<VaultSyncConfig>) };
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_WEB_SYNC_CONFIG };
+}
+
+function saveWebSyncConfig(cfg: VaultSyncConfig): VaultSyncConfig {
+  try {
+    window.localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+  return cfg;
+}
 
 interface WebWorkspaceState {
   notes: NoteRecord[];
@@ -208,6 +260,190 @@ function saveWorkspace(state: WebWorkspaceState): void {
   } catch {
     // ignore quota errors
   }
+  if (activeWebDirHandle) {
+    void mirrorWorkspaceToWebDirHandle(activeWebDirHandle, state).catch(() => {});
+  }
+}
+
+async function mirrorWorkspaceToWebDirHandle(dirHandle: any, ws: WebWorkspaceState): Promise<void> {
+  const folderMap = new Map(ws.folders.map((f) => [f.id, f]));
+  const getFolderSegs = (fid?: string | null): string[] => {
+    const segs: string[] = [];
+    const seen = new Set<string>();
+    let cur = fid ?? null;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const f = folderMap.get(cur);
+      if (!f) break;
+      segs.unshift(sanitizeFsName(f.name));
+      cur = f.parent_id ?? null;
+    }
+    return segs;
+  };
+  for (const n of ws.notes) {
+    if (n.is_trashed || n.is_archived || n.is_locked) continue;
+    let targetDir = dirHandle;
+    for (const seg of getFolderSegs(n.folder_id)) {
+      targetDir = await targetDir.getDirectoryHandle(seg, { create: true });
+    }
+    const fname = `${sanitizeFsName(n.title)}.md`;
+    const fh = await targetDir.getFileHandle(fname, { create: true });
+    const writable = await fh.createWritable();
+    await writable.write(n.content);
+    await writable.close();
+  }
+}
+
+async function scanWebDirHandle(
+  rootHandle: any,
+  curHandle: any,
+  segs: string[],
+  out: RawVaultEntry[],
+): Promise<void> {
+  for await (const [name, handle] of curHandle.entries()) {
+    if (name.startsWith('.') || name === 'node_modules' || name === 'target') continue;
+    if (handle.kind === 'directory') {
+      await scanWebDirHandle(rootHandle, handle, [...segs, name], out);
+    } else if (handle.kind === 'file') {
+      const f = await handle.getFile();
+      out.push({ segments: segs, name, bytes: new Uint8Array(await f.arrayBuffer()) });
+    }
+  }
+}
+
+function ingestBulkEntriesWeb(ws: WebWorkspaceState, entries: RawVaultEntry[], sourceLabel: string): BulkImportReport {
+  let foldersCreated = 0;
+  let notesImported = 0;
+  let attachmentsImported = 0;
+  const attStore = loadAttachmentStore();
+  const assetLookup = new Map<string, { att: NoteAttachment; id: string }>();
+
+  const ensureFolderChain = (segs: string[]): string | null => {
+    let parentId: string | null = null;
+    for (const seg of segs) {
+      const clean = stripNotionHexSuffix(seg).trim();
+      if (!clean) continue;
+      const existing = ws.folders.find((f) => (f.parent_id ?? null) === parentId && f.name.toLowerCase() === clean.toLowerCase());
+      if (existing) {
+        parentId = existing.id;
+      } else {
+        const nf: NoteFolder = {
+          id: genId('fld'),
+          name: clean,
+          parent_id: parentId,
+          icon: '📁',
+          color: '#ef4444',
+          created_at: nowIso(),
+        };
+        ws.folders.push(nf);
+        parentId = nf.id;
+        foldersCreated++;
+      }
+    }
+    return parentId;
+  };
+
+  for (const e of entries) {
+    const ext = e.name.split('.').pop()?.toLowerCase() ?? '';
+    const mime =
+      ext === 'png' ? 'image/png' :
+      ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' :
+      ext === 'webp' ? 'image/webp' :
+      ext === 'gif' ? 'image/gif' :
+      ext === 'pdf' ? 'application/pdf' : null;
+    if (!mime) continue;
+    const attId = genId('att');
+    const dataUrl = `data:${mime};base64,${bytesToB64(e.bytes)}`;
+    attStore[attId] = dataUrl;
+    const att: NoteAttachment = {
+      id: attId,
+      name: e.name,
+      kind: ext === 'pdf' ? 'pdf' : 'image',
+      mime,
+      rel_path: dataUrl,
+      size_bytes: e.bytes.length,
+      ocr_text: '',
+      sketch_strokes_json: null,
+      created_at: nowIso(),
+    };
+    const key = e.segments.length ? `${e.segments.join('/')}/${e.name}` : e.name;
+    assetLookup.set(key, { att, id: attId });
+    attachmentsImported++;
+  }
+  saveAttachmentStore(attStore);
+
+  const dec = new TextDecoder('utf-8');
+  for (const e of entries) {
+    const ext = e.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!['md', 'markdown', 'txt', 'html', 'htm'].includes(ext)) continue;
+    const raw = dec.decode(e.bytes);
+    const stem = stripNotionHexSuffix(e.name.replace(/\.[^.]+$/, '') || 'Note');
+    const parsed = parseFrontmatterAndBody(raw);
+    let body = parsed.body;
+    if (parsed.tags.length > 0) {
+      const missing = parsed.tags.filter((t) => !body.toLowerCase().includes(`#${t}`)).map((t) => `#${t}`);
+      if (missing.length > 0) body = `${missing.join(' ')}\n\n${body}`;
+    }
+    for (const [relKey, { id }] of assetLookup.entries()) {
+      const baseName = relKey.split('/').pop() || relKey;
+      const targetUrl = `note-asset://${id}`;
+      body = body.split(`![[${relKey}]]`).join(`![${baseName}](${targetUrl})`);
+      body = body.split(`![[${baseName}]]`).join(`![${baseName}](${targetUrl})`);
+      body = body.split(`(${relKey})`).join(`(${targetUrl})`);
+      body = body.split(`(./${relKey})`).join(`(${targetUrl})`);
+      body = body.split(`(${baseName})`).join(`(${targetUrl})`);
+    }
+    const title = parsed.title || body.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').slice(0, 80) || stem;
+    const folderId = ensureFolderChain(e.segments);
+    const noteAtIds = Array.from(assetLookup.values()).filter(({ id }) => body.includes(`note-asset://${id}`)).map(({ att }) => att);
+    const ts = nowIso();
+    const note = computeStats(
+      {
+        id: genId('note'),
+        title,
+        content: body,
+        tags: [],
+        aliases: parsed.aliases,
+        parent_id: null,
+        folder_id: folderId,
+        icon: null,
+        cover_url: null,
+        cover_offset: null,
+        comments: [],
+        is_pinned: false,
+        is_archived: false,
+        is_trashed: false,
+        is_read_only: false,
+        is_journal: false,
+        journal_date: null,
+        direction: 'auto',
+        view_mode: 'split',
+        is_locked: false,
+        word_goal: null,
+        created_at: ts,
+        updated_at: ts,
+        word_count: 0,
+        char_count: 0,
+        reading_minutes: 1,
+        todo_total: 0,
+        todo_done: 0,
+        attachments: noteAtIds,
+        link_previews: [],
+        snapshots: [],
+      },
+      ws.config.auto_extract_tags,
+    );
+    ws.notes.unshift(note);
+    notesImported++;
+  }
+  saveWorkspace(ws);
+  notifyWebUpdated();
+  return {
+    notes_imported: notesImported,
+    folders_created: foldersCreated,
+    attachments_imported: attachmentsImported,
+    source_label: sourceLabel,
+  };
 }
 
 function loadAttachmentStore(): Record<string, string> {
@@ -355,7 +591,9 @@ function makeSnapshot(ws: WebWorkspaceState): NotesWorkspaceSnapshot {
     tag_metas: ws.tag_metas,
     templates: ws.templates,
     config: ws.config,
-    data_dir: 'navigateur://localStorage/note-book',
+    data_dir: activeWebDirHandle ? `dossier-local://${activeWebDirHandle.name}` : 'navigateur://localStorage/note-book',
+    external_md_mode: Boolean(activeWebDirHandle),
+    recent_vaults: [],
     notion_databases: ws.notion_databases,
     synced_blocks: ws.synced_blocks,
     canvases: ws.canvases,
@@ -1045,6 +1283,174 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
         new Notification(String(args.title || 'Note-Book'), { body: String(args.body || '') });
       }
       return undefined as T;
+    }
+
+    case 'notes_open_vault_folder': {
+      const showPicker = (window as unknown as { showDirectoryPicker?: (opts?: unknown) => Promise<any> }).showDirectoryPicker;
+      if (!showPicker) {
+        throw 'Votre navigateur ne supporte pas showDirectoryPicker (utilisez Chrome/Edge ou l’app Desktop pour ouvrir un vrai dossier .md, ou utilisez « Importer un Dossier complet »).';
+      }
+      const dirHandle = await showPicker({ mode: 'readwrite' });
+      activeWebDirHandle = dirHandle;
+      webDiskPathMap.clear();
+      const entries: RawVaultEntry[] = [];
+      await scanWebDirHandle(dirHandle, dirHandle, [], entries);
+      ws.notes = [];
+      ws.folders = [];
+      const rep = ingestBulkEntriesWeb(ws, entries, dirHandle.name || 'dossier');
+      return {
+        vault_dir: `dossier-local://${dirHandle.name}`,
+        external_md_mode: true,
+        notes_count: ws.notes.length,
+        folders_count: ws.folders.length,
+        imported_from_disk: rep.notes_imported,
+      } satisfies VaultSwitchReport as T;
+    }
+
+    case 'notes_reset_default_vault': {
+      activeWebDirHandle = null;
+      webDiskPathMap.clear();
+      notifyWebUpdated();
+      return {
+        vault_dir: 'navigateur://localStorage/note-book',
+        external_md_mode: false,
+        notes_count: ws.notes.length,
+        folders_count: ws.folders.length,
+        imported_from_disk: 0,
+      } satisfies VaultSwitchReport as T;
+    }
+
+    case 'notes_reload_vault_from_disk': {
+      if (!activeWebDirHandle) return 0 as T;
+      const entries: RawVaultEntry[] = [];
+      await scanWebDirHandle(activeWebDirHandle, activeWebDirHandle, [], entries);
+      ws.notes = [];
+      ws.folders = [];
+      const rep = ingestBulkEntriesWeb(ws, entries, activeWebDirHandle.name || 'dossier');
+      return rep.notes_imported as T;
+    }
+
+    case 'notes_import_vault_bulk': {
+      const mode = String(args.mode || 'folder').toLowerCase();
+      const wrapper = typeof args.folder_name === 'string' && args.folder_name.trim() ? args.folder_name.trim() : null;
+      const picked = mode === 'zip' ? await pickBrowserZipEntries() : await pickBrowserDirectoryFiles();
+      const adjusted = wrapper
+        ? picked.entries.map((e) => ({
+            ...e,
+            segments: [wrapper, ...(e.segments.length > 1 ? e.segments.slice(1) : e.segments)],
+          }))
+        : picked.entries;
+      return ingestBulkEntriesWeb(ws, adjusted, picked.rootName) as T;
+    }
+
+    case 'notes_get_sync_config':
+      return loadWebSyncConfig() as T;
+
+    case 'notes_save_sync_config':
+      return saveWebSyncConfig((args.config ?? DEFAULT_WEB_SYNC_CONFIG) as VaultSyncConfig) as T;
+
+    case 'notes_sync_git_status': {
+      const cfg = loadWebSyncConfig();
+      return {
+        git_available: false,
+        is_repo: false,
+        repo_dir: 'navigateur://localStorage',
+        branch: cfg.git_branch || 'main',
+        remote_url: cfg.git_remote_url || '',
+        changed_files: 0,
+      } satisfies GitSyncStatus as T;
+    }
+
+    case 'notes_sync_git_run':
+      throw 'La synchronisation CLI Git nécessite la version Desktop Tauri (ou ouvrez un dossier local et lancez git).';
+
+    case 'notes_sync_webdav_push': {
+      const cfg = args.config ? saveWebSyncConfig(args.config as VaultSyncConfig) : loadWebSyncConfig();
+      const base = cfg.webdav_url.trim().replace(/\/+$/, '');
+      if (!base) throw 'Configurez une URL WebDAV valide.';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' };
+      if (cfg.webdav_username.trim()) {
+        headers.Authorization = `Basic ${btoa(`${cfg.webdav_username.trim()}:${cfg.webdav_password}`)}`;
+      }
+      const res = await fetch(`${base}/notebook_vault.json`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify(ws, null, 2),
+      });
+      if (!res.ok) throw `WebDAV Push refusé (${res.status} ${res.statusText})`;
+      const ts = nowIso();
+      const msg = 'WebDAV Push navigateur réussi (notebook_vault.json)';
+      saveWebSyncConfig({ ...cfg, last_sync_at: ts, last_sync_status: msg });
+      return { ok: true, provider: 'webdav', message: msg, details: base, synced_at: ts } satisfies SyncOperationResult as T;
+    }
+
+    case 'notes_sync_webdav_pull': {
+      const cfg = args.config ? saveWebSyncConfig(args.config as VaultSyncConfig) : loadWebSyncConfig();
+      const base = cfg.webdav_url.trim().replace(/\/+$/, '');
+      if (!base) throw 'Configurez une URL WebDAV valide.';
+      const headers: Record<string, string> = {};
+      if (cfg.webdav_username.trim()) {
+        headers.Authorization = `Basic ${btoa(`${cfg.webdav_username.trim()}:${cfg.webdav_password}`)}`;
+      }
+      const res = await fetch(`${base}/notebook_vault.json`, { method: 'GET', headers });
+      if (!res.ok) throw `WebDAV Pull impossible (${res.status} ${res.statusText})`;
+      const remote = (await res.json()) as Partial<WebWorkspaceState>;
+      let added = 0;
+      let updated = 0;
+      for (const rn of remote.notes ?? []) {
+        const localIdx = ws.notes.findIndex((ln) => ln.id === rn.id);
+        if (localIdx >= 0) {
+          if (rn.updated_at > ws.notes[localIdx].updated_at) {
+            ws.notes[localIdx] = computeStats(rn, ws.config.auto_extract_tags);
+            updated++;
+          }
+        } else {
+          ws.notes.push(computeStats(rn, ws.config.auto_extract_tags));
+          added++;
+        }
+      }
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      const ts = nowIso();
+      const msg = `WebDAV Pull OK (${added} ajoutée(s), ${updated} mise(s) à jour)`;
+      saveWebSyncConfig({ ...cfg, last_sync_at: ts, last_sync_status: msg });
+      return { ok: true, provider: 'webdav', message: msg, details: base, synced_at: ts } satisfies SyncOperationResult as T;
+    }
+
+    case 'notes_publish_github_gist': {
+      const cfg = loadWebSyncConfig();
+      const token = String(args.token || cfg.github_token || '').trim();
+      if (!token) throw 'Renseignez un GitHub Personal Access Token (portée `gist`).';
+      const targetNotes = args.note_id
+        ? ws.notes.filter((n) => n.id === args.note_id)
+        : ws.notes.filter((n) => !n.is_trashed && !n.is_locked).slice(0, 40);
+      if (targetNotes.length === 0) throw 'Aucune note disponible à publier.';
+      const files: Record<string, { content: string }> = {};
+      for (const n of targetNotes) {
+        files[`${sanitizeFsName(n.title)}.md`] = { content: n.content };
+      }
+      const res = await fetch('https://api.github.com/gists', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          description: String(args.description || `Note-Book (${targetNotes.length} note(s))`),
+          public: Boolean(args.is_public ?? cfg.gist_public),
+          files,
+        }),
+      });
+      if (!res.ok) throw `GitHub Gist HTTP ${res.status}`;
+      const json = (await res.json()) as { id: string; html_url: string };
+      saveWebSyncConfig({ ...cfg, github_token: token, last_sync_at: nowIso(), last_sync_status: `Gist : ${json.html_url}` });
+      return {
+        id: json.id,
+        html_url: json.html_url,
+        files_count: targetNotes.length,
+        is_public: Boolean(args.is_public ?? cfg.gist_public),
+      } satisfies GistPublishResult as T;
     }
 
     case 'list_snippets':

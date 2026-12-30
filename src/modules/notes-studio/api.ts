@@ -2,9 +2,11 @@ import { invokeCmd, listenEvent, type TauriCommandName } from '@api/client';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import type { Snippet, SnippetFormField, TextExpanderConfig } from '../../types';
 import type {
-  BacklinkHit, CreateNoteInput, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded, NotesOcrResult,
+  BacklinkHit, BulkImportReport, CreateNoteInput, GistPublishResult, GitSyncStatus,
+  NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded, NotesOcrResult,
   NotesSearchQuery, NotesStudioConfig, NotesUnlockResult, NotesWorkspaceSnapshot,
-  PageMetaInput, SaveNoteInput, SyncedBlockRecord, TagMeta,
+  PageMetaInput, SaveNoteInput, SyncedBlockRecord, SyncOperationResult, TagMeta,
+  VaultSwitchReport, VaultSyncConfig,
 } from './types';
 
 export type NotesStudioCommand =
@@ -29,16 +31,22 @@ export type NotesStudioCommand =
   | 'notes_fetch_link_preview'
   | 'notes_get_backlinks'
   | 'notes_get_or_create_journal_today'
+  | 'notes_get_sync_config'
   | 'notes_get_workspace'
   | 'notes_import_file'
+  | 'notes_import_vault_bulk'
   | 'notes_lock'
   | 'notes_merge'
   | 'notes_move_notes_to_folder'
   | 'notes_open_detached_window'
+  | 'notes_open_vault_folder'
+  | 'notes_publish_github_gist'
   | 'notes_read_attachment_data_url'
+  | 'notes_reload_vault_from_disk'
   | 'notes_remove_attachment'
   | 'notes_rename_folder'
   | 'notes_rename_tag'
+  | 'notes_reset_default_vault'
   | 'notes_restore_revision'
   | 'notes_run_attachment_ocr'
   | 'notes_save'
@@ -48,6 +56,7 @@ export type NotesStudioCommand =
   | 'notes_save_locked'
   | 'notes_save_notion_databases'
   | 'notes_save_snapshot'
+  | 'notes_save_sync_config'
   | 'notes_save_synced_block'
   | 'notes_save_template'
   | 'notes_scan_wia_attachment'
@@ -57,6 +66,10 @@ export type NotesStudioCommand =
   | 'notes_set_page_meta'
   | 'notes_set_tag_meta'
   | 'notes_set_word_goal'
+  | 'notes_sync_git_run'
+  | 'notes_sync_git_status'
+  | 'notes_sync_webdav_pull'
+  | 'notes_sync_webdav_push'
   | 'notes_toggle_task_line'
   | 'notes_unlock'
   | 'notes_update_attachment_image'
@@ -146,6 +159,40 @@ export const notesApi = {
   saveSyncedBlock: (id: string, title: string, content: string) => notesCall<SyncedBlockRecord>('notes_save_synced_block', { id, title, content }),
   saveCanvases: (canvases: unknown) => notesCall<void>('notes_save_canvases', { canvases }),
   sendDesktopNotification: (title: string, body: string) => notesCall<void>('notes_send_desktop_notification', { title, body }),
+  openVaultFolder: (folderPath?: string | null) =>
+    notesCall<VaultSwitchReport>('notes_open_vault_folder', { folder_path: folderPath ?? null }),
+  resetDefaultVault: () => notesCall<VaultSwitchReport>('notes_reset_default_vault'),
+  reloadVaultFromDisk: () => notesCall<number>('notes_reload_vault_from_disk'),
+  importVaultBulk: (mode: 'folder' | 'zip', path?: string | null, folderName?: string | null) =>
+    notesCall<BulkImportReport>('notes_import_vault_bulk', {
+      mode,
+      path: path ?? null,
+      folder_name: folderName ?? null,
+    }),
+  getSyncConfig: () => notesCall<VaultSyncConfig>('notes_get_sync_config'),
+  saveSyncConfig: (config: VaultSyncConfig) => notesCall<VaultSyncConfig>('notes_save_sync_config', { config }),
+  syncGitStatus: () => notesCall<GitSyncStatus>('notes_sync_git_status'),
+  syncGitRun: (commitMessage?: string | null, config?: VaultSyncConfig | null) =>
+    notesCall<SyncOperationResult>('notes_sync_git_run', {
+      commit_message: commitMessage ?? null,
+      config: config ?? null,
+    }),
+  syncWebdavPush: (config?: VaultSyncConfig | null) =>
+    notesCall<SyncOperationResult>('notes_sync_webdav_push', { config: config ?? null }),
+  syncWebdavPull: (config?: VaultSyncConfig | null) =>
+    notesCall<SyncOperationResult>('notes_sync_webdav_pull', { config: config ?? null }),
+  publishGithubGist: (args: {
+    noteId?: string | null;
+    description?: string | null;
+    isPublic?: boolean | null;
+    token?: string | null;
+  }) =>
+    notesCall<GistPublishResult>('notes_publish_github_gist', {
+      note_id: args.noteId ?? null,
+      description: args.description ?? null,
+      is_public: args.isPublic ?? null,
+      token: args.token ?? null,
+    }),
   whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),
   whisperDownloadEngine: () => notesCall<unknown>('whisper_download_engine'),
   whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { modelId }),

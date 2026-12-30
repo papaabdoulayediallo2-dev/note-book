@@ -62,6 +62,10 @@ import {
   isValidAppTheme,
   notesThemeToAppTheme,
 } from '../../../shared/utils/appTheme.ts';
+import {
+  parseFrontmatterAndBody,
+  stripNotionHexSuffix,
+} from '../../../api/webVaultHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1002,5 +1006,38 @@ test('Notion Relational DBs, Formulas, Rollups, Bidirectional Relations, Embeds,
   assert.ok(listColSrc.includes('onCreateFolder') && listColSrc.includes('onMoveNotesToFolder'));
   assert.ok(sidebarSrc.includes('Dossiers (') && sidebarSrc.includes('renderFolderTree'));
   assert.ok(studioViewSrc.includes('NotesListColumn') && studioViewSrc.includes('handleMoveNotesToFolder'));
+});
+
+test('External .md folder vault, Notion/Obsidian frontmatter & bulk import + Git/WebDAV/Gist sync commands are wired', () => {
+  assert.equal(
+    stripNotionHexSuffix('Architecture API a1b2c3d4e5f678901234567890abcdef'),
+    'Architecture API',
+  );
+  assert.equal(stripNotionHexSuffix('Note normale'), 'Note normale');
+
+  const parsed = parseFrontmatterAndBody(
+    '---\ntitle: "Cours Oracle"\ntags: [sql/oracle, #bdd]\naliases:\n  - SQLPro\n---\n\nContenu principal',
+  );
+  assert.equal(parsed.title, 'Cours Oracle');
+  assert.deepEqual(parsed.tags, ['sql/oracle', 'bdd']);
+  assert.deepEqual(parsed.aliases, ['SQLPro']);
+  assert.equal(parsed.body, 'Contenu principal');
+
+  const webStoreSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/api/webStore.ts'), 'utf8');
+  for (const cmd of [
+    'notes_open_vault_folder',
+    'notes_reset_default_vault',
+    'notes_reload_vault_from_disk',
+    'notes_import_vault_bulk',
+    'notes_get_sync_config',
+    'notes_save_sync_config',
+    'notes_sync_git_status',
+    'notes_sync_git_run',
+    'notes_sync_webdav_push',
+    'notes_sync_webdav_pull',
+    'notes_publish_github_gist',
+  ]) {
+    assert.ok(webStoreSrc.includes(`case '${cmd}'`), `Missing web fallback for ${cmd}`);
+  }
 });
 

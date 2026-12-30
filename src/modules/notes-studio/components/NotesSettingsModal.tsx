@@ -13,6 +13,7 @@ import {
 interface NotesSettingsModalProps {
   config: NotesStudioConfig;
   onSave: (cfg: NotesStudioConfig) => Promise<void>;
+  onOpenVaultSync?: () => void;
   onOpenMaintenance?: () => void;
   onClose: () => void;
 }
@@ -20,6 +21,7 @@ interface NotesSettingsModalProps {
 export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
   config,
   onSave,
+  onOpenVaultSync,
   onOpenMaintenance,
   onClose,
 }) => {
@@ -267,6 +269,26 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
               <span>Miroir fichiers .md individuel (Sync Git / Syncthing / WebDAV)</span>
             </label>
           </div>
+
+          {onOpenVaultSync && (
+            <div className="flex items-center justify-between p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div>
+                <div className="font-semibold" style={{ color: theme.heading }}>Dossier local .md, Import ZIP &amp; Sync (Git / WebDAV / Gist)</div>
+                <div className="text-[11px] opacity-70">Ouvrir un vrai dossier .md, importer Obsidian/Notion ou synchroniser</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenVaultSync();
+                }}
+                className="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer hover:opacity-85 shrink-0"
+                style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
+              >
+                Ouvrir Coffre &amp; Sync
+              </button>
+            </div>
+          )}
 
           {onOpenMaintenance && (
             <div className="flex items-center justify-between p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>
