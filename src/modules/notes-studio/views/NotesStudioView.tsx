@@ -195,6 +195,16 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   };
 
+  const resolveAttachmentOsPath = (relPath: string): string => {
+    const rawBase = (snapshot?.data_dir ?? '').replace(/[\\/]+$/, '');
+    const sep = rawBase.includes('/') && !rawBase.includes('\\') ? '/' : '\\';
+    const assetsRoot = snapshot?.external_md_mode
+      ? `${rawBase}${sep}.notebook${sep}assets`
+      : `${rawBase}${sep}assets`;
+    const cleanRel = relPath.replace(/[\\/]+/g, sep).replace(/^[\\/]+/, '');
+    return `${assetsRoot}${sep}${cleanRel}`;
+  };
+
   const refreshWorkspace = useCallback(async () => {
     const snap = await notesApi.getWorkspace();
     setSnapshot(snap);
@@ -1853,9 +1863,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                       }
                     }}
                     onOpenAttachmentOs={(att) => {
-                      const base = snapshot.data_dir.replace(/[\\/]+$/, '');
-                      const fullPath = `${base}\\assets\\${att.rel_path.replace(/\//g, '\\')}`;
-                      notesApi.openFileInOs(fullPath).catch((e) => notify(String(e)));
+                      notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
                     }}
                     onRemoveAttachment={async (att) => {
                       try {
@@ -1936,9 +1944,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                       }
                     }}
                     onOpenAttachmentOs={(att) => {
-                      const base = snapshot.data_dir.replace(/[\\/]+$/, '');
-                      const fullPath = `${base}\\assets\\${att.rel_path.replace(/\//g, '\\')}`;
-                      notesApi.openFileInOs(fullPath).catch((e) => notify(String(e)));
+                      notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
                     }}
                     onRemoveAttachment={async (att) => {
                       try {
@@ -2062,9 +2068,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                           }
                         }}
                         onOpenAttachmentOs={(att) => {
-                          const base = snapshot.data_dir.replace(/[\\/]+$/, '');
-                          const fullPath = `${base}\\assets\\${att.rel_path.replace(/\//g, '\\')}`;
-                          notesApi.openFileInOs(fullPath).catch((e) => notify(String(e)));
+                          notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
                         }}
                         onRunOcr={async (att) => {
                           try {

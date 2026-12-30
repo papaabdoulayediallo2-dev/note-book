@@ -1387,7 +1387,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                   setSlashIndex((p) => (p - 1 + slashItems.length) % slashItems.length);
                   return;
                 }
-                if (e.key === 'Enter' && !e.ctrlKey && !e.shiftKey) {
+                if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
                   e.preventDefault();
                   applyWysiwygSlash(slashItems[Math.min(slashIndex, slashItems.length - 1)]);
                   return;

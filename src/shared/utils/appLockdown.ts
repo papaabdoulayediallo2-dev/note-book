@@ -80,7 +80,7 @@ export function installAppLockdown(): () => void {
   };
 
   const handleWheel = (e: WheelEvent) => {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
   };
 

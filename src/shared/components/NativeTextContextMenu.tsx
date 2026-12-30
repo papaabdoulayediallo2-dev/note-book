@@ -32,6 +32,9 @@ type SavedSelection =
   | { kind: 'range'; el: HTMLElement; range: Range }
   | { kind: 'readonly'; el: HTMLElement | null };
 
+const IS_MAC = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
+const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl+';
+
 const NON_TEXT_INPUT_TYPES = new Set([
   'checkbox',
   'radio',
@@ -328,13 +331,13 @@ export const NativeTextContextMenu: React.FC = () => {
             <span className="flex items-center gap-2">
               <Undo2 className="w-3.5 h-3.5 opacity-75" /> Annuler
             </span>
-            <span className="text-[10px] font-mono opacity-55">Ctrl+Z</span>
+            <span className="text-[10px] font-mono opacity-55">{MOD_KEY}Z</span>
           </button>
           <button type="button" onClick={() => handleUndoRedo('redo')} className={itemCls}>
             <span className="flex items-center gap-2">
               <Redo2 className="w-3.5 h-3.5 opacity-75" /> Rétablir
             </span>
-            <span className="text-[10px] font-mono opacity-55">Ctrl+Y</span>
+            <span className="text-[10px] font-mono opacity-55">{IS_MAC ? '⌘⇧Z' : 'Ctrl+Y'}</span>
           </button>
           <div className="my-1 border-t" style={{ borderColor: 'var(--border-color)' }} />
         </>
@@ -350,7 +353,7 @@ export const NativeTextContextMenu: React.FC = () => {
           <span className="flex items-center gap-2">
             <Scissors className="w-3.5 h-3.5 opacity-75" /> Couper
           </span>
-          <span className="text-[10px] font-mono opacity-55">Ctrl+X</span>
+          <span className="text-[10px] font-mono opacity-55">{MOD_KEY}X</span>
         </button>
       )}
 
@@ -363,7 +366,7 @@ export const NativeTextContextMenu: React.FC = () => {
         <span className="flex items-center gap-2">
           <Copy className="w-3.5 h-3.5 opacity-75" /> Copier
         </span>
-        <span className="text-[10px] font-mono opacity-55">Ctrl+C</span>
+        <span className="text-[10px] font-mono opacity-55">{MOD_KEY}C</span>
       </button>
 
       {menu.isEditable && (
@@ -372,13 +375,13 @@ export const NativeTextContextMenu: React.FC = () => {
             <span className="flex items-center gap-2">
               <Clipboard className="w-3.5 h-3.5 opacity-75" /> Coller
             </span>
-            <span className="text-[10px] font-mono opacity-55">Ctrl+V</span>
+            <span className="text-[10px] font-mono opacity-55">{MOD_KEY}V</span>
           </button>
           <button type="button" onClick={handlePaste} className={itemCls}>
             <span className="flex items-center gap-2">
               <ClipboardType className="w-3.5 h-3.5 opacity-75" /> Coller en texte brut
             </span>
-            <span className="text-[10px] font-mono opacity-55">Ctrl+Maj+V</span>
+            <span className="text-[10px] font-mono opacity-55">{IS_MAC ? '⌘⇧V' : 'Ctrl+Maj+V'}</span>
           </button>
           <button
             type="button"
@@ -399,7 +402,7 @@ export const NativeTextContextMenu: React.FC = () => {
         <span className="flex items-center gap-2">
           <TextSelect className="w-3.5 h-3.5 opacity-75" /> Tout sélectionner
         </span>
-        <span className="text-[10px] font-mono opacity-55">Ctrl+A</span>
+        <span className="text-[10px] font-mono opacity-55">{MOD_KEY}A</span>
       </button>
 
       {menu.notesEditorKind && (
