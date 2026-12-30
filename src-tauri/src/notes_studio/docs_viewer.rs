@@ -2243,7 +2243,10 @@ pub fn read_external_raw_b64(path: &Path) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String> {
+pub fn render_office_file_to_pdf_data_url(
+    path: &Path,
+    include_notes: Option<bool>,
+) -> Result<String, String> {
     if !path.is_file() {
         return Err("Fichier introuvable.".to_string());
     }
@@ -2267,7 +2270,12 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     canonical.to_string_lossy().hash(&mut hasher);
     mtime.hash(&mut hasher);
-    let key = format!("v2_{:x}", hasher.finish());
+    let notes_tag = match include_notes {
+        Some(true) => "n1",
+        Some(false) => "n0",
+        None => "auto",
+    };
+    let key = format!("v3_{notes_tag}_{:x}", hasher.finish());
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
     if !cached_pdf.is_file() {
@@ -2282,11 +2290,16 @@ pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String>
         let mut converted = false;
 
         // 1. On Windows, prefer official Microsoft PowerPoint / Word / Excel COM automation
-        //    (PowerPoint COM unhides all hidden slides and exports Notes Pages when slides contain notes)
+        //    (PowerPoint COM unhides all hidden slides and respects explicit/auto Notes Pages option)
         #[cfg(target_os = "windows")]
         {
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
+            let notes_mode_lit = match include_notes {
+                Some(true) => "1",
+                Some(false) => "0",
+                None => "-1",
+            };
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
                 format!(
                     r#"$ErrorActionPreference='Stop'
@@ -2300,7 +2313,7 @@ using System;
 using Microsoft.Office.Interop.PowerPoint;
 using Microsoft.Office.Core;
 public static class NbPptOfficialExporter {{
-  public static void Export(string src, string dst) {{
+  public static void Export(string src, string dst, int notesMode) {{
     var app = new Application();
     try {{ app.DisplayAlerts = PpAlertLevel.ppAlertsNone; }} catch {{}}
     bool hadOpen = false;
@@ -2311,22 +2324,25 @@ public static class NbPptOfficialExporter {{
       bool hasNotes = false;
       foreach (Slide s in p.Slides) {{
         try {{ s.SlideShowTransition.Hidden = MsoTriState.msoFalse; }} catch {{}}
-        try {{
-          if (s.HasNotesPage == MsoTriState.msoTrue) {{
-            foreach (Microsoft.Office.Interop.PowerPoint.Shape sh in s.NotesPage.Shapes) {{
-              try {{
-                if (sh.HasTextFrame == MsoTriState.msoTrue && sh.TextFrame.HasText == MsoTriState.msoTrue) {{
-                  if (sh.PlaceholderFormat.Type != PpPlaceholderType.ppPlaceholderSlideNumber && sh.TextFrame.TextRange.Text.Trim().Length > 0) {{
-                    hasNotes = true;
-                    break;
+        if (notesMode == -1 && !hasNotes) {{
+          try {{
+            if (s.HasNotesPage == MsoTriState.msoTrue) {{
+              foreach (Microsoft.Office.Interop.PowerPoint.Shape sh in s.NotesPage.Shapes) {{
+                try {{
+                  if (sh.HasTextFrame == MsoTriState.msoTrue && sh.TextFrame.HasText == MsoTriState.msoTrue) {{
+                    if (sh.PlaceholderFormat.Type != PpPlaceholderType.ppPlaceholderSlideNumber && sh.TextFrame.TextRange.Text.Trim().Length > 0) {{
+                      hasNotes = true;
+                      break;
+                    }}
                   }}
-                }}
-              }} catch {{}}
+                }} catch {{}}
+              }}
             }}
-          }}
-        }} catch {{}}
+          }} catch {{}}
+        }}
       }}
-      var outType = hasNotes ? PpPrintOutputType.ppPrintOutputNotesPages : PpPrintOutputType.ppPrintOutputSlides;
+      bool useNotesPages = (notesMode == 1) || (notesMode == -1 && hasNotes);
+      var outType = useNotesPages ? PpPrintOutputType.ppPrintOutputNotesPages : PpPrintOutputType.ppPrintOutputSlides;
       p.ExportAsFixedFormat(dst, PpFixedFormatType.ppFixedFormatTypePDF, PpFixedFormatIntent.ppFixedFormatIntentScreen, MsoTriState.msoFalse, PpPrintHandoutOrder.ppPrintHandoutVerticalFirst, outType, MsoTriState.msoTrue, null, PpPrintRangeType.ppPrintAll, "", false, false, true, true, false, Type.Missing);
       try {{ p.Saved = MsoTriState.msoTrue; }} catch {{}}
     }} finally {{
@@ -2336,7 +2352,7 @@ public static class NbPptOfficialExporter {{
   }}
 }}
 '@
-  [NbPptOfficialExporter]::Export($src, $dst)
+  [NbPptOfficialExporter]::Export($src, $dst, {notes_mode_lit})
 }} else {{
   $app = New-Object -ComObject PowerPoint.Application
   try {{ $app.DisplayAlerts = 1 }} catch {{}}

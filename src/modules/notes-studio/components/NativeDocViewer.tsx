@@ -80,7 +80,11 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [pdfMode, setPdfMode] = useState<'embed' | 'text'>('embed');
-  const [officePdfUrl, setOfficePdfUrl] = useState<string | null>(null);
+  const [pptIncludeNotes, setPptIncludeNotes] = useState<boolean>(true);
+  const [officePdfUrls, setOfficePdfUrls] = useState<{ slides: string | null; notes: string | null }>({
+    slides: null,
+    notes: null,
+  });
   const [renderingOfficePdf, setRenderingOfficePdf] = useState(false);
   const [rawBytes, setRawBytes] = useState<Uint8Array | null>(null);
   const pptxPreviewHostRef = useRef<HTMLDivElement | null>(null);
@@ -91,6 +95,31 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const [textDraft, setTextDraft] = useState('');
   const [savingText, setSavingText] = useState(false);
 
+  const officePdfUrl = doc?.kind === 'ppt'
+    ? (pptIncludeNotes ? officePdfUrls.notes : officePdfUrls.slides)
+    : (officePdfUrls.slides ?? officePdfUrls.notes);
+
+  const fetchOfficialOfficePdf = (targetPath: string, withNotes: boolean) => {
+    setRenderingOfficePdf(true);
+    notesApi
+      .renderOfficeToPdf(targetPath, withNotes)
+      .then((dataUrl) => {
+        const blob = base64PdfToBlobUrl(dataUrl);
+        if (blob) {
+          setOfficePdfUrls((prev) => {
+            const slot = withNotes ? 'notes' : 'slides';
+            const old = prev[slot];
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+            return { ...prev, [slot]: blob };
+          });
+        }
+      })
+      .catch(() => {
+        // Silently fall back to built-in OOXML engines if Office/LibreOffice isn't installed
+      })
+      .finally(() => setRenderingOfficePdf(false));
+  };
+
   const loadDoc = async () => {
     setLoading(true);
     setError(null);
@@ -98,14 +127,18 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     setSearchTerm('');
     setEditingText(false);
     setRawBytes(null);
-    setOfficePdfUrl((prev) => {
-      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-      return null;
+    setOfficePdfUrls((prev) => {
+      if (prev.slides && prev.slides.startsWith('blob:')) URL.revokeObjectURL(prev.slides);
+      if (prev.notes && prev.notes.startsWith('blob:')) URL.revokeObjectURL(prev.notes);
+      return { slides: null, notes: null };
     });
     try {
       const loaded = await notesApi.readExternalDoc(path);
       setDoc(loaded);
       setTextDraft(loaded.text_content ?? '');
+
+      const hasAnyNotes = Boolean(loaded.pptx_slides?.some((s) => Boolean(s.notes?.trim())));
+      setPptIncludeNotes(hasAnyNotes);
 
       const ext = loaded.ext.toLowerCase();
       if (ext === 'pptx' || ext === 'docx') {
@@ -119,27 +152,21 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
 
       // Always render with official PowerPoint / Word / LibreOffice PDF engine on Desktop
       if (!path.startsWith('web-') && (loaded.kind === 'ppt' || loaded.kind === 'word')) {
-        setRenderingOfficePdf(true);
-        notesApi
-          .renderOfficeToPdf(path)
-          .then((dataUrl) => {
-            const blob = base64PdfToBlobUrl(dataUrl);
-            if (blob) {
-              setOfficePdfUrl((prev) => {
-                if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-                return blob;
-              });
-            }
-          })
-          .catch(() => {
-            // Silently fall back to built-in OOXML engines if Office/LibreOffice isn't installed
-          })
-          .finally(() => setRenderingOfficePdf(false));
+        fetchOfficialOfficePdf(path, loaded.kind === 'ppt' ? hasAnyNotes : false);
       }
     } catch (e) {
       setError(String(e));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleTogglePptNotes = (withNotes: boolean) => {
+    setPptIncludeNotes(withNotes);
+    if (path.startsWith('web-')) return;
+    const cached = withNotes ? officePdfUrls.notes : officePdfUrls.slides;
+    if (!cached) {
+      fetchOfficialOfficePdf(path, withNotes);
     }
   };
 
@@ -334,6 +361,35 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 min-w-0">
+          {doc?.kind === 'ppt' && !path.startsWith('web-') && (
+            <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
+              <button
+                type="button"
+                onClick={() => handleTogglePptNotes(false)}
+                className="px-2 py-0.5 rounded cursor-pointer"
+                style={{
+                  background: !pptIncludeNotes ? theme.accentSoft : 'transparent',
+                  color: !pptIncludeNotes ? theme.accent : theme.muted,
+                }}
+                title="Afficher les diapositives pleines sans les notes"
+              >
+                Sans notes
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTogglePptNotes(true)}
+                className="px-2 py-0.5 rounded cursor-pointer"
+                style={{
+                  background: pptIncludeNotes ? theme.accentSoft : 'transparent',
+                  color: pptIncludeNotes ? theme.accent : theme.muted,
+                }}
+                title="Afficher chaque diapositive avec sa page de notes / exercices"
+              >
+                Avec notes
+              </button>
+            </div>
+          )}
+
           {doc?.kind === 'pdf' && (
             <div className="inline-flex rounded-lg border p-0.5 text-[10px]" style={{ borderColor: theme.border }}>
               <button

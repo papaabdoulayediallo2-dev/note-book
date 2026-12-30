@@ -219,8 +219,11 @@ export const notesApi = {
     notesCall<MountedFileItem[]>('notes_unmount_external_file', { path }),
   readExternalRawB64: (path: string) =>
     notesCall<string>('notes_read_external_raw_b64', { path }),
-  renderOfficeToPdf: (path: string) =>
-    notesCall<string>('notes_render_office_to_pdf', { path }),
+  renderOfficeToPdf: (path: string, includeNotes?: boolean | null) =>
+    notesCall<string>('notes_render_office_to_pdf', {
+      path,
+      include_notes: includeNotes ?? null,
+    }),
   whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),
   whisperDownloadEngine: () => notesCall<unknown>('whisper_download_engine'),
   whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { modelId }),

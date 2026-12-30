@@ -910,9 +910,15 @@ pub async fn notes_read_external_raw_b64(path: String) -> Result<String, String>
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn notes_render_office_to_pdf(path: String) -> Result<String, String> {
+pub async fn notes_render_office_to_pdf(
+    path: String,
+    include_notes: Option<bool>,
+) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        crate::notes_studio::docs_viewer::render_office_file_to_pdf_data_url(std::path::Path::new(&path))
+        crate::notes_studio::docs_viewer::render_office_file_to_pdf_data_url(
+            std::path::Path::new(&path),
+            include_notes,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
