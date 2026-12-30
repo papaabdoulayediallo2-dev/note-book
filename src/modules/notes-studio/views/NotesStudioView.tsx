@@ -70,7 +70,7 @@ import { NoteVoiceMemoModal } from '../components/NoteVoiceMemoModal';
 import { NoteWysiwygEditor } from '../components/NoteWysiwygEditor';
 import { NotesCommandPalette, type NotesQuickCommand } from '../components/NotesCommandPalette';
 import { NotesDatabaseModal } from '../components/NotesDatabaseModal';
-import { NotesListColumn, flattenFoldersTree } from '../components/NotesListColumn';
+import { flattenFoldersTree } from '../components/NotesListColumn';
 import { NotesSettingsModal } from '../components/NotesSettingsModal';
 import { NotesSidebar } from '../components/NotesSidebar';
 import { NotionBlockEditor } from '../components/NotionBlockEditor';
@@ -140,7 +140,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showSidebar, setShowSidebar] = useState(
     !isDetached || !initialNoteId || initialNoteId === 'main' || initialNoteId === 'active',
   );
-  const [showList, setShowList] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -171,7 +170,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [paneSplitLayout, setPaneSplitLayout] = useState<'single' | 'cols' | 'rows'>('single');
   const [focusedPane, setFocusedPane] = useState<1 | 2>(1);
   const [tabContextMenu, setTabContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
-  const [listLimit, setListLimit] = useState(80);
   const [vaultLockedOverlay, setVaultLockedOverlay] = useState(false);
   const [showDatabaseModal, setShowDatabaseModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
@@ -191,13 +189,11 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const workspaceAreaRef = useRef<HTMLDivElement | null>(null);
   const [layoutSizes, setLayoutSizes] = useState<{
     sidebarWidth: number;
-    listWidth: number;
     splitRatio: number;
     workspaceSplitRatio: number;
   }>(() => {
     const defaults = {
       sidebarWidth: 224,
-      listWidth: 248,
       splitRatio: 50,
       workspaceSplitRatio: 50,
     };
@@ -207,7 +203,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         const parsed = JSON.parse(raw) as Partial<typeof defaults>;
         return {
           sidebarWidth: Math.min(380, Math.max(170, Number(parsed.sidebarWidth) || 224)),
-          listWidth: Math.min(460, Math.max(185, Number(parsed.listWidth) || 248)),
           splitRatio: Math.min(78, Math.max(22, Number(parsed.splitRatio) || 50)),
           workspaceSplitRatio: Math.min(80, Math.max(20, Number(parsed.workspaceSplitRatio) || 50)),
         };
@@ -219,7 +214,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   });
   const dragOriginRef = useRef({
     sidebarWidth: 224,
-    listWidth: 248,
     splitRatio: 50,
     splitWidthPx: 800,
     workspaceSplitRatio: 50,
@@ -330,7 +324,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   useEffect(() => {
     activeFolderRef.current = activeFolderId;
     refreshFilteredList(searchQuery, section, activeTag, activeFolderId).catch(() => {});
-    setListLimit(80);
   }, [searchQuery, section, activeTag, activeFolderId, refreshFilteredList]);
 
   useEffect(() => {
@@ -1161,18 +1154,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             type="button"
             onClick={() => setShowSidebar((s) => !s)}
             className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
-            title="Afficher / masquer la barre des tags"
+            title="Afficher / masquer la barre latérale explorateur"
           >
             <PanelLeft className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowList((s) => !s)}
-            className="px-2 py-1 rounded-lg text-xs border hover:opacity-85 cursor-pointer"
-            style={{ borderColor: theme.border }}
-            title="Afficher / masquer la liste des notes"
-          >
-            Liste
           </button>
           <button
             type="button"
@@ -1683,6 +1667,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.sidebarWidth }}>
               <NotesSidebar
             notes={snapshot.notes}
+            visibleNotes={visibleNotes}
             folders={snapshot.folders ?? []}
             tagTree={tagTree}
             tagMetas={snapshot.tag_metas}
@@ -1775,81 +1760,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                   sidebarWidth: Math.round(Math.min(360, Math.max(160, dragOriginRef.current.sidebarWidth + dx))),
                 }))
               }
-              onReset={() => setLayoutSizes((prev) => ({ ...prev, sidebarWidth: 208 }))}
-            />
-          </>
-        )}
-
-        {/* Note Cards Column + Course Folders */}
-        {!zenMode && showList && (
-          <>
-            <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.listWidth }}>
-              <NotesListColumn
-            allNotes={snapshot.notes}
-            visibleNotes={visibleNotes}
-            folders={snapshot.folders ?? []}
-            section={section}
-            activeTag={activeTag}
-            activeFolderId={activeFolderId}
-            selectedId={selectedId}
-            searchQuery={searchQuery}
-            theme={theme}
-            listLimit={listLimit}
-            onIncreaseLimit={() => setListLimit((l) => l + 80)}
-            onSelectNote={(n) => {
-              void selectNote(n);
-            }}
-            onSelectFolder={(fid) => {
-              setActiveTag(null);
-              setSection('all');
-              setActiveFolderId(fid);
-            }}
-            onCreateNoteInFolder={handleCreateNoteInFolder}
-            onCreateFolder={handleCreateFolder}
-            onRenameFolder={handleRenameFolder}
-            onDeleteFolder={handleDeleteFolder}
-            onMoveNotesToFolder={handleMoveNotesToFolder}
-            onCreateSubpage={(parentId) => {
-              void handleCreateSubpageForNote(parentId);
-            }}
-            onTogglePinNote={handleTogglePinSpecificNote}
-            onDuplicateNote={handleDuplicateSpecificNote}
-            onExportNote={(n) => {
-              void handleExportSpecificNote(n);
-            }}
-            onToggleReadOnlyNote={handleToggleReadOnlySpecificNote}
-            onToggleArchiveNote={handleToggleArchiveSpecificNote}
-            onTrashNote={handleTrashSpecificNote}
-            onRestoreNote={handleRestoreSpecificNote}
-            onDeleteNotePermanently={handleDeleteSpecificNotePermanently}
-            onMergeNotes={async (ids) => {
-              try {
-                await flushPendingSave();
-                const merged = await notesApi.mergeNotes(ids, null);
-                await refreshWorkspace();
-                await refreshFilteredList(searchQuery, section, activeTag);
-                await selectNote(merged);
-                notify(`Notes fusionnées dans « ${merged.title} »`);
-              } catch (e) {
-                notify(String(e));
-              }
-            }}
-            onClose={() => setShowList(false)}
-          />
-            </div>
-            <PaneResizer
-              theme={theme}
-              title="Glisser pour redimensionner la liste des notes (double-clic = défaut)"
-              onDragStart={() => {
-                dragOriginRef.current.listWidth = layoutSizes.listWidth;
-              }}
-              onDragDelta={(dx) =>
-                setLayoutSizes((prev) => ({
-                  ...prev,
-                  listWidth: Math.round(Math.min(460, Math.max(185, dragOriginRef.current.listWidth + dx))),
-                }))
-              }
-              onReset={() => setLayoutSizes((prev) => ({ ...prev, listWidth: 248 }))}
+              onReset={() => setLayoutSizes((prev) => ({ ...prev, sidebarWidth: 224 }))}
             />
           </>
         )}

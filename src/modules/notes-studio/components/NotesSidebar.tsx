@@ -41,6 +41,7 @@ import { ItemContextMenu, type SidebarListContextTarget } from './ItemContextMen
 
 interface NotesSidebarProps {
   notes: NoteRecord[];
+  visibleNotes?: NoteRecord[];
   folders?: NoteFolder[];
   tagTree: TagTreeNode[];
   tagMetas: Record<string, TagMeta>;
@@ -105,6 +106,7 @@ const SPECIAL_FILTERS = [
 
 export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   notes,
+  visibleNotes,
   folders = [],
   tagTree,
   tagMetas,
@@ -783,6 +785,45 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Filtered Notes Results (Search / Tags / Corbeille / Archives / Tâches) */}
+        {(section !== 'all' || Boolean(activeTag) || Boolean(searchQuery.trim())) && visibleNotes && (
+          <div>
+            <div
+              className="px-2 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: theme.accent }}
+            >
+              <span className="truncate">
+                {searchQuery.trim()
+                  ? `Recherche (${visibleNotes.length})`
+                  : activeTag
+                    ? `#${activeTag} (${visibleNotes.length})`
+                    : `${section === 'trash' ? 'Corbeille' : section === 'archive' ? 'Archives' : section} (${visibleNotes.length})`}
+              </span>
+              {(activeTag || section !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectTag(null);
+                    onSelectSection('all');
+                  }}
+                  className="text-[10px] opacity-75 hover:opacity-100 cursor-pointer"
+                  style={{ color: theme.muted }}
+                  title="Revenir à toutes les notes"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            {visibleNotes.length === 0 ? (
+              <div className="px-2 text-[11px] opacity-60">Aucune note correspondante.</div>
+            ) : (
+              <div className="space-y-0.5 max-h-56 overflow-y-auto">
+                {visibleNotes.slice(0, 60).map((n) => renderNoteItemRow(n, 0))}
+              </div>
+            )}
           </div>
         )}
 

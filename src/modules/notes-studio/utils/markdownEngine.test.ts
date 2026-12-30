@@ -1005,7 +1005,7 @@ test('Notion Relational DBs, Formulas, Rollups, Bidirectional Relations, Embeds,
   );
   assert.ok(listColSrc.includes('onCreateFolder') && listColSrc.includes('onMoveNotesToFolder'));
   assert.ok(sidebarSrc.includes('Dossiers (') && sidebarSrc.includes('renderFolderTree'));
-  assert.ok(studioViewSrc.includes('NotesListColumn') && studioViewSrc.includes('handleMoveNotesToFolder'));
+  assert.ok(studioViewSrc.includes('handleCreateFolder') && studioViewSrc.includes('handleMoveNotesToFolder'));
 });
 
 test('External .md folder vault, Notion/Obsidian frontmatter & bulk import + Git/WebDAV/Gist sync commands are wired', () => {
@@ -1086,7 +1086,7 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
     path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'),
     'utf8',
   );
-  assert.ok(viewSrc.includes('const [showList, setShowList] = useState(false)'));
+  assert.ok(!viewSrc.includes('<NotesListColumn'), 'Middle NotesListColumn panel must remain removed');
   assert.ok(viewSrc.includes('NativeDocViewer') && viewSrc.includes('paneSplitLayout'));
   assert.ok(viewSrc.includes("'single'") && viewSrc.includes("'cols'") && viewSrc.includes("'rows'"));
 });
