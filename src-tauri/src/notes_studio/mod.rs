@@ -303,6 +303,8 @@ pub struct NotesStoreData {
     #[serde(default)]
     pub mounted_folders: Vec<MountedDocFolder>,
     #[serde(default)]
+    pub mounted_files: Vec<String>,
+    #[serde(default)]
     pub tag_metas: HashMap<String, TagMeta>,
     #[serde(default)]
     pub custom_templates: Vec<NoteTemplate>,

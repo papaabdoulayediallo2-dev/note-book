@@ -1050,6 +1050,9 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
     'notes_list_mounted_folders',
     'notes_mount_external_folder',
     'notes_unmount_external_folder',
+    'notes_list_mounted_files',
+    'notes_mount_external_files',
+    'notes_unmount_external_file',
     'notes_read_external_doc',
     'notes_save_external_text_file',
   ]) {

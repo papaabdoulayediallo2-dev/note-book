@@ -862,3 +862,40 @@ pub fn notes_save_external_text_file(path: String, content: String) -> Result<()
     std::fs::write(&path, content.as_bytes())
         .map_err(|e| format!("Enregistrement fichier impossible : {e}"))
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_list_mounted_files() -> Vec<crate::notes_studio::docs_viewer::MountedFileItem> {
+    global_store().list_mounted_files()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_mount_external_files(
+    app: AppHandle,
+    file_paths: Option<Vec<String>>,
+) -> Result<Vec<crate::notes_studio::docs_viewer::MountedFileItem>, String> {
+    tokio::task::spawn_blocking(move || {
+        let chosen: Vec<PathBuf> = if let Some(paths) = file_paths.filter(|v| !v.is_empty()) {
+            paths.into_iter().map(PathBuf::from).collect()
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Ajouter un ou plusieurs fichiers (PDF, Word, PowerPoint, Excel, Code...)")
+                .pick_files()
+                .ok_or_else(|| "Sélection de fichier annulée".to_string())?
+        };
+        let list = global_store().mount_external_files(&chosen)?;
+        emit_notes_updated(&app);
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_unmount_external_file(
+    app: AppHandle,
+    path: String,
+) -> Result<Vec<crate::notes_studio::docs_viewer::MountedFileItem>, String> {
+    let list = global_store().unmount_external_file(&path)?;
+    emit_notes_updated(&app);
+    Ok(list)
+}

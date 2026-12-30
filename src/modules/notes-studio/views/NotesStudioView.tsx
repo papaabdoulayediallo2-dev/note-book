@@ -164,6 +164,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [mountedFolders, setMountedFolders] = useState<MountedFolderTree[]>([]);
+  const [mountedFiles, setMountedFiles] = useState<MountedFileItem[]>([]);
   const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>([]);
   const [primaryTabId, setPrimaryTabId] = useState<string | null>(initialNoteId);
   const [secondaryTabId, setSecondaryTabId] = useState<string | null>(null);
@@ -257,12 +258,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   };
 
   const refreshWorkspace = useCallback(async () => {
-    const [snap, mounted] = await Promise.all([
+    const [snap, mounted, files] = await Promise.all([
       notesApi.getWorkspace(),
       notesApi.listMountedFolders().catch(() => [] as MountedFolderTree[]),
+      notesApi.listMountedFiles().catch(() => [] as MountedFileItem[]),
     ]);
     setSnapshot(snap);
     setMountedFolders(mounted);
+    setMountedFiles(files);
     return snap;
   }, []);
 
@@ -885,9 +888,41 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
   const handleRefreshMountedFolders = async () => {
     try {
-      const mounted = await notesApi.listMountedFolders();
+      const [mounted, files] = await Promise.all([
+        notesApi.listMountedFolders(),
+        notesApi.listMountedFiles(),
+      ]);
       setMountedFolders(mounted);
-      notify('Dossiers externes actualisés ✓');
+      setMountedFiles(files);
+      notify('Dossiers & fichiers externes actualisés ✓');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleMountExternalFiles = async () => {
+    try {
+      const prevSet = new Set(mountedFiles.map((f) => f.path.toLowerCase()));
+      const updated = await notesApi.mountExternalFiles();
+      if (!updated) return;
+      setMountedFiles(updated);
+      const newlyAdded = updated.find((f) => !prevSet.has(f.path.toLowerCase())) ?? updated[updated.length - 1];
+      if (newlyAdded) {
+        openExternalDoc(newlyAdded, false);
+        notify(`Fichier « ${newlyAdded.name} » ajouté et ouvert.`);
+      } else {
+        notify('Fichiers externes mis à jour ✓');
+      }
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleUnmountExternalFile = async (filePath: string) => {
+    try {
+      const updated = await notesApi.unmountExternalFile(filePath);
+      setMountedFiles(updated);
+      notify('Fichier retiré de l’explorateur.');
     } catch (e) {
       notify(String(e));
     }
@@ -1705,15 +1740,22 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onOpenVaultSync={() => setVaultSyncTab('vault')}
             externalMdMode={Boolean(snapshot.external_md_mode)}
             mountedFolders={mountedFolders}
+            mountedFiles={mountedFiles}
             activeDocPath={activeDocPath}
             onMountExternalFolder={() => {
               void handleMountExternalFolder();
+            }}
+            onMountExternalFiles={() => {
+              void handleMountExternalFiles();
             }}
             onRefreshMountedFolders={() => {
               void handleRefreshMountedFolders();
             }}
             onUnmountExternalFolder={(fid) => {
               void handleUnmountExternalFolder(fid);
+            }}
+            onUnmountExternalFile={(p) => {
+              void handleUnmountExternalFile(p);
             }}
             onOpenExternalDoc={(file, split) => {
               openExternalDoc(file, Boolean(split));

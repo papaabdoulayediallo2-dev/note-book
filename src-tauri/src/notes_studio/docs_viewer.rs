@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -104,6 +104,31 @@ fn should_skip_scan_name(name: &str) -> bool {
         || matches!(lc.as_str(), "node_modules" | "target" | "__pycache__" | ".git")
 }
 
+fn file_item_from_path(path: &Path) -> Option<MountedFileItem> {
+    if !path.is_file() {
+        return None;
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let kind = classify_external_ext(&ext).to_string();
+    let size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    Some(MountedFileItem {
+        name,
+        path: path.to_string_lossy().to_string(),
+        ext,
+        kind,
+        size_bytes,
+    })
+}
+
 fn scan_dir_tree(dir: &Path, depth: usize) -> MountedDirNode {
     let name = dir
         .file_name()
@@ -126,21 +151,8 @@ fn scan_dir_tree(dir: &Path, depth: usize) -> MountedDirNode {
             }
             if path.is_dir() {
                 dirs.push(scan_dir_tree(&path, depth + 1));
-            } else if path.is_file() {
-                let ext = path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                let kind = classify_external_ext(&ext).to_string();
-                let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                files.push(MountedFileItem {
-                    name: ename,
-                    path: path.to_string_lossy().to_string(),
-                    ext,
-                    kind,
-                    size_bytes,
-                });
+            } else if let Some(item) = file_item_from_path(&path) {
+                files.push(item);
             }
         }
     }
@@ -944,5 +956,55 @@ impl NotesStudioStore {
         guard.mounted_folders.retain(|f| f.id != folder_id);
         self.persist_locked(&guard)?;
         Ok(guard.mounted_folders.iter().map(build_mounted_tree).collect())
+    }
+
+    pub fn list_mounted_files(&self) -> Vec<MountedFileItem> {
+        let guard = self.state.read();
+        guard
+            .mounted_files
+            .iter()
+            .filter_map(|p| file_item_from_path(Path::new(p)))
+            .collect()
+    }
+
+    pub fn mount_external_files(&self, paths: &[PathBuf]) -> Result<Vec<MountedFileItem>, String> {
+        let mut guard = self.state.write();
+        let mut changed = false;
+        for p in paths {
+            if !p.is_file() {
+                continue;
+            }
+            let canonical = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+            let s = canonical.to_string_lossy().to_string();
+            if !guard
+                .mounted_files
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&s))
+            {
+                guard.mounted_files.push(s);
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist_locked(&guard)?;
+        }
+        Ok(guard
+            .mounted_files
+            .iter()
+            .filter_map(|p| file_item_from_path(Path::new(p)))
+            .collect())
+    }
+
+    pub fn unmount_external_file(&self, file_path: &str) -> Result<Vec<MountedFileItem>, String> {
+        let mut guard = self.state.write();
+        guard
+            .mounted_files
+            .retain(|p| !p.eq_ignore_ascii_case(file_path));
+        self.persist_locked(&guard)?;
+        Ok(guard
+            .mounted_files
+            .iter()
+            .filter_map(|p| file_item_from_path(Path::new(p)))
+            .collect())
     }
 }

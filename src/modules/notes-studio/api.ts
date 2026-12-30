@@ -3,7 +3,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import type { Snippet, SnippetFormField, TextExpanderConfig } from '../../types';
 import type {
   BacklinkHit, BulkImportReport, CreateNoteInput, ExternalDocContent, GistPublishResult,
-  GitSyncStatus, MountedFolderTree, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded,
+  GitSyncStatus, MountedFileItem, MountedFolderTree, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded,
   NotesOcrResult, NotesSearchQuery, NotesStudioConfig, NotesUnlockResult, NotesWorkspaceSnapshot,
   PageMetaInput, SaveNoteInput, SyncedBlockRecord, SyncOperationResult, TagMeta,
   VaultSwitchReport, VaultSyncConfig,
@@ -35,9 +35,11 @@ export type NotesStudioCommand =
   | 'notes_get_workspace'
   | 'notes_import_file'
   | 'notes_import_vault_bulk'
+  | 'notes_list_mounted_files'
   | 'notes_list_mounted_folders'
   | 'notes_lock'
   | 'notes_merge'
+  | 'notes_mount_external_files'
   | 'notes_mount_external_folder'
   | 'notes_move_notes_to_folder'
   | 'notes_open_detached_window'
@@ -76,6 +78,7 @@ export type NotesStudioCommand =
   | 'notes_sync_webdav_push'
   | 'notes_toggle_task_line'
   | 'notes_unlock'
+  | 'notes_unmount_external_file'
   | 'notes_unmount_external_folder'
   | 'notes_update_attachment_image'
   | 'open_file_in_os'
@@ -207,6 +210,11 @@ export const notesApi = {
     notesCall<ExternalDocContent>('notes_read_external_doc', { path }),
   saveExternalTextFile: (path: string, content: string) =>
     notesCall<void>('notes_save_external_text_file', { path, content }),
+  listMountedFiles: () => notesCall<MountedFileItem[]>('notes_list_mounted_files'),
+  mountExternalFiles: (filePaths?: string[] | null) =>
+    notesCall<MountedFileItem[]>('notes_mount_external_files', { file_paths: filePaths ?? null }),
+  unmountExternalFile: (path: string) =>
+    notesCall<MountedFileItem[]>('notes_unmount_external_file', { path }),
   whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),
   whisperDownloadEngine: () => notesCall<unknown>('whisper_download_engine'),
   whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { modelId }),

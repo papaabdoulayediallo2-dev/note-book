@@ -8,6 +8,7 @@ import type {
   GistPublishResult,
   GitSyncStatus,
   MountedDirNode,
+  MountedFileItem,
   MountedFolderTree,
   NoteAttachment,
   NoteFolder,
@@ -51,6 +52,30 @@ interface BrowserMountedEntry {
   filesByPath: Map<string, Uint8Array>;
 }
 const browserMountedFolders: BrowserMountedEntry[] = [];
+const browserMountedFiles: Array<{ item: MountedFileItem; bytes: Uint8Array }> = [];
+
+async function pickBrowserSingleOrMultiFiles(): Promise<Array<{ name: string; ext: string; bytes: Uint8Array }>> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.onchange = async () => {
+      const files = Array.from(input.files ?? []);
+      if (files.length === 0) {
+        reject('Sélection de fichier annulée.');
+        return;
+      }
+      const res: Array<{ name: string; ext: string; bytes: Uint8Array }> = [];
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        const ext = f.name.includes('.') ? f.name.split('.').pop()!.toLowerCase() : '';
+        res.push({ name: f.name, ext, bytes: new Uint8Array(buf) });
+      }
+      resolve(res);
+    };
+    input.click();
+  });
+}
 
 function buildMountedTreeFromEntries(id: string, rootName: string, entries: RawVaultEntry[]): BrowserMountedEntry {
   const basePath = `web-mounted://${id}`;
@@ -1706,18 +1731,27 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
 
     case 'notes_read_external_doc': {
       const targetPath = String(args.path || '');
+      const single = browserMountedFiles.find((f) => f.item.path === targetPath);
+      if (single) {
+        return (await decodeExternalDocWeb(targetPath, single.bytes)) as T;
+      }
       for (const m of browserMountedFolders) {
         const bytes = m.filesByPath.get(targetPath);
         if (bytes) {
           return (await decodeExternalDocWeb(targetPath, bytes)) as T;
         }
       }
-      throw 'Fichier introuvable dans les dossiers montés du navigateur.';
+      throw 'Fichier introuvable dans les dossiers/fichiers montés du navigateur.';
     }
 
     case 'notes_save_external_text_file': {
       const targetPath = String(args.path || '');
       const bytes = new TextEncoder().encode(String(args.content ?? ''));
+      const single = browserMountedFiles.find((f) => f.item.path === targetPath);
+      if (single) {
+        single.bytes = bytes;
+        return undefined as T;
+      }
       for (const m of browserMountedFolders) {
         if (m.filesByPath.has(targetPath)) {
           m.filesByPath.set(targetPath, bytes);
@@ -1725,6 +1759,36 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
         }
       }
       throw 'Fichier introuvable.';
+    }
+
+    case 'notes_list_mounted_files':
+      return browserMountedFiles.map((f) => f.item) as T;
+
+    case 'notes_mount_external_files': {
+      const picked = await pickBrowserSingleOrMultiFiles();
+      for (const pf of picked) {
+        const vPath = `web-file://${genId('wf')}/${pf.name}`;
+        browserMountedFiles.push({
+          item: {
+            name: pf.name,
+            path: vPath,
+            ext: pf.ext,
+            kind: classifyBrowserFileKind(pf.ext),
+            size_bytes: pf.bytes.length,
+          },
+          bytes: pf.bytes,
+        });
+      }
+      notifyWebUpdated();
+      return browserMountedFiles.map((f) => f.item) as T;
+    }
+
+    case 'notes_unmount_external_file': {
+      const targetPath = String(args.path || '');
+      const idx = browserMountedFiles.findIndex((f) => f.item.path === targetPath);
+      if (idx >= 0) browserMountedFiles.splice(idx, 1);
+      notifyWebUpdated();
+      return browserMountedFiles.map((f) => f.item) as T;
     }
 
     case 'open_file_in_os':

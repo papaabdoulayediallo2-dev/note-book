@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Columns,
   FileCode2,
+  FilePlus2,
   FileQuestion,
   FileSpreadsheet,
   FileText,
@@ -77,10 +78,13 @@ interface NotesSidebarProps {
   onOpenVaultSync?: () => void;
   externalMdMode?: boolean;
   mountedFolders?: MountedFolderTree[];
+  mountedFiles?: MountedFileItem[];
   activeDocPath?: string | null;
   onMountExternalFolder?: () => void;
+  onMountExternalFiles?: () => void;
   onRefreshMountedFolders?: () => void;
   onUnmountExternalFolder?: (folderId: string) => void;
+  onUnmountExternalFile?: (path: string) => void;
   onOpenExternalDoc?: (file: MountedFileItem, openInSplit?: boolean) => void;
   onClose?: () => void;
 }
@@ -138,10 +142,13 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onOpenVaultSync,
   externalMdMode = false,
   mountedFolders = [],
+  mountedFiles = [],
   activeDocPath = null,
   onMountExternalFolder,
+  onMountExternalFiles,
   onRefreshMountedFolders,
   onUnmountExternalFolder,
+  onUnmountExternalFile,
   onOpenExternalDoc,
   onClose,
 }) => {
@@ -514,6 +521,58 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
     }
   };
 
+  const renderExternalFileRow = (f: MountedFileItem, paddingLeft: number, onRemove?: () => void): React.ReactNode => {
+    const isSelected = activeDocPath === f.path;
+    return (
+      <div
+        key={f.path}
+        className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer hover:bg-white/5"
+        style={{
+          paddingLeft: `${paddingLeft}px`,
+          background: isSelected ? theme.accentSoft : 'transparent',
+          color: isSelected ? theme.accent : theme.text,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => onOpenExternalDoc?.(f, false)}
+          className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+          title={`${f.name} — Cliquer pour ouvrir`}
+        >
+          {renderExternalFileIcon(f.kind)}
+          <span className="truncate">{f.name}</span>
+        </button>
+        {onOpenExternalDoc && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenExternalDoc(f, true);
+            }}
+            title="Ouvrir à côté en Split (VS Code)"
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+            style={{ color: theme.accent }}
+          >
+            <Columns className="w-3 h-3" />
+          </button>
+        )}
+        {onRemove && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove();
+            }}
+            title="Retirer ce fichier de l’explorateur"
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-rose-500/15 text-rose-400 cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const renderMountedDirNode = (node: MountedDirNode, depth = 0): React.ReactNode => {
     const key = `ext_${node.path}`;
     const isOpen = expanded[key] ?? depth === 0;
@@ -534,44 +593,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
         {isOpen && (
           <div>
             {node.dirs.map((d) => renderMountedDirNode(d, depth + 1))}
-            {node.files.map((f) => {
-              const isSelected = activeDocPath === f.path;
-              return (
-                <div
-                  key={f.path}
-                  className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer hover:bg-white/5"
-                  style={{
-                    paddingLeft: `${(depth > 0 ? 18 : 10) + depth * 11}px`,
-                    background: isSelected ? theme.accentSoft : 'transparent',
-                    color: isSelected ? theme.accent : theme.text,
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpenExternalDoc?.(f, false)}
-                    className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
-                    title={`${f.name} — Cliquer pour ouvrir`}
-                  >
-                    {renderExternalFileIcon(f.kind)}
-                    <span className="truncate">{f.name}</span>
-                  </button>
-                  {onOpenExternalDoc && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenExternalDoc(f, true);
-                      }}
-                      title="Ouvrir à côté en Split (VS Code)"
-                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
-                      style={{ color: theme.accent }}
-                    >
-                      <Columns className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {node.files.map((f) => renderExternalFileRow(f, (depth > 0 ? 18 : 10) + depth * 11))}
           </div>
         )}
       </div>
@@ -871,51 +893,89 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           </div>
         )}
 
-        {/* Dossiers externes (PDF, Word, PowerPoint, Excel, Code...) */}
-        {onMountExternalFolder && (
+        {/* Dossiers & fichiers externes (PDF, Word, PowerPoint, Excel, Code...) */}
+        {(onMountExternalFolder || onMountExternalFiles) && (
           <div>
             <div
               className="px-2 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider"
               style={{ color: theme.muted }}
             >
               <span className="inline-flex items-center gap-1 truncate">
-                <FileText className="w-3 h-3 shrink-0" /> Docs externes ({mountedFolders.length})
+                <FileText className="w-3 h-3 shrink-0" /> Docs externes ({mountedFolders.length + mountedFiles.length})
               </span>
               <div className="flex items-center gap-0.5 shrink-0">
-                {mountedFolders.length > 0 && onRefreshMountedFolders && (
+                {(mountedFolders.length > 0 || mountedFiles.length > 0) && onRefreshMountedFolders && (
                   <button
                     type="button"
                     onClick={onRefreshMountedFolders}
-                    title="Actualiser les dossiers externes"
+                    title="Actualiser les dossiers & fichiers externes"
                     className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
                     style={{ color: theme.muted }}
                   >
                     <RefreshCw className="w-3 h-3" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onMountExternalFolder}
-                  title="Monter un dossier externe (PDF, Word .docx, PowerPoint .pptx, Excel .xlsx)"
-                  className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
-                  style={{ color: theme.accent }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                {onMountExternalFiles && (
+                  <button
+                    type="button"
+                    onClick={onMountExternalFiles}
+                    title="Ajouter un ou plusieurs fichiers (PDF, Word .docx, PowerPoint .pptx, Excel .xlsx, Code)"
+                    className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                    style={{ color: theme.accent }}
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {onMountExternalFolder && (
+                  <button
+                    type="button"
+                    onClick={onMountExternalFolder}
+                    title="Ajouter un dossier externe (PDF, Word, PowerPoint, Excel...)"
+                    className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                    style={{ color: theme.accent }}
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
-            {mountedFolders.length === 0 ? (
-              <button
-                type="button"
-                onClick={onMountExternalFolder}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-dashed text-[11px] text-left cursor-pointer hover:bg-white/5 opacity-75 hover:opacity-100"
-                style={{ borderColor: theme.border, color: theme.muted }}
-              >
-                + Ajouter un dossier (PDF, Word, PPT, Excel)
-              </button>
+            {mountedFolders.length === 0 && mountedFiles.length === 0 ? (
+              <div className="space-y-1">
+                {onMountExternalFiles && (
+                  <button
+                    type="button"
+                    onClick={onMountExternalFiles}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-dashed text-[11px] text-left cursor-pointer hover:bg-white/5 opacity-80 hover:opacity-100"
+                    style={{ borderColor: theme.border, color: theme.muted }}
+                  >
+                    + Ajouter un fichier (PDF, Word, PPT, Excel)
+                  </button>
+                )}
+                {onMountExternalFolder && (
+                  <button
+                    type="button"
+                    onClick={onMountExternalFolder}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-dashed text-[11px] text-left cursor-pointer hover:bg-white/5 opacity-75 hover:opacity-100"
+                    style={{ borderColor: theme.border, color: theme.muted }}
+                  >
+                    + Ajouter un dossier complet
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="space-y-1">
+                {mountedFiles.length > 0 && (
+                  <div className="space-y-0.5">
+                    {mountedFiles.map((f) =>
+                      renderExternalFileRow(
+                        f,
+                        8,
+                        onUnmountExternalFile ? () => onUnmountExternalFile(f.path) : undefined,
+                      ),
+                    )}
+                  </div>
+                )}
                 {mountedFolders.map((mf) => {
                   const key = `ext_root_${mf.id}`;
                   const isOpen = expanded[key] ?? true;
