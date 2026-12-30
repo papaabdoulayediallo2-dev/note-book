@@ -260,12 +260,45 @@ export type DocxBlock =
   | { block_type: 'table'; rows: string[][] }
   | { block_type: 'image'; name: string; data_url: string };
 
+export interface PptSlideRun {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  font_size_pt?: number | null;
+  color?: string | null;
+}
+
+export interface PptSlideParagraph {
+  runs: PptSlideRun[];
+  align: string;
+  bullet: boolean;
+  level: number;
+}
+
+export interface PptSlideElement {
+  kind: 'text' | 'image' | 'table' | 'shape' | string;
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+  fill?: string | null;
+  stroke?: string | null;
+  text_paragraphs: PptSlideParagraph[];
+  image_url?: string | null;
+  table_rows?: string[][] | null;
+  valign?: string | null;
+}
+
 export interface PptxSlideData {
   index: number;
   title: string;
   paragraphs: string[];
   notes: string;
   images: string[];
+  aspect_ratio?: number | null;
+  bg_css?: string | null;
+  elements?: PptSlideElement[];
 }
 
 export interface SheetData {

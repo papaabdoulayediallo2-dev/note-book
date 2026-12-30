@@ -1055,6 +1055,7 @@ test('VS Code multi-tab split workspace, folder file explorer & native PDF/Offic
     'notes_unmount_external_file',
     'notes_read_external_doc',
     'notes_save_external_text_file',
+    'notes_render_office_to_pdf',
   ]) {
     assert.ok(cmdsRs.includes(`fn ${cmd}(`), `Rust command missing: ${cmd}`);
     assert.ok(libRs.includes(cmd), `lib.rs handler registration missing: ${cmd}`);

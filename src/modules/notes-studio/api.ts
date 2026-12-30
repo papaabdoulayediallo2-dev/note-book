@@ -51,6 +51,7 @@ export type NotesStudioCommand =
   | 'notes_remove_attachment'
   | 'notes_rename_folder'
   | 'notes_rename_tag'
+  | 'notes_render_office_to_pdf'
   | 'notes_reset_default_vault'
   | 'notes_restore_revision'
   | 'notes_run_attachment_ocr'
@@ -215,6 +216,8 @@ export const notesApi = {
     notesCall<MountedFileItem[]>('notes_mount_external_files', { file_paths: filePaths ?? null }),
   unmountExternalFile: (path: string) =>
     notesCall<MountedFileItem[]>('notes_unmount_external_file', { path }),
+  renderOfficeToPdf: (path: string) =>
+    notesCall<string>('notes_render_office_to_pdf', { path }),
   whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),
   whisperDownloadEngine: () => notesCall<unknown>('whisper_download_engine'),
   whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { modelId }),

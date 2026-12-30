@@ -51,12 +51,51 @@ pub enum DocxBlock {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PptSlideRun {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub font_size_pt: Option<f32>,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PptSlideParagraph {
+    pub runs: Vec<PptSlideRun>,
+    pub align: String,
+    pub bullet: bool,
+    pub level: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PptSlideElement {
+    pub kind: String, // "text" | "image" | "table" | "shape"
+    pub x_pct: f32,
+    pub y_pct: f32,
+    pub w_pct: f32,
+    pub h_pct: f32,
+    pub fill: Option<String>,
+    pub stroke: Option<String>,
+    pub text_paragraphs: Vec<PptSlideParagraph>,
+    pub image_url: Option<String>,
+    pub table_rows: Option<Vec<Vec<String>>>,
+    pub valign: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PptxSlideData {
     pub index: usize,
     pub title: String,
     pub paragraphs: Vec<String>,
     pub notes: String,
     pub images: Vec<String>, // data URLs
+    #[serde(default)]
+    pub aspect_ratio: Option<f32>,
+    #[serde(default)]
+    pub bg_css: Option<String>,
+    #[serde(default)]
+    pub elements: Vec<PptSlideElement>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -820,6 +859,9 @@ fn parse_odp_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
             paragraphs,
             notes: notes_lines.join("\n"),
             images: slide_imgs,
+            aspect_ratio: Some(16.0 / 9.0),
+            bg_css: Some("#ffffff".to_string()),
+            elements: Vec::new(),
         });
     }
     Ok(slides)
@@ -1172,6 +1214,9 @@ fn parse_ppt_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
             paragraphs: vec!["Aucun texte extractible (présentation peut-être chiffrée ou composée uniquement d'objets vectoriels).".to_string()],
             notes: String::new(),
             images: Vec::new(),
+            aspect_ratio: Some(16.0 / 9.0),
+            bg_css: Some("#ffffff".to_string()),
+            elements: Vec::new(),
         }]);
     }
 
@@ -1194,6 +1239,9 @@ fn parse_ppt_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
                 paragraphs,
                 notes,
                 images: if idx == 0 { deck_images.clone() } else { Vec::new() },
+                aspect_ratio: Some(16.0 / 9.0),
+                bg_css: Some("#ffffff".to_string()),
+                elements: Vec::new(),
             }
         })
         .collect();
@@ -1205,6 +1253,9 @@ fn parse_ppt_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
             paragraphs: Vec::new(),
             notes: String::new(),
             images: deck_images,
+            aspect_ratio: Some(16.0 / 9.0),
+            bg_css: Some("#ffffff".to_string()),
+            elements: Vec::new(),
         });
     }
 
@@ -1372,9 +1423,347 @@ fn trailing_number(s: &str) -> usize {
     digits.parse::<usize>().unwrap_or(0)
 }
 
+fn parse_theme_colors(theme_xml: &str) -> HashMap<String, String> {
+    let mut map = HashMap::from([
+        ("dk1".to_string(), "#111827".to_string()),
+        ("lt1".to_string(), "#ffffff".to_string()),
+        ("dk2".to_string(), "#1f2937".to_string()),
+        ("lt2".to_string(), "#f3f4f6".to_string()),
+        ("accent1".to_string(), "#2563eb".to_string()),
+        ("accent2".to_string(), "#ea580c".to_string()),
+        ("accent3".to_string(), "#64748b".to_string()),
+        ("accent4".to_string(), "#eab308".to_string()),
+        ("accent5".to_string(), "#3b82f6".to_string()),
+        ("accent6".to_string(), "#16a34a".to_string()),
+        ("hlink".to_string(), "#2563eb".to_string()),
+    ]);
+    for key in [
+        "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink",
+    ] {
+        let pat = format!(r"(?s)<a:{key}\b[^>]*>(.*?)</a:{key}>");
+        if let Ok(re) = Regex::new(&pat)
+            && let Some(c) = re.captures(theme_xml).and_then(|c| c.get(1))
+        {
+            let chunk = c.as_str();
+            static HEX_RE: OnceLock<Regex> = OnceLock::new();
+            let hre = HEX_RE.get_or_init(|| Regex::new(r#"(?:val|lastClr)="([0-9A-Fa-f]{6})""#).expect("hex re"));
+            if let Some(hc) = hre.captures(chunk).and_then(|x| x.get(1)) {
+                map.insert(key.to_string(), format!("#{}", hc.as_str()));
+            }
+        }
+    }
+    if let Some(v) = map.get("dk1").cloned() {
+        map.insert("tx1".to_string(), v);
+    }
+    if let Some(v) = map.get("dk2").cloned() {
+        map.insert("tx2".to_string(), v);
+    }
+    if let Some(v) = map.get("lt1").cloned() {
+        map.insert("bg1".to_string(), v);
+    }
+    if let Some(v) = map.get("lt2").cloned() {
+        map.insert("bg2".to_string(), v);
+    }
+    map
+}
+
+fn adjust_hex_lum(hex: &str, lum_mod: Option<f32>, lum_off: Option<f32>) -> String {
+    let clean = hex.trim_start_matches('#');
+    if clean.len() != 6 || (lum_mod.is_none() && lum_off.is_none()) {
+        return hex.to_string();
+    }
+    let Ok(r) = u8::from_str_radix(&clean[0..2], 16) else { return hex.to_string(); };
+    let Ok(g) = u8::from_str_radix(&clean[2..4], 16) else { return hex.to_string(); };
+    let Ok(b) = u8::from_str_radix(&clean[4..6], 16) else { return hex.to_string(); };
+    let m = lum_mod.unwrap_or(1.0);
+    let o = lum_off.unwrap_or(0.0) * 255.0;
+    let adj = |v: u8| -> u8 { ((v as f32) * m + o).round().clamp(0.0, 255.0) as u8 };
+    format!("#{:02x}{:02x}{:02x}", adj(r), adj(g), adj(b))
+}
+
+fn is_hex_dark(hex: &str) -> bool {
+    let clean = hex.trim_start_matches('#');
+    if clean.len() != 6 {
+        return false;
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(255) as f32;
+    let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(255) as f32;
+    let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(255) as f32;
+    (0.299 * r + 0.587 * g + 0.114 * b) < 140.0
+}
+
+fn resolve_ppt_color(xml_chunk: &str, theme: &HashMap<String, String>) -> Option<String> {
+    if xml_chunk.contains("<a:noFill") {
+        return None;
+    }
+    static SRGB_RE: OnceLock<Regex> = OnceLock::new();
+    static SCHEME_RE: OnceLock<Regex> = OnceLock::new();
+    static LUM_MOD_RE: OnceLock<Regex> = OnceLock::new();
+    static LUM_OFF_RE: OnceLock<Regex> = OnceLock::new();
+
+    let srgb_re = SRGB_RE.get_or_init(|| Regex::new(r#"<a:srgbClr\b[^>]*val="([0-9A-Fa-f]{6})"[^>]*>"#).expect("srgb re"));
+    let scheme_re = SCHEME_RE.get_or_init(|| Regex::new(r#"<a:schemeClr\b[^>]*val="([a-zA-Z0-9_]+)"[^>]*>"#).expect("scheme re"));
+    let mod_re = LUM_MOD_RE.get_or_init(|| Regex::new(r#"<a:lumMod\s+val="(\d+)""#).expect("mod re"));
+    let off_re = LUM_OFF_RE.get_or_init(|| Regex::new(r#"<a:lumOff\s+val="(-?\d+)""#).expect("off re"));
+
+    let lum_mod = mod_re
+        .captures(xml_chunk)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<f32>().ok())
+        .map(|v| v / 100_000.0);
+    let lum_off = off_re
+        .captures(xml_chunk)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<f32>().ok())
+        .map(|v| v / 100_000.0);
+
+    if let Some(c) = srgb_re.captures(xml_chunk).and_then(|c| c.get(1)) {
+        return Some(adjust_hex_lum(&format!("#{}", c.as_str()), lum_mod, lum_off));
+    }
+    if let Some(c) = scheme_re.captures(xml_chunk).and_then(|c| c.get(1))
+        && let Some(base) = theme.get(c.as_str())
+    {
+        return Some(adjust_hex_lum(base, lum_mod, lum_off));
+    }
+    None
+}
+
+fn extract_ppt_bg_css(xml: &str, theme: &HashMap<String, String>) -> Option<String> {
+    static BG_RE: OnceLock<Regex> = OnceLock::new();
+    static GRAD_GS_RE: OnceLock<Regex> = OnceLock::new();
+    let bg_re = BG_RE.get_or_init(|| Regex::new(r"(?s)<p:bg\b[^>]*>(.*?)</p:bg>").expect("bg re"));
+    let gs_re = GRAD_GS_RE.get_or_init(|| Regex::new(r"(?s)<a:gs\b[^>]*>(.*?)</a:gs>").expect("gs re"));
+
+    let bg = bg_re.captures(xml).and_then(|c| c.get(1)).map(|m| m.as_str())?;
+    if bg.contains("<a:gradFill") {
+        let mut stops = Vec::new();
+        for g in gs_re.captures_iter(bg) {
+            if let Some(col) = resolve_ppt_color(g.get(1).map(|m| m.as_str()).unwrap_or(""), theme) {
+                stops.push(col);
+            }
+        }
+        if stops.len() >= 2 {
+            return Some(format!("linear-gradient(135deg, {}, {})", stops[0], stops[stops.len() - 1]));
+        }
+        if let Some(c) = stops.first() {
+            return Some(c.clone());
+        }
+    }
+    if let Some(solid_idx) = bg.find("<a:solidFill") {
+        return resolve_ppt_color(&bg[solid_idx..], theme);
+    }
+    resolve_ppt_color(bg, theme)
+}
+
+fn parse_xfrm_pct(chunk: &str, slide_cx: f32, slide_cy: f32) -> Option<(f32, f32, f32, f32)> {
+    static XFRM_RE: OnceLock<Regex> = OnceLock::new();
+    static OFF_RE: OnceLock<Regex> = OnceLock::new();
+    static EXT_RE: OnceLock<Regex> = OnceLock::new();
+    let xfrm_re = XFRM_RE.get_or_init(|| Regex::new(r"(?s)<a:xfrm\b[^>]*>(.*?)</a:xfrm>").expect("xfrm re"));
+    let off_re = OFF_RE.get_or_init(|| Regex::new(r#"<a:off\b[^>]*x="(-?\d+)"[^>]*y="(-?\d+)""#).expect("off re"));
+    let ext_re = EXT_RE.get_or_init(|| Regex::new(r#"<a:ext\b[^>]*cx="(\d+)"[^>]*cy="(\d+)""#).expect("ext re"));
+
+    let xfrm = xfrm_re.captures(chunk).and_then(|c| c.get(1)).map(|m| m.as_str())?;
+    let oc = off_re.captures(xfrm)?;
+    let ec = ext_re.captures(xfrm)?;
+    let x: f32 = oc.get(1)?.as_str().parse().ok()?;
+    let y: f32 = oc.get(2)?.as_str().parse().ok()?;
+    let cx: f32 = ec.get(1)?.as_str().parse().ok()?;
+    let cy: f32 = ec.get(2)?.as_str().parse().ok()?;
+    if cx <= 0.0 || cy <= 0.0 {
+        return None;
+    }
+    Some((
+        (x / slide_cx) * 100.0,
+        (y / slide_cy) * 100.0,
+        (cx / slide_cx) * 100.0,
+        (cy / slide_cy) * 100.0,
+    ))
+}
+
+fn collect_layout_placeholders(
+    xml: &str,
+    slide_cx: f32,
+    slide_cy: f32,
+) -> HashMap<String, (f32, f32, f32, f32)> {
+    let mut map = HashMap::new();
+    static SP_RE: OnceLock<Regex> = OnceLock::new();
+    static PH_RE: OnceLock<Regex> = OnceLock::new();
+    static TYPE_RE: OnceLock<Regex> = OnceLock::new();
+    static IDX_RE: OnceLock<Regex> = OnceLock::new();
+    let sp_re = SP_RE.get_or_init(|| Regex::new(r"(?s)<p:sp\b[^>]*>.*?</p:sp>").expect("layout sp re"));
+    let ph_re = PH_RE.get_or_init(|| Regex::new(r"<p:ph\b([^>]*)/>").expect("ph re"));
+    let type_re = TYPE_RE.get_or_init(|| Regex::new(r#"type="([^"]+)""#).expect("ph type re"));
+    let idx_re = IDX_RE.get_or_init(|| Regex::new(r#"idx="(\d+)""#).expect("ph idx re"));
+
+    for m in sp_re.find_iter(xml) {
+        let sp = m.as_str();
+        let Some(rect) = parse_xfrm_pct(sp, slide_cx, slide_cy) else { continue; };
+        if let Some(ph_attrs) = ph_re.captures(sp).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+            if let Some(idx) = idx_re.captures(ph_attrs).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+                map.insert(format!("idx:{idx}"), rect);
+            }
+            if let Some(ty) = type_re.captures(ph_attrs).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+                map.insert(format!("type:{ty}"), rect);
+            }
+        }
+    }
+    map
+}
+
+fn parse_ppt_text_paragraphs(
+    tx_body: &str,
+    ph_type: Option<&str>,
+    theme: &HashMap<String, String>,
+    dark_surface: bool,
+) -> Vec<PptSlideParagraph> {
+    static AP_RE: OnceLock<Regex> = OnceLock::new();
+    static PPR_RE: OnceLock<Regex> = OnceLock::new();
+    static AR_RE: OnceLock<Regex> = OnceLock::new();
+    static RPR_RE: OnceLock<Regex> = OnceLock::new();
+    static AT_RE: OnceLock<Regex> = OnceLock::new();
+    static ALGN_RE: OnceLock<Regex> = OnceLock::new();
+    static LVL_RE: OnceLock<Regex> = OnceLock::new();
+    static SZ_RE: OnceLock<Regex> = OnceLock::new();
+
+    let ap_re = AP_RE.get_or_init(|| Regex::new(r"(?s)<a:p\b[^>]*>(.*?)</a:p>").expect("ap re"));
+    let ppr_re = PPR_RE.get_or_init(|| Regex::new(r"(?s)<a:pPr\b([^>]*)>(.*?)</a:pPr>|<a:pPr\b([^>]*)/>").expect("ppr re"));
+    let ar_re = AR_RE.get_or_init(|| Regex::new(r"(?s)<a:r\b[^>]*>(.*?)</a:r>|<a:fld\b[^>]*>(.*?)</a:fld>").expect("ar re"));
+    let rpr_re = RPR_RE.get_or_init(|| Regex::new(r"(?s)<a:rPr\b([^>]*)>(.*?)</a:rPr>|<a:rPr\b([^>]*)/>").expect("rpr re"));
+    let at_re = AT_RE.get_or_init(|| Regex::new(r"(?s)<a:t\b[^>]*>(.*?)</a:t>").expect("at re"));
+    let algn_re = ALGN_RE.get_or_init(|| Regex::new(r#"algn="([^"]+)""#).expect("algn re"));
+    let lvl_re = LVL_RE.get_or_init(|| Regex::new(r#"lvl="(\d+)""#).expect("lvl re"));
+    let sz_re = SZ_RE.get_or_init(|| Regex::new(r#"sz="(\d+)""#).expect("sz re"));
+
+    let default_pt: f32 = match ph_type {
+        Some("ctrTitle") => 36.0,
+        Some("title") => 26.0,
+        Some("subTitle") => 20.0,
+        Some("sldNum") | Some("ftr") | Some("dt") => 11.0,
+        _ => 16.0,
+    };
+    let default_bold = matches!(ph_type, Some("ctrTitle") | Some("title"));
+    let default_color = if dark_surface { "#f8fafc" } else { "#1e293b" };
+
+    let mut out = Vec::new();
+    for pcap in ap_re.captures_iter(tx_body) {
+        let p_xml = pcap.get(1).map(|m| m.as_str()).unwrap_or("");
+        let (ppr_attrs, ppr_inner) = if let Some(pc) = ppr_re.captures(p_xml) {
+            (
+                pc.get(1).or_else(|| pc.get(3)).map(|m| m.as_str()).unwrap_or(""),
+                pc.get(2).map(|m| m.as_str()).unwrap_or(""),
+            )
+        } else {
+            ("", "")
+        };
+
+        let align = match algn_re.captures(ppr_attrs).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+            Some("ctr") => "center",
+            Some("r") => "right",
+            Some("just") => "justify",
+            _ if matches!(ph_type, Some("ctrTitle") | Some("subTitle")) => "center",
+            _ => "left",
+        }
+        .to_string();
+
+        let level = lvl_re
+            .captures(ppr_attrs)
+            .and_then(|c| c.get(1))
+            .and_then(|m| m.as_str().parse::<u8>().ok())
+            .unwrap_or(0);
+        let has_bu_none = ppr_inner.contains("<a:buNone");
+        let has_bu = ppr_inner.contains("<a:buChar") || ppr_inner.contains("<a:buAutoNum");
+        let bullet = !has_bu_none
+            && (has_bu
+                || (ph_type.is_none_or(|t| !matches!(t, "title" | "ctrTitle" | "subTitle" | "sldNum" | "ftr" | "dt"))
+                    && level > 0));
+
+        let mut runs = Vec::new();
+        for rcap in ar_re.captures_iter(p_xml) {
+            let r_xml = rcap.get(1).or_else(|| rcap.get(2)).map(|m| m.as_str()).unwrap_or("");
+            let txt = at_re
+                .captures_iter(r_xml)
+                .filter_map(|t| t.get(1).map(|m| decode_xml_entities(m.as_str())))
+                .collect::<String>();
+            if txt.is_empty() {
+                continue;
+            }
+            let (r_attrs, r_inner) = if let Some(rc) = rpr_re.captures(r_xml) {
+                (
+                    rc.get(1).or_else(|| rc.get(3)).map(|m| m.as_str()).unwrap_or(""),
+                    rc.get(2).map(|m| m.as_str()).unwrap_or(""),
+                )
+            } else {
+                ("", "")
+            };
+            let font_size_pt = sz_re
+                .captures(r_attrs)
+                .and_then(|c| c.get(1))
+                .and_then(|m| m.as_str().parse::<f32>().ok())
+                .map(|v| (v / 100.0).clamp(8.0, 96.0))
+                .or(Some(default_pt));
+            let bold = if r_attrs.contains("b=\"0\"") {
+                false
+            } else {
+                r_attrs.contains("b=\"1\"") || default_bold
+            };
+            let italic = r_attrs.contains("i=\"1\"");
+            let underline = r_attrs.contains("u=\"sng\"") || r_attrs.contains("u=\"dbl\"");
+            let color = resolve_ppt_color(r_inner, theme)
+                .or_else(|| Some(default_color.to_string()));
+            runs.push(PptSlideRun {
+                text: txt,
+                bold,
+                italic,
+                underline,
+                font_size_pt,
+                color,
+            });
+        }
+
+        if !runs.is_empty() {
+            out.push(PptSlideParagraph {
+                runs,
+                align,
+                bullet,
+                level,
+            });
+        }
+    }
+    out
+}
+
 fn parse_pptx_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
     let file = fs::File::open(path).map_err(|e| format!("Lecture PPTX impossible : {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("PPTX invalide : {e}"))?;
+
+    let mut slide_cx: f32 = 12_192_000.0;
+    let mut slide_cy: f32 = 6_858_000.0;
+    if let Some(pres_xml) = read_zip_string(&mut archive, "ppt/presentation.xml") {
+        static SLDSZ_RE: OnceLock<Regex> = OnceLock::new();
+        static CX_RE: OnceLock<Regex> = OnceLock::new();
+        static CY_RE: OnceLock<Regex> = OnceLock::new();
+        let sz_re = SLDSZ_RE.get_or_init(|| Regex::new(r"<p:sldSz\b([^>]+)/?>").expect("sldSz re"));
+        let cx_re = CX_RE.get_or_init(|| Regex::new(r#"cx="(\d+)""#).expect("cx re"));
+        let cy_re = CY_RE.get_or_init(|| Regex::new(r#"cy="(\d+)""#).expect("cy re"));
+        if let Some(attrs) = sz_re.captures(&pres_xml).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+            if let (Some(cx), Some(cy)) = (
+                cx_re.captures(attrs).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<f32>().ok()),
+                cy_re.captures(attrs).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<f32>().ok()),
+            ) && cx > 0.0 && cy > 0.0
+            {
+                slide_cx = cx;
+                slide_cy = cy;
+            }
+        }
+    }
+    let aspect_ratio = (slide_cx / slide_cy).clamp(0.8, 3.0);
+
+    let theme_colors = read_zip_string(&mut archive, "ppt/theme/theme1.xml")
+        .map(|x| parse_theme_colors(&x))
+        .unwrap_or_else(|| parse_theme_colors(""));
+    let master_bg = read_zip_string(&mut archive, "ppt/slideMasters/slideMaster1.xml")
+        .and_then(|x| extract_ppt_bg_css(&x, &theme_colors));
 
     let mut slide_entries: Vec<(usize, String)> = Vec::new();
     let mut notes_by_idx: HashMap<usize, String> = HashMap::new();
@@ -1418,10 +1807,39 @@ fn parse_pptx_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
         return Err("Aucune diapositive trouvée dans le fichier PowerPoint.".to_string());
     }
 
-    static TARGET_RE: OnceLock<Regex> = OnceLock::new();
-    let target_re = TARGET_RE.get_or_init(|| Regex::new(r#"Target="([^"]+)""#).expect("rels target re"));
+    static REL_RE: OnceLock<Regex> = OnceLock::new();
+    static RID_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static TGT_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static SPTREE_RE: OnceLock<Regex> = OnceLock::new();
+    static NODE_RE: OnceLock<Regex> = OnceLock::new();
+    static PH_RE: OnceLock<Regex> = OnceLock::new();
+    static TYPE_RE: OnceLock<Regex> = OnceLock::new();
+    static IDX_RE: OnceLock<Regex> = OnceLock::new();
+    static TXBODY_RE: OnceLock<Regex> = OnceLock::new();
+    static SPPR_RE: OnceLock<Regex> = OnceLock::new();
+    static LN_RE: OnceLock<Regex> = OnceLock::new();
+    static EMBED_RE: OnceLock<Regex> = OnceLock::new();
+    static TBL_TR_RE: OnceLock<Regex> = OnceLock::new();
+    static TBL_TC_RE: OnceLock<Regex> = OnceLock::new();
 
+    let rel_re = REL_RE.get_or_init(|| Regex::new(r"<Relationship\b([^>]+)/?>").expect("rel re"));
+    let rid_re = RID_ATTR_RE.get_or_init(|| Regex::new(r#"Id="([^"]+)""#).expect("rid re"));
+    let tgt_re = TGT_ATTR_RE.get_or_init(|| Regex::new(r#"Target="([^"]+)""#).expect("tgt re"));
+    let sptree_re = SPTREE_RE.get_or_init(|| Regex::new(r"(?s)<p:spTree\b[^>]*>(.*?)</p:spTree>").expect("sptree re"));
+    let node_re = NODE_RE.get_or_init(|| Regex::new(r"(?s)<p:(sp|pic|graphicFrame)\b[^>]*>.*?</p:(?:sp|pic|graphicFrame)>").expect("node re"));
+    let ph_re = PH_RE.get_or_init(|| Regex::new(r"<p:ph\b([^>]*)/>").expect("ph re"));
+    let type_re = TYPE_RE.get_or_init(|| Regex::new(r#"type="([^"]+)""#).expect("type re"));
+    let idx_re = IDX_RE.get_or_init(|| Regex::new(r#"idx="(\d+)""#).expect("idx re"));
+    let txbody_re = TXBODY_RE.get_or_init(|| Regex::new(r"(?s)<p:txBody\b[^>]*>(.*?)</p:txBody>").expect("txbody re"));
+    let sppr_re = SPPR_RE.get_or_init(|| Regex::new(r"(?s)<p:spPr\b[^>]*>(.*?)</p:spPr>").expect("sppr re"));
+    let ln_re = LN_RE.get_or_init(|| Regex::new(r"(?s)<a:ln\b[^>]*>(.*?)</a:ln>").expect("ln re"));
+    let embed_re = EMBED_RE.get_or_init(|| Regex::new(r#"r:embed="([^"]+)""#).expect("embed re"));
+    let tr_re = TBL_TR_RE.get_or_init(|| Regex::new(r"(?s)<a:tr\b[^>]*>(.*?)</a:tr>").expect("atr re"));
+    let tc_re = TBL_TC_RE.get_or_init(|| Regex::new(r"(?s)<a:tc\b[^>]*>(.*?)</a:tc>").expect("atc re"));
+
+    let mut layout_cache: HashMap<String, (Option<String>, HashMap<String, (f32, f32, f32, f32)>)> = HashMap::new();
     let mut slides = Vec::new();
+
     for (pos, (slide_num, entry_name)) in slide_entries.into_iter().enumerate() {
         let xml = read_zip_string(&mut archive, &entry_name).unwrap_or_default();
         let paras = extract_paragraphs_ap(&xml);
@@ -1436,20 +1854,176 @@ fn parse_pptx_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
         };
 
         let rels_name = entry_name.replace("ppt/slides/", "ppt/slides/_rels/") + ".rels";
+        let mut rid_to_media: HashMap<String, String> = HashMap::new();
         let mut slide_imgs = Vec::new();
+        let mut layout_entry: Option<String> = None;
+
         if let Some(rels_xml) = read_zip_string(&mut archive, &rels_name) {
-            for caps in target_re.captures_iter(&rels_xml) {
-                if let Some(t) = caps.get(1) {
-                    let fname = Path::new(t.as_str())
+            for rcap in rel_re.captures_iter(&rels_xml) {
+                let attrs = rcap.get(1).map(|m| m.as_str()).unwrap_or("");
+                let rid = rid_re.captures(attrs).and_then(|c| c.get(1)).map(|m| m.as_str());
+                let tgt = tgt_re.captures(attrs).and_then(|c| c.get(1)).map(|m| m.as_str());
+                if let (Some(rid), Some(tgt)) = (rid, tgt) {
+                    if tgt.contains("slideLayout") {
+                        let norm = tgt.trim_start_matches("../");
+                        layout_entry = Some(if norm.starts_with("ppt/") { norm.to_string() } else { format!("ppt/{norm}") });
+                    }
+                    let fname = Path::new(tgt)
                         .file_name()
                         .and_then(|s| s.to_str())
                         .unwrap_or("");
-                    if let Some(du) = media_by_name.get(fname)
-                        && !slide_imgs.contains(du)
-                    {
-                        slide_imgs.push(du.clone());
+                    if let Some(du) = media_by_name.get(fname) {
+                        rid_to_media.insert(rid.to_string(), du.clone());
+                        if !slide_imgs.contains(du) {
+                            slide_imgs.push(du.clone());
+                        }
                     }
                 }
+            }
+        }
+
+        let (layout_bg, layout_phs) = if let Some(lpath) = &layout_entry {
+            if let Some(cached) = layout_cache.get(lpath) {
+                cached.clone()
+            } else {
+                let lxml = read_zip_string(&mut archive, lpath).unwrap_or_default();
+                let lbg = extract_ppt_bg_css(&lxml, &theme_colors);
+                let lphs = collect_layout_placeholders(&lxml, slide_cx, slide_cy);
+                layout_cache.insert(lpath.clone(), (lbg.clone(), lphs.clone()));
+                (lbg, lphs)
+            }
+        } else {
+            (None, HashMap::new())
+        };
+
+        let bg_css = extract_ppt_bg_css(&xml, &theme_colors)
+            .or(layout_bg)
+            .or_else(|| master_bg.clone())
+            .unwrap_or_else(|| "#ffffff".to_string());
+        let slide_bg_dark = is_hex_dark(&bg_css);
+
+        let mut elements = Vec::new();
+        if let Some(tree_xml) = sptree_re.captures(&xml).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+            for ncap in node_re.captures_iter(tree_xml) {
+                let tag = ncap.get(1).map(|m| m.as_str()).unwrap_or("");
+                let node_xml = ncap.get(0).map(|m| m.as_str()).unwrap_or("");
+
+                if tag == "pic" {
+                    if let Some((x_pct, y_pct, w_pct, h_pct)) = parse_xfrm_pct(node_xml, slide_cx, slide_cy)
+                        && let Some(rid) = embed_re.captures(node_xml).and_then(|c| c.get(1)).map(|m| m.as_str())
+                        && let Some(url) = rid_to_media.get(rid)
+                    {
+                        elements.push(PptSlideElement {
+                            kind: "image".to_string(),
+                            x_pct,
+                            y_pct,
+                            w_pct,
+                            h_pct,
+                            fill: None,
+                            stroke: None,
+                            text_paragraphs: Vec::new(),
+                            image_url: Some(url.clone()),
+                            table_rows: None,
+                            valign: None,
+                        });
+                    }
+                    continue;
+                }
+
+                if tag == "graphicFrame" {
+                    if node_xml.contains("<a:tbl")
+                        && let Some((x_pct, y_pct, w_pct, h_pct)) = parse_xfrm_pct(node_xml, slide_cx, slide_cy)
+                    {
+                        let mut rows = Vec::new();
+                        for tr in tr_re.captures_iter(node_xml) {
+                            let row: Vec<String> = tc_re
+                                .captures_iter(tr.get(1).map(|m| m.as_str()).unwrap_or(""))
+                                .map(|tc| extract_paragraphs_ap(tc.get(1).map(|m| m.as_str()).unwrap_or("")).join(" "))
+                                .collect();
+                            if !row.is_empty() {
+                                rows.push(row);
+                            }
+                        }
+                        if !rows.is_empty() {
+                            elements.push(PptSlideElement {
+                                kind: "table".to_string(),
+                                x_pct,
+                                y_pct,
+                                w_pct,
+                                h_pct,
+                                fill: Some("#ffffff".to_string()),
+                                stroke: Some("#cbd5e1".to_string()),
+                                text_paragraphs: Vec::new(),
+                                image_url: None,
+                                table_rows: Some(rows),
+                                valign: None,
+                            });
+                        }
+                    }
+                    continue;
+                }
+
+                // <p:sp>
+                let ph_attrs = ph_re.captures(node_xml).and_then(|c| c.get(1)).map(|m| m.as_str());
+                let ph_type = ph_attrs.and_then(|a| type_re.captures(a).and_then(|c| c.get(1)).map(|m| m.as_str()));
+                let ph_idx = ph_attrs.and_then(|a| idx_re.captures(a).and_then(|c| c.get(1)).map(|m| m.as_str()));
+
+                let rect = parse_xfrm_pct(node_xml, slide_cx, slide_cy)
+                    .or_else(|| ph_idx.and_then(|i| layout_phs.get(&format!("idx:{i}")).copied()))
+                    .or_else(|| ph_type.and_then(|t| layout_phs.get(&format!("type:{t}")).copied()))
+                    .or_else(|| match ph_type {
+                        Some("ctrTitle") => Some((8.0, 22.0, 84.0, 28.0)),
+                        Some("subTitle") => Some((14.0, 53.0, 72.0, 20.0)),
+                        Some("title") => Some((5.0, 5.0, 90.0, 14.0)),
+                        Some("body") | Some("obj") => Some((5.0, 21.0, 90.0, 68.0)),
+                        Some("sldNum") => Some((88.0, 92.0, 8.0, 6.0)),
+                        Some("ftr") => Some((32.0, 92.0, 36.0, 6.0)),
+                        Some("dt") => Some((5.0, 92.0, 22.0, 6.0)),
+                        _ => None,
+                    });
+
+                let Some((x_pct, y_pct, w_pct, h_pct)) = rect else { continue; };
+                let sp_pr = sppr_re.captures(node_xml).and_then(|c| c.get(1)).map(|m| m.as_str()).unwrap_or("");
+                let sp_pr_no_ln = ln_re.replace_all(sp_pr, "");
+                let fill = resolve_ppt_color(&sp_pr_no_ln, &theme_colors);
+                let stroke = ln_re
+                    .captures(sp_pr)
+                    .and_then(|c| c.get(1))
+                    .and_then(|m| resolve_ppt_color(m.as_str(), &theme_colors));
+
+                let dark_surface = fill.as_deref().map(is_hex_dark).unwrap_or(slide_bg_dark);
+                let tx_xml = txbody_re.captures(node_xml).and_then(|c| c.get(1)).map(|m| m.as_str()).unwrap_or("");
+                let text_paragraphs = if tx_xml.is_empty() {
+                    Vec::new()
+                } else {
+                    parse_ppt_text_paragraphs(tx_xml, ph_type, &theme_colors, dark_surface)
+                };
+
+                if fill.is_none() && stroke.is_none() && text_paragraphs.is_empty() {
+                    continue;
+                }
+
+                let valign = if tx_xml.contains("anchor=\"ctr\"") || matches!(ph_type, Some("ctrTitle")) {
+                    Some("middle".to_string())
+                } else if tx_xml.contains("anchor=\"b\"") {
+                    Some("bottom".to_string())
+                } else {
+                    Some("top".to_string())
+                };
+
+                elements.push(PptSlideElement {
+                    kind: if text_paragraphs.is_empty() { "shape".to_string() } else { "text".to_string() },
+                    x_pct,
+                    y_pct,
+                    w_pct,
+                    h_pct,
+                    fill,
+                    stroke,
+                    text_paragraphs,
+                    image_url: None,
+                    table_rows: None,
+                    valign,
+                });
             }
         }
 
@@ -1459,6 +2033,9 @@ fn parse_pptx_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
             paragraphs: body_paras,
             notes: notes_by_idx.get(&slide_num).cloned().unwrap_or_default(),
             images: slide_imgs,
+            aspect_ratio: Some(aspect_ratio),
+            bg_css: Some(bg_css),
+            elements,
         });
     }
 
@@ -1652,6 +2229,115 @@ fn parse_csv_rows(raw: &str, delimiter: char) -> Vec<Vec<String>> {
         rows.push(cells);
     }
     rows
+}
+
+pub fn render_office_file_to_pdf_data_url(path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err("Fichier introuvable.".to_string());
+    }
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let cache_dir = std::env::temp_dir().join("notebook-office-pdf");
+    let _ = fs::create_dir_all(&cache_dir);
+
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    canonical.to_string_lossy().hash(&mut hasher);
+    mtime.hash(&mut hasher);
+    let key = format!("{:x}", hasher.finish());
+    let cached_pdf = cache_dir.join(format!("{key}.pdf"));
+
+    if !cached_pdf.is_file() {
+        // 1. Try LibreOffice (`soffice`) across OSes
+        let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
+            vec![
+                "soffice",
+                r"C:\Program Files\LibreOffice\program\soffice.exe",
+                r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+            ]
+        } else if cfg!(target_os = "macos") {
+            vec![
+                "soffice",
+                "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            ]
+        } else {
+            vec!["soffice", "libreoffice"]
+        };
+
+        let mut converted = false;
+        let out_stem = canonical
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("output");
+        for bin in soffice_candidates {
+            let status = std::process::Command::new(bin)
+                .args([
+                    "--headless",
+                    "--norestore",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    &cache_dir.to_string_lossy(),
+                    &canonical.to_string_lossy(),
+                ])
+                .status();
+            if status.is_ok_and(|s| s.success()) {
+                let produced = cache_dir.join(format!("{out_stem}.pdf"));
+                if produced.is_file() {
+                    let _ = fs::rename(&produced, &cached_pdf);
+                    converted = cached_pdf.is_file();
+                    break;
+                }
+            }
+        }
+
+        // 2. On Windows, fallback to installed Microsoft PowerPoint / Word COM automation
+        #[cfg(target_os = "windows")]
+        if !converted {
+            let ext = canonical
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let src_esc = canonical.to_string_lossy().replace('\'', "''");
+            let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
+            let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
+                format!(
+                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject PowerPoint.Application; try {{ $p=$app.Presentations.Open('{src_esc}', $true, $false, $false); $p.SaveAs('{dst_esc}', 32); $p.Close() }} finally {{ $app.Quit() }}"
+                )
+            } else if matches!(ext.as_str(), "doc" | "docx" | "odt" | "rtf") {
+                format!(
+                    "$ErrorActionPreference='Stop'; $app=New-Object -ComObject Word.Application; $app.Visible=$false; try {{ $d=$app.Documents.Open('{src_esc}', $false, $true); $d.ExportAsFixedFormat('{dst_esc}', 17); $d.Close($false) }} finally {{ $app.Quit() }}"
+                )
+            } else {
+                String::new()
+            };
+            if !ps_script.is_empty() {
+                use std::os::windows::process::CommandExt;
+                let st = std::process::Command::new("powershell")
+                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+                    .status();
+                if st.is_ok_and(|s| s.success()) && cached_pdf.is_file() {
+                    converted = true;
+                }
+            }
+        }
+
+        if !converted {
+            return Err("Ni LibreOffice ni Microsoft Office (COM) n'a pu convertir ce document en PDF sur ce poste.".to_string());
+        }
+    }
+
+    let bytes = fs::read(&cached_pdf).map_err(|e| format!("Lecture PDF converti impossible : {e}"))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:application/pdf;base64,{b64}"))
 }
 
 pub fn read_external_document(path_str: &str) -> Result<ExternalDocContent, String> {

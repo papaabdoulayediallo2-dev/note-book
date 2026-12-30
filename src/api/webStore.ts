@@ -1888,6 +1888,9 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
       return browserMountedFiles.map((f) => f.item) as T;
     }
 
+    case 'notes_render_office_to_pdf':
+      throw 'La conversion Office -> PDF nécessite la version Desktop Tauri.';
+
     case 'open_file_in_os':
     case 'reveal_in_explorer':
     case 'notes_fetch_link_preview':
