@@ -1008,54 +1008,745 @@ fn parse_doc_blocks(path: &Path) -> Result<Vec<DocxBlock>, String> {
     }])
 }
 
-fn collect_ppt_pictures(comp: &mut cfb::CompoundFile<fs::File>) -> Vec<String> {
+fn read_i16_le(buf: &[u8], off: usize) -> Option<i16> {
+    buf.get(off..off + 2).map(|s| i16::from_le_bytes([s[0], s[1]]))
+}
+
+fn read_i32_le(buf: &[u8], off: usize) -> Option<i32> {
+    buf.get(off..off + 4)
+        .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+fn decode_ppt_blip_record(buf: &[u8], rec_pos: usize) -> Option<(String, usize)> {
+    let ver_inst = read_u16_le(buf, rec_pos)?;
+    let rec_type = read_u16_le(buf, rec_pos + 2)?;
+    let rec_len = read_u32_le(buf, rec_pos + 4)? as usize;
+    let payload_start = rec_pos.checked_add(8)?;
+    let payload_end = payload_start.checked_add(rec_len)?;
+    if rec_len == 0 || payload_end > buf.len() {
+        return None;
+    }
+    let rec_inst = ver_inst >> 4;
+    let hdr = match rec_type {
+        0xF01D | 0xF02A => {
+            if rec_inst == 0x46B || rec_inst == 0x6E3 { 33 } else { 17 }
+        }
+        0xF01E => {
+            if rec_inst == 0x6E1 { 33 } else { 17 }
+        }
+        0xF01F => {
+            if rec_inst == 0x7A9 { 33 } else { 17 }
+        }
+        _ => return None,
+    };
+    if hdr >= rec_len || rec_len - hdr > 4 * 1024 * 1024 {
+        return None;
+    }
+    let img_slice = &buf[payload_start + hdr..payload_end];
+    let url = match rec_type {
+        0xF01D | 0xF02A => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(img_slice);
+            format!("data:image/jpeg;base64,{b64}")
+        }
+        0xF01E => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(img_slice);
+            format!("data:image/png;base64,{b64}")
+        }
+        0xF01F => {
+            // Convert raw DIB (BITMAPINFOHEADER + pixels) into a complete BMP file
+            let bi_size = read_u32_le(img_slice, 0).unwrap_or(40);
+            let bit_count = read_u16_le(img_slice, 14).unwrap_or(24);
+            let clr_used = read_u32_le(img_slice, 32).unwrap_or(0);
+            let palette_bytes = if clr_used > 0 {
+                clr_used.saturating_mul(4)
+            } else if bit_count <= 8 {
+                (1u32 << bit_count).saturating_mul(4)
+            } else {
+                0
+            };
+            let pixel_offset = 14u32.saturating_add(bi_size).saturating_add(palette_bytes);
+            let file_size = 14u32.saturating_add(img_slice.len() as u32);
+            let mut bmp = Vec::with_capacity(file_size as usize);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&file_size.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&pixel_offset.to_le_bytes());
+            bmp.extend_from_slice(img_slice);
+            let b64 = base64::engine::general_purpose::STANDARD.encode(bmp);
+            format!("data:image/bmp;base64,{b64}")
+        }
+        _ => return None,
+    };
+    Some((url, 8 + rec_len))
+}
+
+fn collect_ppt_pictures_indexed(
+    comp: &mut cfb::CompoundFile<fs::File>,
+) -> (Vec<String>, HashMap<u32, String>) {
+    let mut seq = Vec::new();
+    let mut by_off = HashMap::new();
     let mut pic_bytes = Vec::new();
     let Ok(mut s) = comp
         .open_stream("Pictures")
         .or_else(|_| comp.open_stream("/Pictures"))
     else {
-        return Vec::new();
+        return (seq, by_off);
     };
     if s.read_to_end(&mut pic_bytes).is_err() {
-        return Vec::new();
+        return (seq, by_off);
     }
-    let mut urls = Vec::new();
     let mut pos = 0usize;
-    while pos + 8 <= pic_bytes.len() && urls.len() < 24 {
-        let rec_ver_inst = read_u16_le(&pic_bytes, pos).unwrap_or(0);
-        let rec_type = read_u16_le(&pic_bytes, pos + 2).unwrap_or(0);
-        let rec_len = read_u32_le(&pic_bytes, pos + 4).unwrap_or(0) as usize;
-        pos += 8;
-        if rec_len == 0 || pos + rec_len > pic_bytes.len() {
+    while pos + 8 <= pic_bytes.len() && seq.len() < 48 {
+        let Some(rec_len) = read_u32_le(&pic_bytes, pos + 4).map(|v| v as usize) else {
+            break;
+        };
+        if rec_len == 0 || pos + 8 + rec_len > pic_bytes.len() {
             break;
         }
-        let rec_inst = rec_ver_inst >> 4;
-        // MS-ODRAW BLIPs: 0xF01D JPEG, 0xF01E PNG
-        let mime_opt = match rec_type {
-            0xF01D | 0xF02A => Some("image/jpeg"),
-            0xF01E => Some("image/png"),
-            _ => None,
-        };
-        if let Some(mime) = mime_opt {
-            // Header inside BLIP: 16-byte uid (or 32-byte if two uids) + 1-byte tag
-            let hdr = match rec_type {
-                0xF01D | 0xF02A => {
-                    if rec_inst == 0x46B || rec_inst == 0x6E3 { 33 } else { 17 }
-                }
-                0xF01E => {
-                    if rec_inst == 0x6E1 { 33 } else { 17 }
-                }
-                _ => 17,
-            };
-            if hdr < rec_len && rec_len - hdr <= 4 * 1024 * 1024 {
-                let img_slice = &pic_bytes[pos + hdr..pos + rec_len];
-                let b64 = base64::engine::general_purpose::STANDARD.encode(img_slice);
-                urls.push(format!("data:{mime};base64,{b64}"));
+        if let Some((url, step)) = decode_ppt_blip_record(&pic_bytes, pos) {
+            by_off.insert(pos as u32, url.clone());
+            seq.push(url);
+            pos += step;
+        } else {
+            pos += 8 + rec_len;
+        }
+    }
+    (seq, by_off)
+}
+
+fn parse_persist_directory_atom(payload: &[u8], out: &mut HashMap<u32, usize>) {
+    let mut p = 0usize;
+    while p + 4 <= payload.len() {
+        let hdr = read_u32_le(payload, p).unwrap_or(0);
+        p += 4;
+        let start_id = hdr & 0x000F_FFFF;
+        let count = ((hdr >> 20) & 0x0FFF) as usize;
+        if count == 0 || p + count * 4 > payload.len() {
+            break;
+        }
+        for i in 0..count {
+            if let Some(off) = read_u32_le(payload, p + i * 4) {
+                out.insert(start_id + i as u32, off as usize);
             }
+        }
+        p += count * 4;
+    }
+}
+
+fn resolve_ppt_persist_map(
+    comp: &mut cfb::CompoundFile<fs::File>,
+    ppt_doc: &[u8],
+) -> HashMap<u32, usize> {
+    let mut map = HashMap::new();
+    let mut cur_edit_off: Option<usize> = None;
+
+    let mut cu_bytes = Vec::new();
+    if let Ok(mut s) = comp
+        .open_stream("Current User")
+        .or_else(|_| comp.open_stream("/Current User"))
+        && s.read_to_end(&mut cu_bytes).is_ok()
+        && cu_bytes.len() >= 20
+        && read_u16_le(&cu_bytes, 2) == Some(0x0FF6)
+    {
+        cur_edit_off = read_u32_le(&cu_bytes, 16).map(|v| v as usize);
+    }
+
+    if let Some(mut edit_off) = cur_edit_off {
+        let mut dir_offsets = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        for _ in 0..256 {
+            if !visited.insert(edit_off) || edit_off + 28 > ppt_doc.len() {
+                break;
+            }
+            if read_u16_le(ppt_doc, edit_off + 2) != Some(0x0FF5) {
+                break;
+            }
+            let payload_off = edit_off + 8;
+            let last_edit = read_u32_le(ppt_doc, payload_off + 8).unwrap_or(0) as usize;
+            let dir_off = read_u32_le(ppt_doc, payload_off + 12).unwrap_or(0) as usize;
+            dir_offsets.push(dir_off);
+            if last_edit == 0 || last_edit == edit_off {
+                break;
+            }
+            edit_off = last_edit;
+        }
+        for dir_off in dir_offsets.into_iter().rev() {
+            if dir_off + 8 <= ppt_doc.len() && read_u16_le(ppt_doc, dir_off + 2) == Some(0x1772) {
+                let len = read_u32_le(ppt_doc, dir_off + 4).unwrap_or(0) as usize;
+                if let Some(pl) = ppt_doc.get(dir_off + 8..dir_off + 8 + len) {
+                    parse_persist_directory_atom(pl, &mut map);
+                }
+            }
+        }
+    }
+
+    if map.is_empty() {
+        let mut pos = 0usize;
+        while pos + 8 <= ppt_doc.len() {
+            let rec_type = read_u16_le(ppt_doc, pos + 2).unwrap_or(0);
+            let rec_len = read_u32_le(ppt_doc, pos + 4).unwrap_or(0) as usize;
+            if pos + 8 + rec_len > ppt_doc.len() {
+                break;
+            }
+            if rec_type == 0x1772 {
+                parse_persist_directory_atom(&ppt_doc[pos + 8..pos + 8 + rec_len], &mut map);
+            }
+            pos += 8 + rec_len;
+        }
+    }
+    map
+}
+
+fn find_first_rec_payload(buf: &[u8], target_type: u16) -> Option<(u16, &[u8])> {
+    let mut pos = 0usize;
+    while pos + 8 <= buf.len() {
+        let ver_inst = read_u16_le(buf, pos)?;
+        let rec_ver = ver_inst & 0x000F;
+        let rec_inst = ver_inst >> 4;
+        let rec_type = read_u16_le(buf, pos + 2)?;
+        let rec_len = read_u32_le(buf, pos + 4)? as usize;
+        pos += 8;
+        if pos + rec_len > buf.len() {
+            break;
+        }
+        let payload = &buf[pos..pos + rec_len];
+        if rec_type == target_type {
+            return Some((rec_inst, payload));
+        }
+        if rec_ver == 0x000F
+            && let Some(hit) = find_first_rec_payload(payload, target_type)
+        {
+            return Some(hit);
         }
         pos += rec_len;
     }
-    urls
+    None
+}
+
+fn parse_ppt_bstore(
+    doc_payload: &[u8],
+    seq_pics: &[String],
+    offset_pics: &HashMap<u32, String>,
+) -> HashMap<u32, String> {
+    let mut bstore = HashMap::new();
+    let Some((_, bstore_payload)) = find_first_rec_payload(doc_payload, 0xF001) else {
+        for (i, url) in seq_pics.iter().enumerate() {
+            bstore.insert((i + 1) as u32, url.clone());
+        }
+        return bstore;
+    };
+    let mut pos = 0usize;
+    let mut pib_idx = 1u32;
+    while pos + 8 <= bstore_payload.len() {
+        let rec_type = read_u16_le(bstore_payload, pos + 2).unwrap_or(0);
+        let rec_len = read_u32_le(bstore_payload, pos + 4).unwrap_or(0) as usize;
+        pos += 8;
+        if pos + rec_len > bstore_payload.len() {
+            break;
+        }
+        let payload = &bstore_payload[pos..pos + rec_len];
+        if rec_type == 0xF007 && payload.len() >= 36 {
+            let fo_delay = read_u32_le(payload, 28).unwrap_or(u32::MAX);
+            let name_len = payload[33] as usize;
+            let inline_off = 36usize.saturating_add(name_len);
+            if let Some(url) = offset_pics.get(&fo_delay) {
+                bstore.insert(pib_idx, url.clone());
+            } else if inline_off + 8 <= payload.len()
+                && let Some((url, _)) = decode_ppt_blip_record(payload, inline_off)
+            {
+                bstore.insert(pib_idx, url);
+            } else if let Some(url) = seq_pics.get((pib_idx - 1) as usize) {
+                bstore.insert(pib_idx, url.clone());
+            }
+            pib_idx += 1;
+        }
+        pos += rec_len;
+    }
+    bstore
+}
+
+fn parse_ppt_color_scheme(container_payload: &[u8]) -> Vec<String> {
+    let mut colors = Vec::new();
+    let mut pos = 0usize;
+    while pos + 8 <= container_payload.len() {
+        let ver_inst = read_u16_le(container_payload, pos).unwrap_or(0);
+        let rec_type = read_u16_le(container_payload, pos + 2).unwrap_or(0);
+        let rec_len = read_u32_le(container_payload, pos + 4).unwrap_or(0) as usize;
+        pos += 8;
+        if pos + rec_len > container_payload.len() {
+            break;
+        }
+        let payload = &container_payload[pos..pos + rec_len];
+        if rec_type == 0x07F0 && payload.len() >= 32 && (ver_inst >> 4) == 1 {
+            for i in 0..8 {
+                let r = payload[i * 4];
+                let g = payload[i * 4 + 1];
+                let b = payload[i * 4 + 2];
+                colors.push(format!("#{r:02x}{g:02x}{b:02x}"));
+            }
+            return colors;
+        }
+        pos += rec_len;
+    }
+    colors
+}
+
+fn resolve_ppt_color_ref(val: u32, scheme: &[String]) -> Option<String> {
+    let r = (val & 0xFF) as u8;
+    let g = ((val >> 8) & 0xFF) as u8;
+    let b = ((val >> 16) & 0xFF) as u8;
+    let tag = ((val >> 24) & 0xFF) as u8;
+    if tag == 0x08 {
+        scheme.get(r as usize).cloned()
+    } else if matches!(tag, 0x00 | 0x01 | 0x02 | 0xFE) {
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    } else {
+        None
+    }
+}
+
+#[derive(Default)]
+struct EscherOptProps {
+    pib: Option<u32>,
+    fill_type: Option<u32>,
+    fill_color: Option<u32>,
+    fill_back_color: Option<u32>,
+    fill_blip: Option<u32>,
+    f_filled: Option<bool>,
+    line_color: Option<u32>,
+    f_line: Option<bool>,
+}
+
+fn parse_ppt_escher_opt(opt_payload: &[u8], prop_count: u16) -> EscherOptProps {
+    let mut out = EscherOptProps::default();
+    let table_bytes = (prop_count as usize).saturating_mul(6);
+    if table_bytes > opt_payload.len() {
+        return out;
+    }
+    for i in 0..prop_count as usize {
+        let base = i * 6;
+        let opid = read_u16_le(opt_payload, base).unwrap_or(0);
+        let val = read_u32_le(opt_payload, base + 2).unwrap_or(0);
+        let pid = opid & 0x3FFF;
+        match pid {
+            0x0104 => out.pib = Some(val),
+            0x0180 => out.fill_type = Some(val),
+            0x0181 => out.fill_color = Some(val),
+            0x0183 => out.fill_back_color = Some(val),
+            0x0186 => out.fill_blip = Some(val),
+            0x01BF => {
+                if (val & 0x0010_0000) != 0 {
+                    out.f_filled = Some((val & 0x0000_0010) != 0);
+                }
+            }
+            0x01C0 => out.line_color = Some(val),
+            0x01FF => {
+                if (val & 0x0008_0000) != 0 {
+                    out.f_line = Some((val & 0x0000_0008) != 0);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_ppt_client_textbox(
+    payload: &[u8],
+    scheme: &[String],
+    dark_surface: bool,
+) -> (Vec<String>, Vec<PptSlideParagraph>) {
+    let mut text_type: u32 = 1;
+    let mut raw_text = String::new();
+    let mut style_bytes: Option<&[u8]> = None;
+
+    let mut pos = 0usize;
+    while pos + 8 <= payload.len() {
+        let rec_type = read_u16_le(payload, pos + 2).unwrap_or(0);
+        let rec_len = read_u32_le(payload, pos + 4).unwrap_or(0) as usize;
+        pos += 8;
+        if pos + rec_len > payload.len() {
+            break;
+        }
+        let chunk = &payload[pos..pos + rec_len];
+        match rec_type {
+            0x0F9F => {
+                text_type = read_u32_le(chunk, 0).unwrap_or(1);
+            }
+            0x0FA0 => raw_text = decode_utf16le_bytes(chunk),
+            0x0FA8 => raw_text = decode_win1252_bytes(chunk),
+            0x0FA1 => style_bytes = Some(chunk),
+            _ => {}
+        }
+        pos += rec_len;
+    }
+
+    let lines: Vec<String> = raw_text
+        .split(['\r', '\n', '\u{000B}'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return (lines, Vec::new());
+    }
+
+    let (default_pt, default_bold, default_align) = match text_type {
+        0 => (26.0, true, "left"),
+        6 => (34.0, true, "center"),
+        5 => (20.0, false, "center"),
+        _ => (15.0, false, "left"),
+    };
+    let fallback_color = if dark_surface { "#f8fafc" } else { "#1e293b" };
+
+    // Optional StyleTextPropAtom inspection for first paragraph/character hints
+    let mut first_font_pt: Option<f32> = None;
+    let mut first_color: Option<String> = None;
+    let mut first_bold: Option<bool> = None;
+    if let Some(sb) = style_bytes {
+        let total_chars = raw_text.chars().count().saturating_add(1);
+        let mut p = 0usize;
+        let mut covered = 0usize;
+        let mut pf_ok = true;
+        while covered < total_chars && p + 10 <= sb.len() {
+            let cnt = read_u32_le(sb, p).unwrap_or(0) as usize;
+            let mask = read_u32_le(sb, p + 6).unwrap_or(0);
+            p += 10;
+            if cnt == 0 {
+                pf_ok = false;
+                break;
+            }
+            if (mask & 0x000F) != 0 { p += 2; }
+            if (mask & 0x0080) != 0 { p += 2; }
+            if (mask & 0x0010) != 0 { p += 2; }
+            if (mask & 0x0040) != 0 { p += 2; }
+            if (mask & 0x0020) != 0 { p += 4; }
+            if (mask & 0x0800) != 0 { p += 2; }
+            if (mask & 0x1000) != 0 { p += 2; }
+            if (mask & 0x2000) != 0 { p += 2; }
+            if (mask & 0x4000) != 0 { p += 2; }
+            if (mask & 0x0100) != 0 { p += 2; }
+            if (mask & 0x0400) != 0 { p += 2; }
+            if (mask & 0x8000) != 0 { p += 2; }
+            if (mask & 0x0010_0000) != 0 {
+                if p + 2 > sb.len() {
+                    pf_ok = false;
+                    break;
+                }
+                let ntabs = read_u16_le(sb, p).unwrap_or(0) as usize;
+                p += 2 + ntabs.saturating_mul(4);
+            }
+            if (mask & 0x0001_0000) != 0 { p += 2; }
+            if (mask & 0x000E_0000) != 0 { p += 2; }
+            if (mask & 0x0020_0000) != 0 { p += 2; }
+            if p > sb.len() {
+                pf_ok = false;
+                break;
+            }
+            covered = covered.saturating_add(cnt);
+        }
+
+        if pf_ok && p + 8 <= sb.len() {
+            let cf_mask = read_u32_le(sb, p + 4).unwrap_or(0);
+            let mut cp = p + 8;
+            if (cf_mask & 0xFFFF) != 0 && cp + 2 <= sb.len() {
+                let flags = read_u16_le(sb, cp).unwrap_or(0);
+                first_bold = Some((flags & 0x0001) != 0);
+                cp += 2;
+            }
+            if (cf_mask & 0x0001_0000) != 0 { cp += 2; }
+            if (cf_mask & 0x0004_0000) != 0 { cp += 2; }
+            if (cf_mask & 0x0008_0000) != 0 { cp += 2; }
+            if (cf_mask & 0x0002_0000) != 0 && cp + 2 <= sb.len() {
+                let sz = read_u16_le(sb, cp).unwrap_or(0);
+                if sz >= 6 && sz <= 96 {
+                    first_font_pt = Some(sz as f32);
+                }
+                cp += 2;
+            }
+            if (cf_mask & 0x0004_0000) == 0 && (cf_mask & 0x0010_0000) != 0 {
+                // ignore: Color is bit 18 (0x0004_0000) in MS-PPT TextCFException! Wait: bit17=size(0x20000), bit18=color(0x40000)
+            }
+            // Re-scan exact CF mask bit order for fontSize(0x20000) & color(0x40000):
+            let mut c2 = p + 8;
+            if (cf_mask & 0xFFFF) != 0 { c2 += 2; }
+            if (cf_mask & 0x0001_0000) != 0 { c2 += 2; } // fontRef
+            if (cf_mask & 0x0008_0000) != 0 { c2 += 2; } // oldEAFontRef? actually mask order: fontRef(16), oldEA(21), ansi(22), symbol(23), size(17), color(18), position(19)
+            let _ = cp;
+            let _ = c2;
+            // Clean spec-exact CF field order: 16:fontRef, 21:oldEAFontRef, 22:ansiFontRef, 23:symbolFontRef, 17:fontSize, 18:color
+            let mut k = p + 8;
+            if (cf_mask & 0xFFFF) != 0 { k += 2; }
+            if (cf_mask & 0x0001_0000) != 0 { k += 2; }
+            if (cf_mask & 0x0020_0000) != 0 { k += 2; }
+            if (cf_mask & 0x0040_0000) != 0 { k += 2; }
+            if (cf_mask & 0x0080_0000) != 0 { k += 2; }
+            if (cf_mask & 0x0002_0000) != 0 {
+                if k + 2 <= sb.len() {
+                    let sz = read_u16_le(sb, k).unwrap_or(0);
+                    if sz >= 6 && sz <= 96 {
+                        first_font_pt = Some(sz as f32);
+                    }
+                }
+                k += 2;
+            }
+            if (cf_mask & 0x0004_0000) != 0 && k + 4 <= sb.len() {
+                if let Some(col_val) = read_u32_le(sb, k) {
+                    first_color = resolve_ppt_color_ref(col_val, scheme);
+                }
+            }
+        }
+    }
+
+    let font_pt = first_font_pt.unwrap_or(default_pt);
+    let bold = first_bold.unwrap_or(default_bold);
+    let color = first_color.unwrap_or_else(|| fallback_color.to_string());
+
+    let paragraphs = lines
+        .iter()
+        .enumerate()
+        .map(|(idx, line)| PptSlideParagraph {
+            runs: vec![PptSlideRun {
+                text: line.clone(),
+                bold: bold || (idx == 0 && matches!(text_type, 0 | 6)),
+                italic: false,
+                underline: false,
+                font_size_pt: Some(if idx == 0 && matches!(text_type, 0 | 6) {
+                    font_pt.max(20.0)
+                } else {
+                    font_pt
+                }),
+                color: Some(color.clone()),
+            }],
+            align: default_align.to_string(),
+            bullet: !matches!(text_type, 0 | 6) && lines.len() > 1,
+            level: 0,
+        })
+        .collect();
+
+    (lines, paragraphs)
+}
+
+fn ppt_anchor_rect_pct(
+    anchor_payload: &[u8],
+    slide_w: f32,
+    slide_h: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    let (l, t, r, b) = if anchor_payload.len() == 8 {
+        let top = read_i16_le(anchor_payload, 0)? as f32;
+        let left = read_i16_le(anchor_payload, 2)? as f32;
+        let right = read_i16_le(anchor_payload, 4)? as f32;
+        let bottom = read_i16_le(anchor_payload, 6)? as f32;
+        (left, top, right, bottom)
+    } else if anchor_payload.len() >= 16 {
+        let left = read_i32_le(anchor_payload, 0)? as f32;
+        let top = read_i32_le(anchor_payload, 4)? as f32;
+        let right = read_i32_le(anchor_payload, 8)? as f32;
+        let bottom = read_i32_le(anchor_payload, 12)? as f32;
+        (left, top, right, bottom)
+    } else {
+        return None;
+    };
+    let w = r - l;
+    let h = b - t;
+    if w <= 1.0 || h <= 1.0 {
+        return None;
+    }
+    Some((
+        (l / slide_w) * 100.0,
+        (t / slide_h) * 100.0,
+        (w / slide_w) * 100.0,
+        (h / slide_h) * 100.0,
+    ))
+}
+
+fn collect_escher_sp_container(
+    sp_payload: &[u8],
+    slide_w: f32,
+    slide_h: f32,
+    scheme: &[String],
+    bstore: &HashMap<u32, String>,
+    is_master_template: bool,
+    bg_out: &mut Option<String>,
+    elements: &mut Vec<PptSlideElement>,
+    text_lines_out: &mut Vec<String>,
+) {
+    let mut is_bg = false;
+    let mut opt = EscherOptProps::default();
+    let mut rect_pct: Option<(f32, f32, f32, f32)> = None;
+    let mut textbox_payload: Option<&[u8]> = None;
+
+    let mut pos = 0usize;
+    while pos + 8 <= sp_payload.len() {
+        let ver_inst = read_u16_le(sp_payload, pos).unwrap_or(0);
+        let rec_inst = ver_inst >> 4;
+        let rec_type = read_u16_le(sp_payload, pos + 2).unwrap_or(0);
+        let rec_len = read_u32_le(sp_payload, pos + 4).unwrap_or(0) as usize;
+        pos += 8;
+        if pos + rec_len > sp_payload.len() {
+            break;
+        }
+        let chunk = &sp_payload[pos..pos + rec_len];
+        match rec_type {
+            0xF00A if chunk.len() >= 8 => {
+                let flags = read_u32_le(chunk, 4).unwrap_or(0);
+                if (flags & 0x0400) != 0 {
+                    is_bg = true;
+                }
+            }
+            0xF00B => opt = parse_ppt_escher_opt(chunk, rec_inst),
+            0xF010 => rect_pct = ppt_anchor_rect_pct(chunk, slide_w, slide_h),
+            0xF00D => textbox_payload = Some(chunk),
+            _ => {}
+        }
+        pos += rec_len;
+    }
+
+    if is_bg {
+        if let Some(blip) = opt.fill_blip
+            && let Some(url) = bstore.get(&blip)
+        {
+            *bg_out = Some(format!("url('{url}')"));
+            return;
+        }
+        if opt.f_filled != Some(false)
+            && let Some(fc) = opt.fill_color.and_then(|c| resolve_ppt_color_ref(c, scheme))
+        {
+            if matches!(opt.fill_type, Some(4..=7))
+                && let Some(bc) = opt.fill_back_color.and_then(|c| resolve_ppt_color_ref(c, scheme))
+            {
+                *bg_out = Some(format!("linear-gradient(135deg, {fc}, {bc})"));
+            } else {
+                *bg_out = Some(fc);
+            }
+        }
+        return;
+    }
+
+    if is_master_template && textbox_payload.is_some() {
+        return;
+    }
+
+    let Some((x_pct, y_pct, w_pct, h_pct)) = rect_pct else {
+        if !is_master_template
+            && let Some(tb) = textbox_payload
+        {
+            let (lines, _) = parse_ppt_client_textbox(tb, scheme, false);
+            text_lines_out.extend(lines);
+        }
+        return;
+    };
+
+    if let Some(pib) = opt.pib
+        && let Some(url) = bstore.get(&pib)
+    {
+        elements.push(PptSlideElement {
+            kind: "image".to_string(),
+            x_pct,
+            y_pct,
+            w_pct,
+            h_pct,
+            fill: None,
+            stroke: None,
+            text_paragraphs: Vec::new(),
+            image_url: Some(url.clone()),
+            table_rows: None,
+            valign: None,
+        });
+        return;
+    }
+
+    if is_master_template {
+        return;
+    }
+
+    let fill = if opt.f_filled == Some(true) {
+        opt.fill_color.and_then(|c| resolve_ppt_color_ref(c, scheme))
+    } else {
+        None
+    };
+    let stroke = if opt.f_line == Some(true) {
+        opt.line_color.and_then(|c| resolve_ppt_color_ref(c, scheme))
+    } else {
+        None
+    };
+    let bg_dark = bg_out.as_deref().map(is_hex_dark).unwrap_or(false);
+    let dark_surface = fill.as_deref().map(is_hex_dark).unwrap_or(bg_dark);
+
+    let (lines, text_paragraphs) = if let Some(tb) = textbox_payload {
+        parse_ppt_client_textbox(tb, scheme, dark_surface)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    text_lines_out.extend(lines);
+
+    if fill.is_none() && stroke.is_none() && text_paragraphs.is_empty() {
+        return;
+    }
+
+    elements.push(PptSlideElement {
+        kind: if text_paragraphs.is_empty() { "shape".to_string() } else { "text".to_string() },
+        x_pct,
+        y_pct,
+        w_pct,
+        h_pct,
+        fill,
+        stroke,
+        text_paragraphs,
+        image_url: None,
+        table_rows: None,
+        valign: Some("top".to_string()),
+    });
+}
+
+fn walk_escher_drawing(
+    buf: &[u8],
+    slide_w: f32,
+    slide_h: f32,
+    scheme: &[String],
+    bstore: &HashMap<u32, String>,
+    is_master_template: bool,
+    bg_out: &mut Option<String>,
+    elements: &mut Vec<PptSlideElement>,
+    text_lines_out: &mut Vec<String>,
+) {
+    let mut pos = 0usize;
+    while pos + 8 <= buf.len() {
+        let ver_inst = read_u16_le(buf, pos).unwrap_or(0);
+        let rec_ver = ver_inst & 0x000F;
+        let rec_type = read_u16_le(buf, pos + 2).unwrap_or(0);
+        let rec_len = read_u32_le(buf, pos + 4).unwrap_or(0) as usize;
+        pos += 8;
+        if pos + rec_len > buf.len() {
+            break;
+        }
+        let payload = &buf[pos..pos + rec_len];
+        if rec_type == 0xF004 {
+            collect_escher_sp_container(
+                payload,
+                slide_w,
+                slide_h,
+                scheme,
+                bstore,
+                is_master_template,
+                bg_out,
+                elements,
+                text_lines_out,
+            );
+        } else if rec_ver == 0x000F || matches!(rec_type, 0x040C | 0xF002 | 0xF003) {
+            walk_escher_drawing(
+                payload,
+                slide_w,
+                slide_h,
+                scheme,
+                bstore,
+                is_master_template,
+                bg_out,
+                elements,
+                text_lines_out,
+            );
+        }
+        pos += rec_len;
+    }
 }
 
 fn walk_ppt_records(
@@ -1142,9 +1833,7 @@ fn walk_ppt_records(
             for line in raw.split(['\r', '\n', '\u{000B}']) {
                 let t = line.trim();
                 if !t.is_empty() {
-                    if in_slide_list.is_some() {
-                        cur_bucket.push(t.to_string());
-                    } else if in_slide_container {
+                    if in_slide_list.is_some() || in_slide_container {
                         cur_bucket.push(t.to_string());
                     }
                 }
@@ -1155,9 +1844,7 @@ fn walk_ppt_records(
             for line in raw.split(['\r', '\n', '\u{000B}']) {
                 let t = line.trim();
                 if !t.is_empty() {
-                    if in_slide_list.is_some() {
-                        cur_bucket.push(t.to_string());
-                    } else if in_slide_container {
+                    if in_slide_list.is_some() || in_slide_container {
                         cur_bucket.push(t.to_string());
                     }
                 }
@@ -1165,6 +1852,191 @@ fn walk_ppt_records(
         }
         pos += rec_len;
     }
+}
+
+fn parse_ppt_slides_visual(
+    ppt_doc: &[u8],
+    persist_map: &HashMap<u32, usize>,
+    seq_pics: &[String],
+    offset_pics: &HashMap<u32, String>,
+) -> Vec<PptxSlideData> {
+    let Some((_, doc_payload)) = find_first_rec_payload(ppt_doc, 0x03E8) else {
+        return Vec::new();
+    };
+
+    let mut slide_w: f32 = 5760.0;
+    let mut slide_h: f32 = 4320.0;
+    if let Some((_, doc_atom)) = find_first_rec_payload(doc_payload, 0x03E9)
+        && let (Some(sx), Some(sy)) = (read_i32_le(doc_atom, 0), read_i32_le(doc_atom, 4))
+        && sx > 100
+        && sy > 100
+    {
+        slide_w = sx as f32;
+        slide_h = sy as f32;
+    }
+    let aspect_ratio = (slide_w / slide_h).clamp(0.8, 3.0);
+    let bstore = parse_ppt_bstore(doc_payload, seq_pics, offset_pics);
+
+    let mut slide_persist_refs: Vec<u32> = Vec::new();
+    let mut master_persist_refs: Vec<u32> = Vec::new();
+    let mut notes_by_slide_id: HashMap<u32, String> = HashMap::new();
+
+    // Walk direct children of DocumentContainer for SlideListWithTextContainer (0x0FF0)
+    let mut pos = 0usize;
+    while pos + 8 <= doc_payload.len() {
+        let ver_inst = read_u16_le(doc_payload, pos).unwrap_or(0);
+        let rec_inst = ver_inst >> 4;
+        let rec_type = read_u16_le(doc_payload, pos + 2).unwrap_or(0);
+        let rec_len = read_u32_le(doc_payload, pos + 4).unwrap_or(0) as usize;
+        pos += 8;
+        if pos + rec_len > doc_payload.len() {
+            break;
+        }
+        let pl = &doc_payload[pos..pos + rec_len];
+        if rec_type == 0x0FF0 {
+            let mut sp = 0usize;
+            while sp + 8 <= pl.len() {
+                let stype = read_u16_le(pl, sp + 2).unwrap_or(0);
+                let slen = read_u32_le(pl, sp + 4).unwrap_or(0) as usize;
+                sp += 8;
+                if sp + slen > pl.len() {
+                    break;
+                }
+                if stype == 0x03F3 && slen >= 4 {
+                    if let Some(pid_ref) = read_u32_le(&pl[sp..sp + slen], 0) {
+                        match rec_inst {
+                            0 => slide_persist_refs.push(pid_ref),
+                            1 => master_persist_refs.push(pid_ref),
+                            2 => {
+                                if let Some(&noff) = persist_map.get(&pid_ref)
+                                    && noff + 8 <= ppt_doc.len()
+                                {
+                                    let nlen = read_u32_le(ppt_doc, noff + 4).unwrap_or(0) as usize;
+                                    if let Some(n_pl) = ppt_doc.get(noff + 8..noff + 8 + nlen) {
+                                        let mut slide_id_ref = 0u32;
+                                        if let Some((_, natom)) = find_first_rec_payload(n_pl, 0x03F1) {
+                                            slide_id_ref = read_u32_le(natom, 0).unwrap_or(0);
+                                        }
+                                        let mut nlines = Vec::new();
+                                        let mut dummy_bg = None;
+                                        let mut dummy_els = Vec::new();
+                                        walk_escher_drawing(
+                                            n_pl,
+                                            slide_w,
+                                            slide_h,
+                                            &[],
+                                            &bstore,
+                                            false,
+                                            &mut dummy_bg,
+                                            &mut dummy_els,
+                                            &mut nlines,
+                                        );
+                                        let joined = nlines.join("\n");
+                                        if slide_id_ref != 0 && !joined.trim().is_empty() {
+                                            notes_by_slide_id.insert(slide_id_ref, joined);
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                sp += slen;
+            }
+        }
+        pos += rec_len;
+    }
+
+    if slide_persist_refs.is_empty() {
+        return Vec::new();
+    }
+
+    let mut master_bg: Option<String> = None;
+    let mut master_scheme: Vec<String> = Vec::new();
+    if let Some(&mpid) = master_persist_refs.first()
+        && let Some(&moff) = persist_map.get(&mpid)
+        && moff + 8 <= ppt_doc.len()
+    {
+        let mlen = read_u32_le(ppt_doc, moff + 4).unwrap_or(0) as usize;
+        if let Some(mpl) = ppt_doc.get(moff + 8..moff + 8 + mlen) {
+            master_scheme = parse_ppt_color_scheme(mpl);
+            let mut dummy_els = Vec::new();
+            let mut dummy_txt = Vec::new();
+            walk_escher_drawing(
+                mpl,
+                slide_w,
+                slide_h,
+                &master_scheme,
+                &bstore,
+                true,
+                &mut master_bg,
+                &mut dummy_els,
+                &mut dummy_txt,
+            );
+        }
+    }
+
+    let mut out = Vec::new();
+    for (idx, pid_ref) in slide_persist_refs.iter().enumerate() {
+        let Some(&soff) = persist_map.get(pid_ref) else { continue; };
+        if soff + 8 > ppt_doc.len() {
+            continue;
+        }
+        let slen = read_u32_le(ppt_doc, soff + 4).unwrap_or(0) as usize;
+        let Some(s_pl) = ppt_doc.get(soff + 8..soff + 8 + slen) else { continue; };
+
+        let mut notes_id_ref = 0u32;
+        if let Some((_, satom)) = find_first_rec_payload(s_pl, 0x03EF) {
+            notes_id_ref = read_u32_le(satom, 16).unwrap_or(0);
+        }
+        let mut scheme = parse_ppt_color_scheme(s_pl);
+        if scheme.is_empty() {
+            scheme = master_scheme.clone();
+        }
+        let mut bg_css = master_bg.clone();
+        let mut elements = Vec::new();
+        let mut lines = Vec::new();
+        walk_escher_drawing(
+            s_pl,
+            slide_w,
+            slide_h,
+            &scheme,
+            &bstore,
+            false,
+            &mut bg_css,
+            &mut elements,
+            &mut lines,
+        );
+
+        let title = lines
+            .first()
+            .cloned()
+            .unwrap_or_else(|| format!("Diapositive {}", idx + 1));
+        let paragraphs = if lines.len() > 1 { lines[1..].to_vec() } else { Vec::new() };
+        let slide_imgs: Vec<String> = elements
+            .iter()
+            .filter_map(|e| e.image_url.clone())
+            .collect();
+        let notes = notes_by_slide_id
+            .get(&notes_id_ref)
+            .or_else(|| notes_by_slide_id.get(pid_ref))
+            .cloned()
+            .unwrap_or_default();
+
+        out.push(PptxSlideData {
+            index: idx + 1,
+            title,
+            paragraphs,
+            notes,
+            images: slide_imgs,
+            aspect_ratio: Some(aspect_ratio),
+            bg_css: Some(bg_css.unwrap_or_else(|| "#ffffff".to_string())),
+            elements,
+        });
+    }
+
+    out
 }
 
 fn parse_ppt_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
@@ -1176,7 +2048,7 @@ fn parse_ppt_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
     }
 
     let mut comp = cfb::open(path).map_err(|e| format!("Conteneur OLE2 .ppt invalide : {e}"))?;
-    let deck_images = collect_ppt_pictures(&mut comp);
+    let (deck_images, offset_pics) = collect_ppt_pictures_indexed(&mut comp);
     let mut ppt_doc = Vec::new();
     {
         let mut s = comp
@@ -1184,6 +2056,17 @@ fn parse_ppt_slides(path: &Path) -> Result<Vec<PptxSlideData>, String> {
             .or_else(|_| comp.open_stream("/PowerPoint Document"))
             .map_err(|_| "Flux PowerPoint Document introuvable dans ce fichier .ppt.".to_string())?;
         s.read_to_end(&mut ppt_doc).map_err(|e| e.to_string())?;
+    }
+
+    let persist_map = resolve_ppt_persist_map(&mut comp, &ppt_doc);
+    let visual_slides = parse_ppt_slides_visual(&ppt_doc, &persist_map, &deck_images, &offset_pics);
+    if !visual_slides.is_empty() {
+        let has_any_content = visual_slides
+            .iter()
+            .any(|s| !s.elements.is_empty() || !s.paragraphs.is_empty() || !s.images.is_empty() || !s.notes.is_empty());
+        if has_any_content {
+            return Ok(visual_slides);
+        }
     }
 
     let mut slide_buckets = Vec::new();
@@ -2330,7 +3213,11 @@ $src='{src_esc}'
 $dstSlides='{dst_slides_esc}'
 $dstNotes='{dst_notes_esc}'
 $primaryOutType={primary_out_type}
-$app = New-Object -ComObject PowerPoint.Application
+$app = $null
+foreach ($prog in @('PowerPoint.Application', 'KWPP.Application')) {{
+  try {{ $app = New-Object -ComObject $prog; break }} catch {{}}
+}}
+if ($app -eq $null) {{ throw 'Aucun moteur COM PowerPoint/WPS disponible.' }}
 try {{ $app.DisplayAlerts = 1 }} catch {{}}
 $hadOpen = $false
 try {{ $hadOpen = ($app.Presentations.Count -gt 0) }} catch {{}}
@@ -2435,7 +3322,25 @@ try {{
             }
         }
 
-        // 2. Fallback to LibreOffice (`soffice`) across OSes (skip missing absolute paths cleanly)
+        // 2. Fallback to Apple Keynote on macOS when present
+        #[cfg(target_os = "macos")]
+        if !converted && matches!(ext.as_str(), "ppt" | "pptx" | "odp") && Path::new("/Applications/Keynote.app").exists() {
+            let src_esc = work_src.to_string_lossy().replace('"', "\\\"");
+            let dst_esc = cached_pdf.to_string_lossy().replace('"', "\\\"");
+            let osa = format!(
+                "tell application \"Keynote\"\nset d to open POSIX file \"{src_esc}\"\nexport d to POSIX file \"{dst_esc}\" as PDF\nclose d saving no\nend tell"
+            );
+            if std::process::Command::new("osascript")
+                .args(["-e", &osa])
+                .output()
+                .is_ok_and(|o| o.status.success())
+                && cached_pdf.is_file()
+            {
+                converted = true;
+            }
+        }
+
+        // 3. Fallback to LibreOffice (`soffice`) across OSes (skip missing absolute paths cleanly)
         if !converted {
             let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
                 vec![

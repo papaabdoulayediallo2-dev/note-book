@@ -16,6 +16,7 @@ import { notesApi } from '../api';
 import type { ExternalDocContent } from '../types';
 import { tokenizeCodeLine } from '../utils/markdownEngine';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { PptVisualSlideDeck } from './PptVisualSlideDeck';
 
 interface NativeDocViewerProps {
   path: string;
@@ -90,6 +91,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   });
   const [renderingOfficePdf, setRenderingOfficePdf] = useState(false);
   const [officePdfError, setOfficePdfError] = useState<string | null>(null);
+  const [pptxPreviewFailed, setPptxPreviewFailed] = useState(false);
   const [rawBytes, setRawBytes] = useState<Uint8Array | null>(null);
   const pptxPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const docxPreviewHostRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +151,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
 
   const loadDoc = async (forceRefresh = false) => {
     setError(null);
+    setPptxPreviewFailed(false);
     setSheetIdx(0);
     setSearchTerm('');
     setEditingText(false);
@@ -230,13 +233,13 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   // Built-in OOXML renderer fallback while official Office PDF generates or when Office is absent
   useEffect(() => {
     const host = pptxPreviewHostRef.current;
-    if (!host || !rawBytes || doc?.ext.toLowerCase() !== 'pptx' || officePdfUrl) return;
+    if (!host || !rawBytes || doc?.ext.toLowerCase() !== 'pptx' || officePdfUrl || pptIncludeNotes || pptxPreviewFailed) return;
     host.innerHTML = '';
     const w = Math.max(360, Math.min(host.clientWidth - 24 || 840, 980));
     const h = Math.round((w * 9) / 16);
     const previewer = initPptxPreview(host, { width: w, height: h, mode: 'list' });
     const buf = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength) as ArrayBuffer;
-    previewer.preview(buf).catch(() => {});
+    previewer.preview(buf).catch(() => setPptxPreviewFailed(true));
     return () => {
       try {
         previewer.destroy();
@@ -244,7 +247,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
         // ignore cleanup errors
       }
     };
-  }, [rawBytes, doc?.ext, officePdfUrl]);
+  }, [rawBytes, doc?.ext, officePdfUrl, pptIncludeNotes, pptxPreviewFailed]);
 
   useEffect(() => {
     const host = docxPreviewHostRef.current;
@@ -535,23 +538,15 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                 title={`${doc.name} (Rendu officiel PowerPoint)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
               />
-            ) : doc.ext.toLowerCase() === 'pptx' ? (
+            ) : doc.ext.toLowerCase() === 'pptx' && !pptIncludeNotes && !pptxPreviewFailed ? (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
-                {renderingOfficePdf ? (
+                {renderingOfficePdf && (
                   <div
                     className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
                     style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.accent }}
                   >
                     <RefreshCw className="w-3 h-3 animate-spin" />
                     Préparation du rendu officiel Microsoft PowerPoint (diapos masquées & pages de notes incluses)...
-                  </div>
-                ) : officePdfError && (
-                  <div
-                    className="px-3 py-1 border-b text-[11px] truncate shrink-0"
-                    style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.muted }}
-                    title={officePdfError}
-                  >
-                    Aperçu intégré — rendu natif Office indisponible sur ce poste ({officePdfError})
                   </div>
                 )}
                 <div
@@ -568,37 +563,19 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                     style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.accent }}
                   >
                     <RefreshCw className="w-3 h-3 animate-spin" />
-                    Rendu officiel PowerPoint en cours (aperçu texte/notes disponible ci-dessous)...
+                    Rendu officiel PowerPoint en cours (aperçu visuel autonome affiché ci-dessous)...
                   </div>
                 )}
-                <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-                  {!renderingOfficePdf && (
-                    <div className="text-[11px] opacity-75 text-center" title={officePdfError ?? undefined}>
-                      {officePdfError
-                        ? `Rendu natif Office indisponible sur ce poste : ${officePdfError}`
-                        : 'Affichage des diapositives et notes extraites :'}
-                    </div>
-                  )}
-                  {doc.pptx_slides.map((s) => (
-                    <div
-                      key={s.index}
-                      className="max-w-3xl mx-auto rounded-xl border p-5 space-y-2.5 shadow"
-                      style={{ background: theme.cardBg, borderColor: theme.border }}
-                    >
-                      <div className="font-bold text-sm" style={{ color: theme.heading }}>
-                        Diapo {s.index} — {s.title}
-                      </div>
-                      {s.paragraphs.map((p, idx) => (
-                        <div key={idx} className="text-xs opacity-90">• {p}</div>
-                      ))}
-                      {s.notes && (
-                        <div className="pt-2 mt-2 border-t text-xs whitespace-pre-wrap opacity-85" style={{ borderColor: theme.border }}>
-                          {s.notes}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                <PptVisualSlideDeck
+                  slides={doc.pptx_slides}
+                  includeNotes={pptIncludeNotes}
+                  theme={theme}
+                  notice={
+                    !renderingOfficePdf && officePdfError
+                      ? `Mode visuel autonome intégré (sans PowerPoint/LibreOffice)`
+                      : null
+                  }
+                />
               </div>
             )}
           </div>

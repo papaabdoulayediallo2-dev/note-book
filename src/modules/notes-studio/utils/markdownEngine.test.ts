@@ -1260,5 +1260,9 @@ test('Editor formatting toolbar is collapsible and header tools live in right dr
     rustDocsViewerSrc.includes('PrintOptions.Ranges.Add') && rustDocsViewerSrc.includes('0xEFu8'),
     'docs_viewer.rs must pass valid COM PrintRange object and UTF-8 BOM to PowerShell',
   );
+  assert.ok(
+    rustDocsViewerSrc.includes('parse_ppt_slides_visual') && docViewerSrc.includes('PptVisualSlideDeck'),
+    'Standalone pure-Rust/React PPT visual slide deck must render without Office or LibreOffice',
+  );
 });
 
