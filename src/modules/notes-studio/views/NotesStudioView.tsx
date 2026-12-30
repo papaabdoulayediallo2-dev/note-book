@@ -32,7 +32,6 @@ import {
   Minimize2,
   MoreHorizontal,
   PanelLeft,
-  PanelRight,
   Pencil,
   Pin,
   Plus,
@@ -71,7 +70,6 @@ import { NoteVoiceMemoModal } from '../components/NoteVoiceMemoModal';
 import { NoteWysiwygEditor } from '../components/NoteWysiwygEditor';
 import { NotesCommandPalette, type NotesQuickCommand } from '../components/NotesCommandPalette';
 import { NotesDatabaseModal } from '../components/NotesDatabaseModal';
-import { NotesInspectorDrawer } from '../components/NotesInspectorDrawer';
 import { NotesListColumn, flattenFoldersTree } from '../components/NotesListColumn';
 import { NotesSettingsModal } from '../components/NotesSettingsModal';
 import { NotesSidebar } from '../components/NotesSidebar';
@@ -84,7 +82,6 @@ import { VaultAndSyncModal } from '../components/VaultAndSyncModal';
 import { VaultMaintenanceModal } from '../components/VaultMaintenanceModal';
 import { VersionHistoryModal } from '../components/VersionHistoryModal';
 import type {
-  BacklinkHit,
   MountedFileItem,
   MountedFolderTree,
   NoteAttachment,
@@ -102,7 +99,6 @@ import { renderNoteToJpgDataUrl } from '../utils/jpgExporter';
 import {
   buildHierarchicalTagTree,
   formatNoteImageMarkdown,
-  moveTaskLine,
   slugifyHeading,
   sortMarkdownTableByColumn,
   toggleTaskAtLine,
@@ -139,16 +135,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [splitDirectEdit, setSplitDirectEdit] = useState<boolean>(false);
   const [unlockedPlaintext, setUnlockedPlaintext] = useState<Record<string, { text: string; password: string }>>({});
   const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
-  const [backlinks, setBacklinks] = useState<BacklinkHit[]>([]);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [showSidebar, setShowSidebar] = useState(
     !isDetached || !initialNoteId || initialNoteId === 'main' || initialNoteId === 'active',
   );
   const [showList, setShowList] = useState(false);
-  const [showInspector, setShowInspector] = useState(
-    typeof window !== 'undefined' ? window.innerWidth >= 1420 : false,
-  );
   const [zenMode, setZenMode] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -199,14 +191,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [layoutSizes, setLayoutSizes] = useState<{
     sidebarWidth: number;
     listWidth: number;
-    inspectorWidth: number;
     splitRatio: number;
     workspaceSplitRatio: number;
   }>(() => {
     const defaults = {
       sidebarWidth: 224,
       listWidth: 248,
-      inspectorWidth: 240,
       splitRatio: 50,
       workspaceSplitRatio: 50,
     };
@@ -217,7 +207,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         return {
           sidebarWidth: Math.min(380, Math.max(170, Number(parsed.sidebarWidth) || 224)),
           listWidth: Math.min(460, Math.max(185, Number(parsed.listWidth) || 248)),
-          inspectorWidth: Math.min(420, Math.max(185, Number(parsed.inspectorWidth) || 240)),
           splitRatio: Math.min(78, Math.max(22, Number(parsed.splitRatio) || 50)),
           workspaceSplitRatio: Math.min(80, Math.max(20, Number(parsed.workspaceSplitRatio) || 50)),
         };
@@ -230,7 +219,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const dragOriginRef = useRef({
     sidebarWidth: 224,
     listWidth: 248,
-    inspectorWidth: 240,
     splitRatio: 50,
     splitWidthPx: 800,
     workspaceSplitRatio: 50,
@@ -452,13 +440,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     [flushPendingSave, historyIdx, unlockedPlaintext],
   );
 
-  // Sync backlinks and auto-load small image/sketch attachment previews for selected note
+  // Auto-load small image/sketch attachment previews for selected note
   useEffect(() => {
-    if (!activeNote) {
-      setBacklinks([]);
-      return;
-    }
-    notesApi.getBacklinks(activeNote.id).then(setBacklinks).catch(() => setBacklinks([]));
+    if (!activeNote) return;
     for (const att of activeNote.attachments) {
       if ((att.kind === 'image' || att.kind === 'sketch') && !attachmentUrls[att.id]) {
         notesApi
@@ -670,13 +654,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const handleToggleTask = (lineIdx: number) => {
     if (!activeNote || activeNote.is_read_only) return;
     const next = toggleTaskAtLine(draftContent, lineIdx);
-    setDraftContent(next);
-    scheduleDraftSave(draftTitle, next);
-  };
-
-  const handleMoveTask = (lineIdx: number, dir: 'up' | 'down') => {
-    if (!activeNote || activeNote.is_read_only) return;
-    const next = moveTaskLine(draftContent, lineIdx, dir);
     setDraftContent(next);
     scheduleDraftSave(draftTitle, next);
   };
@@ -1616,15 +1593,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setShowInspector((s) => !s)}
-              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
-              title="Inspecteur (Plan, Backlinks, Tâches, Stats)"
-            >
-              <PanelRight className="w-4 h-4" />
-            </button>
           </div>
         )}
       </header>
@@ -2831,81 +2799,6 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             )}
           </div>
         </div>
-
-        {!zenMode && showInspector && activeNote && (
-          <>
-            <PaneResizer
-              theme={theme}
-              title="Glisser pour redimensionner l'inspecteur (double-clic = défaut)"
-              onDragStart={() => {
-                dragOriginRef.current.inspectorWidth = layoutSizes.inspectorWidth;
-              }}
-              onDragDelta={(dx) =>
-                setLayoutSizes((prev) => ({
-                  ...prev,
-                  inspectorWidth: Math.round(Math.min(420, Math.max(185, dragOriginRef.current.inspectorWidth - dx))),
-                }))
-              }
-              onReset={() => setLayoutSizes((prev) => ({ ...prev, inspectorWidth: 240 }))}
-            />
-            <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.inspectorWidth }}>
-              <NotesInspectorDrawer
-            note={activeNote}
-            content={draftContent}
-            backlinks={backlinks}
-            allNotes={snapshot.notes}
-            theme={theme}
-            onJumpToHeading={(id) => {
-              if (viewMode === 'editor') setViewMode('split');
-              requestAnimationFrame(() => {
-                document.getElementById(`note-heading-${id}`)?.scrollIntoView({ behavior: 'smooth' });
-              });
-            }}
-            onJumpToNoteId={async (id) => {
-              const target = snapshot.notes.find((n) => n.id === id);
-              if (target) await selectNote(target);
-            }}
-            onToggleTask={handleToggleTask}
-            onMoveTask={handleMoveTask}
-            onInsertAttachmentInline={(att) => {
-              const url = attachmentUrls[att.id];
-              insertAttachmentImageIntoPage(att, url);
-            }}
-            onEditSketch={(att) => setSketchTarget(att)}
-            onCropAttachment={async (att) => {
-              try {
-                const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
-                setCropTarget({ att, dataUrl: url });
-              } catch (e) {
-                notify(String(e));
-              }
-            }}
-            onRunOcr={async (att) => {
-              try {
-                const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
-                await refreshWorkspace();
-                notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
-              } catch (e) {
-                notify(String(e));
-              }
-            }}
-            onOpenAttachmentOs={(att) => {
-              notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
-            }}
-            onRemoveAttachment={async (att) => {
-              try {
-                await notesApi.removeAttachment(activeNote.id, att.id);
-                await refreshWorkspace();
-                notify(`Pièce jointe « ${att.name} » supprimée.`);
-              } catch (e) {
-                notify(String(e));
-              }
-            }}
-            onClose={() => setShowInspector(false)}
-          />
-            </div>
-          </>
-        )}
 
         {!zenMode && showCommentsDrawer && activeNote && (
           <NoteCommentsDrawer
