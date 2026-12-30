@@ -1741,7 +1741,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           </>
         )}
 
-        {/* VS Code Multi-Tab Strip + Split Panes Workspace */}
+        {/* Multi-Tab Strip + Split Panes Workspace */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {!zenMode && (resolvedTabs.length > 0 || paneSplitLayout !== 'single') && (
             <div
@@ -1861,7 +1861,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 })}
               </div>
 
-              {/* VS Code Split Layout Switcher */}
+              {/* Split Layout Switcher */}
               <div
                 className="inline-flex items-center rounded-lg border p-0.5 shrink-0"
                 style={{ borderColor: theme.border, background: theme.appBg }}
@@ -2598,7 +2598,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
                       <Split className="w-8 h-8 opacity-40" style={{ color: theme.accent }} />
                       <div className="text-xs font-semibold" style={{ color: theme.heading }}>
-                        Volet 2 prêt (Split VS Code)
+                        Volet 2 prêt (Split côte à côte)
                       </div>
                       <p className="text-[11px] max-w-xs" style={{ color: theme.muted }}>
                         Cliquez sur l’icône <strong style={{ color: theme.accent }}>◫</strong> d’un PDF, PowerPoint, Word, Excel ou onglet dans l’explorateur de gauche pour l’afficher ici.

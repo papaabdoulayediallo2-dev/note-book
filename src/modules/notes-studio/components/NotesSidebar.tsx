@@ -551,7 +551,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
               e.stopPropagation();
               onOpenExternalDoc(f, true);
             }}
-            title="Ouvrir à côté en Split (VS Code)"
+            title="Ouvrir à côté en Split"
             className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
             style={{ color: theme.accent }}
           >

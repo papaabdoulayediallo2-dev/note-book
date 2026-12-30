@@ -457,7 +457,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
             <button
               type="button"
               onClick={onOpenSideBySide}
-              title="Ouvrir côte à côte (Split VS Code)"
+              title="Ouvrir côte à côte (Split)"
               className="p-1 rounded-lg border cursor-pointer hover:bg-white/5"
               style={{ borderColor: theme.border }}
             >

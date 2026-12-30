@@ -1041,7 +1041,7 @@ test('External .md folder vault, Notion/Obsidian frontmatter & bulk import + Git
   }
 });
 
-test('VS Code multi-tab split workspace, folder file explorer & native PDF/Office doc viewer are wired', () => {
+test('Multi-tab split workspace, folder file explorer & native PDF/Office doc viewer are wired', () => {
   const cmdsRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/commands/notes_studio.rs'), 'utf8');
   const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
   const webStoreSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/api/webStore.ts'), 'utf8');
