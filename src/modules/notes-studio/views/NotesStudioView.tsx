@@ -542,7 +542,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     APP_ICON_OPTIONS.find((i) => i.id === snapshot?.config.app_icon)?.glyph ?? '🪶';
 
   useEffect(() => {
-    if (!isDetached || !snapshot?.config.theme) return;
+    if (!snapshot?.config.theme) return;
     syncWindowThemeChrome(
       {
         bgHex: theme.sidebarBg,
@@ -552,15 +552,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       },
       'self',
     ).catch(() => {});
-  }, [isDetached, snapshot?.config.theme, theme.sidebarBg, theme.heading, theme.accent, theme.isDark]);
+  }, [snapshot?.config.theme, theme.sidebarBg, theme.heading, theme.accent, theme.isDark]);
 
   useEffect(() => {
-    if (!isDetached) return;
     const windowTitle = activeNote?.title
       ? `${activeNote.title} — Note-Book`
       : 'Note-Book — Notes Pro & Wiki';
     void setAppWindowTitle(windowTitle);
-  }, [isDetached, activeNote?.title]);
+  }, [activeNote?.title]);
 
   const quickCommands = useMemo<NotesQuickCommand[]>(
     () => [
@@ -798,7 +797,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
   return (
     <div
-      className={`flex flex-col w-full overflow-hidden ${isDetached ? 'h-full border-0' : 'rounded-xl border h-[calc(100vh-118px)] min-h-[560px]'}`}
+      className="flex flex-col w-full h-full overflow-hidden border-0"
       style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
     >
       {/* Top Action Bar (OS native titlebar handles title, drag & Snap Layouts when detached) */}

@@ -28,8 +28,8 @@ export function App() {
       className="h-screen w-screen overflow-hidden flex flex-col"
       style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}
     >
-      <div className="flex-1 min-h-0">
-        <NotesStudioView initialNoteId={noteId} />
+      <div className="flex-1 min-h-0 h-full">
+        <NotesStudioView isDetached initialNoteId={noteId} />
       </div>
     </div>
   );
