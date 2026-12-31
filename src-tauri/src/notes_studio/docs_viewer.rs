@@ -8,7 +8,7 @@ use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -3126,6 +3126,602 @@ pub fn read_external_raw_b64(path: &Path) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+fn odp_xml_attr(tag: &str, attr: &str) -> Option<String> {
+    let needle_dq = format!(r#"{attr}=""#);
+    if let Some(pos) = tag.find(&needle_dq) {
+        let rest = &tag[pos + needle_dq.len()..];
+        if let Some(end) = rest.find('"') {
+            return Some(rest[..end].to_string());
+        }
+    }
+    let needle_sq = format!("{attr}='");
+    if let Some(pos) = tag.find(&needle_sq) {
+        let rest = &tag[pos + needle_sq.len()..];
+        if let Some(end) = rest.find('\'') {
+            return Some(rest[..end].to_string());
+        }
+    }
+    None
+}
+
+fn odp_set_or_insert_attr(tag: &str, attr: &str, new_val: &str) -> String {
+    let needle_dq = format!(r#"{attr}=""#);
+    if let Some(pos) = tag.find(&needle_dq) {
+        let start = pos + needle_dq.len();
+        if let Some(end_rel) = tag[start..].find('"') {
+            let mut out = String::with_capacity(tag.len() + new_val.len());
+            out.push_str(&tag[..start]);
+            out.push_str(new_val);
+            out.push_str(&tag[start + end_rel..]);
+            return out;
+        }
+    }
+    let needle_sq = format!("{attr}='");
+    if let Some(pos) = tag.find(&needle_sq) {
+        let start = pos + needle_sq.len();
+        if let Some(end_rel) = tag[start..].find('\'') {
+            let mut out = String::with_capacity(tag.len() + new_val.len());
+            out.push_str(&tag[..start]);
+            out.push_str(new_val);
+            out.push_str(&tag[start + end_rel..]);
+            return out;
+        }
+    }
+    if let Some(idx) = tag.rfind("/>") {
+        let mut out = String::with_capacity(tag.len() + attr.len() + new_val.len() + 4);
+        out.push_str(&tag[..idx]);
+        out.push(' ');
+        out.push_str(attr);
+        out.push_str("=\"");
+        out.push_str(new_val);
+        out.push_str("\"/>");
+        return out;
+    }
+    if let Some(idx) = tag.rfind('>') {
+        let mut out = String::with_capacity(tag.len() + attr.len() + new_val.len() + 4);
+        out.push_str(&tag[..idx]);
+        out.push(' ');
+        out.push_str(attr);
+        out.push_str("=\"");
+        out.push_str(new_val);
+        out.push_str("\">");
+        return out;
+    }
+    tag.to_string()
+}
+
+fn odp_parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let s = hex.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn odp_luminance(r: u8, g: u8, b: u8) -> f32 {
+    0.2126 * (r as f32 / 255.0) + 0.7152 * (g as f32 / 255.0) + 0.0722 * (b as f32 / 255.0)
+}
+
+fn odp_is_pale_or_yellow_on_light(hex: &str) -> bool {
+    let Some((r, g, b)) = odp_parse_hex_rgb(hex) else {
+        return false;
+    };
+    let lum = odp_luminance(r, g, b);
+    lum > 0.48 || (r >= 165 && g >= 145 && b <= 150 && lum > 0.35)
+}
+
+fn odp_parse_pt(val: &str) -> Option<f32> {
+    let t = val.trim().to_ascii_lowercase();
+    t.strip_suffix("pt")?.trim().parse::<f32>().ok()
+}
+
+fn odp_dim_exceeds_cm(val: &str, max_cm: f32) -> bool {
+    let t = val.trim().to_ascii_lowercase();
+    if let Some(n) = t.strip_suffix("cm").and_then(|s| s.trim().parse::<f32>().ok()) {
+        return n > max_cm;
+    }
+    if let Some(n) = t.strip_suffix("mm").and_then(|s| s.trim().parse::<f32>().ok()) {
+        return (n / 10.0) > max_cm;
+    }
+    if let Some(n) = t.strip_suffix("in").and_then(|s| s.trim().parse::<f32>().ok()) {
+        return (n * 2.54) > max_cm;
+    }
+    if let Some(n) = t.strip_suffix("pt").and_then(|s| s.trim().parse::<f32>().ok()) {
+        return (n * 0.0352778) > max_cm;
+    }
+    false
+}
+
+#[derive(Debug, Clone)]
+struct OdpStyleEntry {
+    family: String,
+    parent: Option<String>,
+    raw_xml: String,
+}
+
+fn odp_collect_styles(xml: &str, out: &mut HashMap<String, OdpStyleEntry>) {
+    let mut cursor = 0usize;
+    while let Some(rel_start) = xml[cursor..].find("<style:style") {
+        let start = cursor + rel_start;
+        let after = xml.as_bytes().get(start + 12).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')) {
+            cursor = start + 12;
+            continue;
+        }
+        let Some(open_end_rel) = xml[start..].find('>') else {
+            break;
+        };
+        let open_end = start + open_end_rel;
+        let open_tag = &xml[start..=open_end];
+        let full_end = if open_tag.ends_with("/>") {
+            open_end + 1
+        } else if let Some(close_rel) = xml[open_end + 1..].find("</style:style>") {
+            open_end + 1 + close_rel + "</style:style>".len()
+        } else {
+            cursor = open_end + 1;
+            continue;
+        };
+
+        if let Some(name) = odp_xml_attr(open_tag, "style:name") {
+            let family = odp_xml_attr(open_tag, "style:family").unwrap_or_default();
+            let parent = odp_xml_attr(open_tag, "style:parent-style-name");
+            out.insert(
+                name,
+                OdpStyleEntry {
+                    family,
+                    parent,
+                    raw_xml: xml[start..full_end].to_string(),
+                },
+            );
+        }
+        cursor = full_end;
+    }
+}
+
+fn odp_resolve_inherited_attr(
+    style_name: &str,
+    attr: &str,
+    styles: &HashMap<String, OdpStyleEntry>,
+) -> Option<String> {
+    let mut cur = Some(style_name.to_string());
+    for _ in 0..8 {
+        let Some(name) = cur else {
+            break;
+        };
+        let entry = styles.get(&name)?;
+        if let Some(v) = odp_xml_attr(&entry.raw_xml, attr) {
+            return Some(v);
+        }
+        cur = entry.parent.clone();
+    }
+    None
+}
+
+fn odp_style_has_dark_fill(style_name: &str, styles: &HashMap<String, OdpStyleEntry>) -> bool {
+    let fill = odp_resolve_inherited_attr(style_name, "draw:fill", styles);
+    if !matches!(fill.as_deref(), Some("solid")) {
+        return false;
+    }
+    let Some(color) = odp_resolve_inherited_attr(style_name, "draw:fill-color", styles) else {
+        return false;
+    };
+    odp_parse_hex_rgb(&color)
+        .map(|(r, g, b)| odp_luminance(r, g, b) < 0.45)
+        .unwrap_or(false)
+}
+
+fn odp_rewrite_child_tag<F>(style_xml: &str, tag_name: &str, mut f: F) -> (String, bool)
+where
+    F: FnMut(&str) -> String,
+{
+    let open_prefix = format!("<{tag_name}");
+    if let Some(start) = style_xml.find(&open_prefix) {
+        let after = style_xml.as_bytes().get(start + open_prefix.len()).copied();
+        if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'))
+            && let Some(end_rel) = style_xml[start..].find('>')
+        {
+            let end = start + end_rel + 1;
+            let orig_tag = &style_xml[start..end];
+            let new_tag = f(orig_tag);
+            let mut out = String::with_capacity(style_xml.len() + new_tag.len());
+            out.push_str(&style_xml[..start]);
+            out.push_str(&new_tag);
+            out.push_str(&style_xml[end..]);
+            return (out, true);
+        }
+    }
+    (style_xml.to_string(), false)
+}
+
+fn odp_insert_before_style_close(style_xml: &str, child_tag: &str) -> String {
+    if let Some(idx) = style_xml.rfind("</style:style>") {
+        let mut out = String::with_capacity(style_xml.len() + child_tag.len());
+        out.push_str(&style_xml[..idx]);
+        out.push_str(child_tag);
+        out.push_str(&style_xml[idx..]);
+        return out;
+    }
+    if let Some(idx) = style_xml.rfind("/>") {
+        let mut out = String::with_capacity(style_xml.len() + child_tag.len() + 16);
+        out.push_str(&style_xml[..idx]);
+        out.push('>');
+        out.push_str(child_tag);
+        out.push_str("</style:style>");
+        return out;
+    }
+    style_xml.to_string()
+}
+
+fn odp_build_cloned_notes_style(
+    orig_name: &str,
+    new_name: &str,
+    dark_fill: bool,
+    styles: &HashMap<String, OdpStyleEntry>,
+) -> String {
+    let base_entry = styles.get(orig_name);
+    let mut xml = base_entry
+        .map(|e| e.raw_xml.clone())
+        .unwrap_or_else(|| format!(r#"<style:style style:name="{orig_name}" style:family="text"/>"#));
+
+    // Rename style:name on outer <style:style ...> tag
+    if let Some(gt) = xml.find('>') {
+        let open_renamed = odp_set_or_insert_attr(&xml[..=gt], "style:name", new_name);
+        let rest = xml[gt + 1..].to_string();
+        xml = format!("{open_renamed}{rest}");
+    }
+
+    let family = base_entry.map(|e| e.family.as_str()).unwrap_or("");
+    let resolved_color = odp_resolve_inherited_attr(orig_name, "fo:color", styles);
+    let fix_pale_color = !dark_fill
+        && resolved_color
+            .as_deref()
+            .is_some_and(odp_is_pale_or_yellow_on_light);
+    let resolved_pt = odp_resolve_inherited_attr(orig_name, "fo:font-size", styles)
+        .and_then(|v| odp_parse_pt(&v));
+    let scaled_pt = resolved_pt
+        .filter(|&pt| pt >= 9.5)
+        .map(|pt| (pt * 0.88).max(8.5));
+
+    // 1. Text properties: fix pale/yellow color on light surface + scale font size slightly
+    if fix_pale_color || scaled_pt.is_some() {
+        let scale_tag_fonts = |tag: &str| -> String {
+            let mut t = tag.to_string();
+            if fix_pale_color {
+                t = odp_set_or_insert_attr(&t, "fo:color", "#111827");
+                if odp_xml_attr(&t, "style:use-window-font-color").is_some() {
+                    t = odp_set_or_insert_attr(&t, "style:use-window-font-color", "false");
+                }
+            }
+            for attr_name in ["fo:font-size", "style:font-size-asian", "style:font-size-complex"] {
+                if let Some(cur_sz) = odp_xml_attr(&t, attr_name).and_then(|v| odp_parse_pt(&v)) {
+                    if cur_sz >= 9.5 {
+                        let next_sz = (cur_sz * 0.88).max(8.5);
+                        t = odp_set_or_insert_attr(&t, attr_name, &format!("{next_sz:.1}pt"));
+                    }
+                } else if attr_name == "fo:font-size"
+                    && let Some(next_sz) = scaled_pt
+                {
+                    t = odp_set_or_insert_attr(&t, "fo:font-size", &format!("{next_sz:.1}pt"));
+                }
+            }
+            t
+        };
+
+        let (updated, found_tp) = odp_rewrite_child_tag(&xml, "style:text-properties", scale_tag_fonts);
+        if found_tp {
+            xml = updated;
+        } else {
+            let mut tp = "<style:text-properties".to_string();
+            if fix_pale_color {
+                tp.push_str(r##" fo:color="#111827""##);
+            }
+            if let Some(next_sz) = scaled_pt {
+                tp.push_str(&format!(r#" fo:font-size="{next_sz:.1}pt""#));
+            }
+            tp.push_str("/>");
+            xml = odp_insert_before_style_close(&xml, &tp);
+        }
+    }
+
+    // 2. Paragraph properties: prevent LibreOffice inflated leading/margins from overflowing onto shapes below
+    if matches!(family, "paragraph" | "presentation" | "graphic" | "") {
+        let cap_margin_top = odp_resolve_inherited_attr(orig_name, "fo:margin-top", styles)
+            .is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05));
+        let cap_margin_bottom = odp_resolve_inherited_attr(orig_name, "fo:margin-bottom", styles)
+            .is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05));
+
+        let fix_para = |tag: &str| -> String {
+            let mut t = tag.to_string();
+            if let Some(lh) = odp_xml_attr(&t, "fo:line-height") {
+                let is_tall = lh.trim().eq_ignore_ascii_case("normal")
+                    || lh
+                        .trim()
+                        .strip_suffix('%')
+                        .and_then(|s| s.trim().parse::<f32>().ok())
+                        .is_some_and(|pct| pct > 102.0);
+                if is_tall {
+                    t = odp_set_or_insert_attr(&t, "fo:line-height", "100%");
+                }
+            } else {
+                t = odp_set_or_insert_attr(&t, "fo:line-height", "100%");
+            }
+            if cap_margin_top || odp_xml_attr(&t, "fo:margin-top").is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05)) {
+                t = odp_set_or_insert_attr(&t, "fo:margin-top", "0.04cm");
+            }
+            if cap_margin_bottom || odp_xml_attr(&t, "fo:margin-bottom").is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05)) {
+                t = odp_set_or_insert_attr(&t, "fo:margin-bottom", "0.04cm");
+            }
+            t
+        };
+        let (updated, found_pp) = odp_rewrite_child_tag(&xml, "style:paragraph-properties", fix_para);
+        if found_pp {
+            xml = updated;
+        } else if matches!(family, "paragraph" | "presentation") {
+            let mut pp = r#"<style:paragraph-properties fo:line-height="100%""#.to_string();
+            if cap_margin_top {
+                pp.push_str(r#" fo:margin-top="0.04cm""#);
+            }
+            if cap_margin_bottom {
+                pp.push_str(r#" fo:margin-bottom="0.04cm""#);
+            }
+            pp.push_str("/>");
+            xml = odp_insert_before_style_close(&xml, &pp);
+        }
+    }
+
+    // 3. Graphic properties: compact internal box padding on bordered shapes
+    if matches!(family, "graphic" | "presentation") {
+        let (updated, found_gp) = odp_rewrite_child_tag(&xml, "style:graphic-properties", |tag| {
+            let mut t = tag.to_string();
+            for p_attr in ["fo:padding-top", "fo:padding-bottom"] {
+                if let Some(pv) = odp_xml_attr(&t, p_attr)
+                    && odp_dim_exceeds_cm(&pv, 0.06)
+                {
+                    t = odp_set_or_insert_attr(&t, p_attr, "0.04cm");
+                }
+            }
+            t
+        });
+        if found_gp {
+            xml = updated;
+        }
+    }
+
+    xml
+}
+
+fn sanitize_impress_odp_notes_xml(content_xml: &str, styles_xml: &str) -> String {
+    let mut all_styles: HashMap<String, OdpStyleEntry> = HashMap::new();
+    odp_collect_styles(styles_xml, &mut all_styles);
+    odp_collect_styles(content_xml, &mut all_styles);
+
+    let mut cloned_map: HashMap<(String, bool), String> = HashMap::new();
+    let mut generated_styles: Vec<String> = Vec::new();
+    let mut style_seq = 0usize;
+
+    let mut get_or_clone_style = |orig: &str, dark_fill: bool| -> String {
+        let key = (orig.to_string(), dark_fill);
+        if let Some(existing) = cloned_map.get(&key) {
+            return existing.clone();
+        }
+        style_seq += 1;
+        let new_name = format!("nbnotes_{style_seq}");
+        let built = odp_build_cloned_notes_style(orig, &new_name, dark_fill, &all_styles);
+        generated_styles.push(built);
+        cloned_map.insert(key, new_name.clone());
+        new_name
+    };
+
+    // Process only <presentation:notes ...>...</presentation:notes> blocks
+    let mut result = String::with_capacity(content_xml.len() + 2048);
+    let mut cursor = 0usize;
+    while let Some(rel_start) = content_xml[cursor..].find("<presentation:notes") {
+        let notes_start = cursor + rel_start;
+        let after = content_xml.as_bytes().get(notes_start + 19).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')) {
+            result.push_str(&content_xml[cursor..notes_start + 19]);
+            cursor = notes_start + 19;
+            continue;
+        }
+        let Some(close_rel) = content_xml[notes_start..].find("</presentation:notes>") else {
+            break;
+        };
+        let notes_end = notes_start + close_rel + "</presentation:notes>".len();
+        result.push_str(&content_xml[cursor..notes_start]);
+
+        let notes_block = &content_xml[notes_start..notes_end];
+        let mut rewritten_notes = String::with_capacity(notes_block.len() + 512);
+        let mut nc = 0usize;
+        let mut frame_stack: Vec<(String, bool)> = Vec::new();
+        let mut in_thumb = false;
+
+        while let Some(lt_rel) = notes_block[nc..].find('<') {
+            let lt = nc + lt_rel;
+            rewritten_notes.push_str(&notes_block[nc..lt]);
+            let Some(gt_rel) = notes_block[lt..].find('>') else {
+                rewritten_notes.push_str(&notes_block[lt..]);
+                nc = notes_block.len();
+                break;
+            };
+            let gt = lt + gt_rel;
+            let raw_tag = &notes_block[lt..=gt];
+            let self_closing = raw_tag.ends_with("/>");
+
+            if raw_tag.starts_with("<?") || raw_tag.starts_with("<!") {
+                rewritten_notes.push_str(raw_tag);
+                nc = gt + 1;
+                continue;
+            }
+
+            let tag_name = raw_tag
+                .trim_start_matches("</")
+                .trim_start_matches('<')
+                .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .next()
+                .unwrap_or("");
+
+            if raw_tag.starts_with("</") {
+                if tag_name == "draw:page-thumbnail" {
+                    in_thumb = false;
+                } else if let Some((top_tag, _)) = frame_stack.last()
+                    && top_tag == tag_name
+                {
+                    frame_stack.pop();
+                }
+                rewritten_notes.push_str(raw_tag);
+                nc = gt + 1;
+                continue;
+            }
+
+            if tag_name == "draw:page-thumbnail" {
+                if !self_closing {
+                    in_thumb = true;
+                }
+                rewritten_notes.push_str(raw_tag);
+                nc = gt + 1;
+                continue;
+            }
+
+            if in_thumb {
+                rewritten_notes.push_str(raw_tag);
+                nc = gt + 1;
+                continue;
+            }
+
+            let mut container_dark = frame_stack.last().map(|(_, d)| *d).unwrap_or(false);
+            let is_container = matches!(
+                tag_name,
+                "draw:frame" | "draw:custom-shape" | "draw:rect" | "draw:circle" | "draw:ellipse"
+            );
+            if is_container {
+                let st_draw = odp_xml_attr(raw_tag, "draw:style-name");
+                let st_pres = odp_xml_attr(raw_tag, "presentation:style-name");
+                let has_dark = st_draw
+                    .as_deref()
+                    .is_some_and(|s| odp_style_has_dark_fill(s, &all_styles))
+                    || st_pres
+                        .as_deref()
+                        .is_some_and(|s| odp_style_has_dark_fill(s, &all_styles));
+                container_dark = has_dark;
+                if !self_closing {
+                    frame_stack.push((tag_name.to_string(), container_dark));
+                }
+            }
+
+            let mut tag_out = raw_tag.to_string();
+            for s_attr in ["text:style-name", "draw:style-name", "presentation:style-name"] {
+                if let Some(orig_s) = odp_xml_attr(&tag_out, s_attr) {
+                    let cloned_s = get_or_clone_style(&orig_s, container_dark);
+                    tag_out = odp_set_or_insert_attr(&tag_out, s_attr, &cloned_s);
+                }
+            }
+            rewritten_notes.push_str(&tag_out);
+            nc = gt + 1;
+        }
+        rewritten_notes.push_str(&notes_block[nc..]);
+        result.push_str(&rewritten_notes);
+        cursor = notes_end;
+    }
+    result.push_str(&content_xml[cursor..]);
+
+    if generated_styles.is_empty() {
+        return result;
+    }
+
+    let extra_styles = generated_styles.join("");
+    if let Some(pos) = result.find("</office:automatic-styles>") {
+        let mut with_styles = String::with_capacity(result.len() + extra_styles.len());
+        with_styles.push_str(&result[..pos]);
+        with_styles.push_str(&extra_styles);
+        with_styles.push_str(&result[pos..]);
+        return with_styles;
+    }
+    if let Some(pos) = result.find("<office:body>") {
+        let mut with_styles = String::with_capacity(result.len() + extra_styles.len() + 64);
+        with_styles.push_str(&result[..pos]);
+        with_styles.push_str("<office:automatic-styles>");
+        with_styles.push_str(&extra_styles);
+        with_styles.push_str("</office:automatic-styles>");
+        with_styles.push_str(&result[pos..]);
+        return with_styles;
+    }
+    result
+}
+
+fn sanitize_impress_odp_notes_file(odp_path: &Path) -> Result<(), String> {
+    let raw = fs::read(odp_path).map_err(|e| format!("Lecture ODP impossible : {e}"))?;
+    let mut reader = zip::ZipArchive::new(std::io::Cursor::new(&raw))
+        .map_err(|e| format!("Archive ODP invalide : {e}"))?;
+
+    let mut content_xml = String::new();
+    if let Ok(mut f) = reader.by_name("content.xml") {
+        let _ = f.read_to_string(&mut content_xml);
+    }
+    if content_xml.is_empty() || !content_xml.contains("<presentation:notes") {
+        return Ok(());
+    }
+    let mut styles_xml = String::new();
+    if let Ok(mut f) = reader.by_name("styles.xml") {
+        let _ = f.read_to_string(&mut styles_xml);
+    }
+
+    let sanitized_content = sanitize_impress_odp_notes_xml(&content_xml, &styles_xml);
+    if sanitized_content == content_xml {
+        return Ok(());
+    }
+
+    let tmp_path = odp_path.with_extension("odp.tmp");
+    {
+        let out_file = fs::File::create(&tmp_path).map_err(|e| format!("Écriture ODP temp impossible : {e}"))?;
+        let mut writer = zip::ZipWriter::new(out_file);
+
+        // Preserve mimetype entry uncompressed first per ODF specification
+        if let Ok(mut mf) = reader.by_name("mimetype") {
+            let mut mbytes = Vec::new();
+            let _ = mf.read_to_end(&mut mbytes);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer
+                .start_file("mimetype", opts)
+                .map_err(|e| format!("Écriture mimetype ODP : {e}"))?;
+            writer
+                .write_all(&mbytes)
+                .map_err(|e| format!("Écriture mimetype ODP : {e}"))?;
+        }
+
+        for i in 0..reader.len() {
+            let mut entry = reader.by_index(i).map_err(|e| e.to_string())?;
+            let name = entry.name().to_string();
+            if name == "mimetype" {
+                continue;
+            }
+            if entry.is_dir() {
+                let opts = zip::write::SimpleFileOptions::default();
+                let _ = writer.add_directory(name, opts);
+                continue;
+            }
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file(&name, opts).map_err(|e| e.to_string())?;
+            if name == "content.xml" {
+                writer
+                    .write_all(sanitized_content.as_bytes())
+                    .map_err(|e| e.to_string())?;
+            } else {
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                writer.write_all(&buf).map_err(|e| e.to_string())?;
+            }
+        }
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    fs::rename(&tmp_path, odp_path).map_err(|e| format!("Remplacement ODP impossible : {e}"))?;
+    Ok(())
+}
+
 pub fn render_office_file_to_pdf_data_url(
     path: &Path,
     include_notes: Option<bool>,
@@ -3159,7 +3755,7 @@ pub fn render_office_file_to_pdf_data_url(
         Some(false) => "n0",
         None => "auto",
     };
-    let key = format!("v5_{notes_tag}_{doc_hash:x}");
+    let key = format!("v6_{notes_tag}_{doc_hash:x}");
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
     static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -3181,8 +3777,8 @@ pub fn render_office_file_to_pdf_data_url(
         //    Direct PowerShell COM enum ints avoid slow inline C# JIT compilation and export both slides + notes in one session.
         #[cfg(target_os = "windows")]
         {
-            let alt_slides_pdf = cache_dir.join(format!("v5_n0_{doc_hash:x}.pdf"));
-            let alt_notes_pdf = cache_dir.join(format!("v5_n1_{doc_hash:x}.pdf"));
+            let alt_slides_pdf = cache_dir.join(format!("v6_n0_{doc_hash:x}.pdf"));
+            let alt_notes_pdf = cache_dir.join(format!("v6_n1_{doc_hash:x}.pdf"));
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
@@ -3391,8 +3987,48 @@ try {{
             };
 
             'lo_candidates: for bin in soffice_candidates {
+                // For Impress Notes Pages, first normalize to ODP and fix pale/yellow text on light boxes + spacing overflow
+                let mut pdf_input = work_src.clone();
+                let mut sanitized_odp_path: Option<PathBuf> = None;
+                if is_impress && include_notes == Some(true) {
+                    let odp_out_dir = cache_dir.join(format!("{key}_odp"));
+                    let _ = fs::create_dir_all(&odp_out_dir);
+                    let produced_odp = odp_out_dir.join(format!("{out_stem}.odp"));
+                    let _ = fs::remove_file(&produced_odp);
+                    let mut odp_cmd = std::process::Command::new(&bin);
+                    #[cfg(target_os = "windows")]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        odp_cmd.creation_flags(0x08000000);
+                    }
+                    let odp_res = odp_cmd
+                        .args([
+                            &profile_arg,
+                            "--headless",
+                            "--norestore",
+                            "--convert-to",
+                            "odp",
+                            "--outdir",
+                            &odp_out_dir.to_string_lossy(),
+                            &work_src.to_string_lossy(),
+                        ])
+                        .output();
+                    if let Ok(o) = odp_res
+                        && o.status.success()
+                        && produced_odp.is_file()
+                    {
+                        let _ = sanitize_impress_odp_notes_file(&produced_odp);
+                        pdf_input = produced_odp.clone();
+                        sanitized_odp_path = Some(odp_out_dir);
+                    }
+                }
+
+                let pdf_stem = pdf_input
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(out_stem);
                 for target_spec in &convert_targets {
-                    let produced = cache_dir.join(format!("{out_stem}.pdf"));
+                    let produced = cache_dir.join(format!("{pdf_stem}.pdf"));
                     let _ = fs::remove_file(&produced);
                     let mut cmd = std::process::Command::new(&bin);
                     #[cfg(target_os = "windows")]
@@ -3409,7 +4045,7 @@ try {{
                             target_spec,
                             "--outdir",
                             &cache_dir.to_string_lossy(),
-                            &work_src.to_string_lossy(),
+                            &pdf_input.to_string_lossy(),
                         ])
                         .output();
                     if let Ok(o) = out {
@@ -3417,6 +4053,9 @@ try {{
                             let _ = fs::rename(&produced, &cached_pdf);
                             converted = cached_pdf.is_file();
                             if converted {
+                                if let Some(dir) = sanitized_odp_path.take() {
+                                    let _ = fs::remove_dir_all(dir);
+                                }
                                 break 'lo_candidates;
                             }
                         } else {
@@ -3426,6 +4065,9 @@ try {{
                             }
                         }
                     }
+                }
+                if let Some(dir) = sanitized_odp_path.take() {
+                    let _ = fs::remove_dir_all(dir);
                 }
             }
         }
@@ -3887,5 +4529,75 @@ impl NotesStudioStore {
             .iter()
             .filter_map(|p| file_item_from_path(Path::new(p)))
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_impress_odp_notes_xml;
+
+    #[test]
+    fn notes_sanitizer_fixes_yellow_on_white_and_preserves_slides_and_dark_boxes() {
+        let styles_xml = r##"<office:styles>
+            <style:style style:name="NotesBase" style:family="paragraph">
+                <style:paragraph-properties fo:line-height="120%" fo:margin-bottom="0.30cm"/>
+                <style:text-properties fo:color="#ffff99" fo:font-size="12pt"/>
+            </style:style>
+        </office:styles>"##;
+
+        let content_xml = r##"<office:document-content>
+            <office:automatic-styles>
+                <style:style style:name="gr_light" style:family="graphic">
+                    <style:graphic-properties draw:fill="none" fo:padding-top="0.20cm"/>
+                </style:style>
+                <style:style style:name="gr_dark" style:family="graphic">
+                    <style:graphic-properties draw:fill="solid" draw:fill-color="#001f4d"/>
+                </style:style>
+                <style:style style:name="P1" style:family="paragraph" style:parent-style-name="NotesBase"/>
+                <style:style style:name="T_yellow" style:family="text">
+                    <style:text-properties fo:color="#ffffcc" fo:font-size="12pt"/>
+                </style:style>
+                <style:style style:name="T_slide_yellow" style:family="text">
+                    <style:text-properties fo:color="#ffff00" fo:font-size="24pt"/>
+                </style:style>
+            </office:automatic-styles>
+            <office:body><office:presentation>
+                <draw:page draw:name="page1">
+                    <draw:frame draw:style-name="gr_dark">
+                        <draw:text-box><text:p><text:span text:style-name="T_slide_yellow">Slide Title</text:span></text:p></draw:text-box>
+                    </draw:frame>
+                    <presentation:notes>
+                        <draw:page-thumbnail draw:style-name="T_slide_yellow"/>
+                        <draw:frame draw:style-name="gr_light" presentation:class="notes">
+                            <draw:text-box>
+                                <text:p text:style-name="P1"><text:span text:style-name="T_yellow">SQL&gt; SELECT loc FROM dept;</text:span></text:p>
+                            </draw:text-box>
+                        </draw:frame>
+                        <draw:frame draw:style-name="gr_dark">
+                            <draw:text-box>
+                                <text:p text:style-name="P1"><text:span text:style-name="T_yellow">Dark Box Preserved</text:span></text:p>
+                            </draw:text-box>
+                        </draw:frame>
+                    </presentation:notes>
+                </draw:page>
+            </office:presentation></office:body>
+        </office:document-content>"##;
+
+        let out = sanitize_impress_odp_notes_xml(content_xml, styles_xml);
+
+        // Slide content & thumbnail keep T_slide_yellow untouched
+        assert!(out.contains(r##"<text:span text:style-name="T_slide_yellow">Slide Title</text:span>"##));
+        assert!(out.contains(r##"<draw:page-thumbnail draw:style-name="T_slide_yellow"/>"##));
+
+        // Cloned styles exist cleanly in automatic-styles
+        assert!(out.contains("nbnotes_"));
+        // Light box yellow text (#ffffcc / #ffff99) rewritten to readable #111827 and font scaled ~10.6pt
+        assert!(out.contains(r##"fo:color="#111827""##));
+        assert!(out.contains("10.6pt"));
+        // Dark box text keeps #ffffcc preserved inside its separate cloned style!
+        assert!(out.contains(r##"fo:color="#ffffcc""##));
+        // Paragraph line-height & margin tightened so wrapped text won't spill into boxes below
+        assert!(out.contains(r##"fo:line-height="100%""##));
+        assert!(out.contains(r##"fo:margin-bottom="0.04cm""##));
     }
 }
