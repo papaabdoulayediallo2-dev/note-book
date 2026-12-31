@@ -229,10 +229,12 @@ export type InlineSegment =
   | { kind: 'math'; tex: string }
   | { kind: 'link'; label: string; url: string }
   | { kind: 'wikilink'; target: string; section?: string; alias?: string }
+  | { kind: 'cloze'; answer: string; children: InlineSegment[] }
   | { kind: 'tag'; tag: string };
 
 export type MarkdownBlock =
   | { type: 'heading'; id: string; level: number; raw: string; segments: InlineSegment[]; lineIndex: number }
+  | { type: 'flashcard'; question: InlineSegment[]; answer: InlineSegment[]; lineIndex: number }
   | { type: 'paragraph'; segments: InlineSegment[]; lineIndex: number }
   | { type: 'blockquote'; lines: InlineSegment[][]; lineIndex: number }
   | { type: 'callout'; variant: string; title: string; lines: InlineSegment[][]; lineIndex: number }
@@ -786,6 +788,265 @@ export function extractNoteSectionMarkdown(content: string, section?: string): s
   return captureStart >= 0 ? lines.slice(captureStart).join('\n') : '';
 }
 
+const FLASHCARD_META_PROP_KEYS = new Set([
+  'statut',
+  'status',
+  'etat',
+  'état',
+  'priorite',
+  'priorité',
+  'priority',
+  'echeance',
+  'échéance',
+  'due',
+  'date',
+  'assignee',
+  'auteur',
+  'author',
+  'tag',
+  'tags',
+]);
+
+const TEMPLATE_PLACEHOLDER_RE = /^(date|heure|time|folder|dossier|title)$/i;
+
+/**
+ * Analyse un jeton texte à trous `{{...}}` ou `{{c1::...}}` à l'index `startIdx`,
+ * en autorisant les accolades LaTeX imbriquées `{...}` à l'intérieur.
+ */
+export function matchClozeAt(
+  input: string,
+  startIdx: number,
+): { endIdx: number; answer: string } | null {
+  if (!input.startsWith('{{', startIdx)) return null;
+  let j = startIdx + 2;
+  let braceDepth = 0;
+  const maxEnd = Math.min(input.length, startIdx + 260);
+  while (j < maxEnd) {
+    const ch = input[j];
+    if (ch === '\n' || ch === '\r') return null;
+    if (ch === '}' && input[j + 1] === '}' && braceDepth === 0) {
+      const rawInner = input.slice(startIdx + 2, j);
+      const trimmed = rawInner.trim();
+      if (!trimmed || TEMPLATE_PLACEHOLDER_RE.test(trimmed)) return null;
+      const ankiMatch = trimmed.match(/^c\d+::([\s\S]+)$/i);
+      const answer = (ankiMatch ? ankiMatch[1] : trimmed).trim();
+      if (!answer) return null;
+      return { endIdx: j + 2, answer };
+    }
+    if (ch === '{') braceDepth += 1;
+    else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
+    j += 1;
+  }
+  return null;
+}
+
+/**
+ * Extrait tous les textes à trous `{{...}}` d'une ligne sans rompre sur `{...}` LaTeX.
+ */
+export function extractClozeMatchesInLine(
+  line: string,
+): Array<{ start: number; end: number; answer: string }> {
+  const res: Array<{ start: number; end: number; answer: string }> = [];
+  let idx = 0;
+  while (idx < line.length) {
+    if (line.startsWith('{{', idx)) {
+      const m = matchClozeAt(line, idx);
+      if (m) {
+        res.push({ start: idx, end: m.endIdx, answer: m.answer });
+        idx = m.endIdx;
+        continue;
+      }
+    }
+    idx += 1;
+  }
+  return res;
+}
+
+/**
+ * Sépare une ligne `Question :: Réponse` en ignorant `::` à l'intérieur de `$...$`,
+ * `` `...` ``, `{{...}}`, `[[...]]` et des propriétés système (`statut::`, etc.).
+ */
+function matchQaPairAt(
+  lines: string[],
+  idx: number,
+): { question: string; answer: string } | null {
+  if (idx + 1 >= lines.length) return null;
+  const qMatch = lines[idx].trim().match(/^(?:Q|Question)\s*:\s*(.+)$/i);
+  if (!qMatch) return null;
+  const aMatch = lines[idx + 1].trim().match(/^(?:R|A|Réponse|Reponse|Answer)\s*:\s*(.+)$/i);
+  if (!aMatch) return null;
+  return { question: qMatch[1].trim(), answer: aMatch[1].trim() };
+}
+
+export function splitFlashcardLine(
+  rawLine: string,
+): { question: string; answer: string } | null {
+  const raw = rawLine.trim();
+  if (!raw || raw.includes('http://') || raw.includes('https://')) return null;
+
+  let inMath = false;
+  let inCode = false;
+  let inCloze = 0;
+  let inWiki = 0;
+  let sepIdx = -1;
+
+  for (let i = 0; i < raw.length - 1; i += 1) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length) {
+      i += 1;
+      continue;
+    }
+    if (!inMath && !inCloze && !inWiki && ch === '`') {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    if (!inCloze && !inWiki && ch === '$' && raw[i + 1] !== '$') {
+      inMath = !inMath;
+      continue;
+    }
+    if (raw[i] === '{' && raw[i + 1] === '{') {
+      inCloze += 1;
+      i += 1;
+      continue;
+    }
+    if (inCloze > 0 && raw[i] === '}' && raw[i + 1] === '}') {
+      inCloze -= 1;
+      i += 1;
+      continue;
+    }
+    if (raw[i] === '[' && raw[i + 1] === '[') {
+      inWiki += 1;
+      i += 1;
+      continue;
+    }
+    if (inWiki > 0 && raw[i] === ']' && raw[i + 1] === ']') {
+      inWiki -= 1;
+      i += 1;
+      continue;
+    }
+    if (!inMath && inCloze === 0 && inWiki === 0 && ch === ':' && raw[i + 1] === ':') {
+      sepIdx = i;
+      break;
+    }
+  }
+
+  if (sepIdx <= 0) return null;
+  const left = raw.slice(0, sepIdx).trim();
+  const right = raw.slice(sepIdx + 2).trim();
+  if (!left || !right || FLASHCARD_META_PROP_KEYS.has(left.toLowerCase())) return null;
+  return { question: left, answer: right };
+}
+
+export interface QcmOption {
+  text: string;
+  isCorrect: boolean;
+  rationale?: string;
+}
+
+export interface QcmQuestion {
+  question: string;
+  options: QcmOption[];
+  multiple: boolean;
+  explanation?: string;
+}
+
+/**
+ * Analyse le contenu d'un bloc ```qcm ... ``` en liste de questions à choix multiples.
+ * Syntaxe attendue :
+ * Q: Intitulé de la question
+ * - [ ] Mauvaise réponse
+ * - [x] Bonne réponse
+ * Explication: Détail optionnel
+ */
+export function parseQcmBlock(body: string): QcmQuestion[] {
+  const lines = body.split(/\r?\n/);
+  const out: QcmQuestion[] = [];
+  let currentQ = '';
+  let currentOpts: QcmOption[] = [];
+  let currentExp: string | undefined;
+
+  const flush = () => {
+    const cleanQ = currentQ.trim();
+    if (cleanQ && currentOpts.length >= 2) {
+      const correctCount = currentOpts.filter((o) => o.isCorrect).length;
+      out.push({
+        question: cleanQ,
+        options: currentOpts,
+        multiple: correctCount > 1,
+        explanation: currentExp?.trim() || undefined,
+      });
+    }
+    currentQ = '';
+    currentOpts = [];
+    currentExp = undefined;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (/^-{3,}$/.test(trimmed)) {
+      flush();
+      continue;
+    }
+    const qMatch = trimmed.match(/^(?:Q|Question)\s*:\s*(.+)$/i);
+    if (qMatch) {
+      if (currentQ || currentOpts.length > 0) flush();
+      currentQ = qMatch[1].trim();
+      continue;
+    }
+    const optMatch = trimmed.match(/^(?:[-*+]|\d+[.)]|[A-Fa-f][.)])?\s*\[([ xX*✓✔])\]\s*(.+)$/);
+    if (optMatch) {
+      const mark = optMatch[1];
+      const rawOpt = optMatch[2].trim();
+      const splitIdx = rawOpt.indexOf(' :: ');
+      const text = (splitIdx >= 0 ? rawOpt.slice(0, splitIdx) : rawOpt).trim();
+      const rationale = splitIdx >= 0 ? rawOpt.slice(splitIdx + 4).trim() : undefined;
+      if (text) {
+        currentOpts.push({
+          text,
+          isCorrect: mark !== ' ',
+          ...(rationale ? { rationale } : {}),
+        });
+      }
+      continue;
+    }
+    const expMatch = trimmed.match(/^(?:Explication|Explanation|Exp|Note)\s*:\s*(.+)$/i);
+    if (expMatch) {
+      currentExp = expMatch[1].trim();
+      continue;
+    }
+    if (!currentQ && currentOpts.length === 0) {
+      currentQ = trimmed;
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * Sérialise une ou plusieurs questions QCM vers un bloc Markdown ```qcm ... ```.
+ */
+export function serializeQcmBlock(questions: QcmQuestion[]): string {
+  const parts = questions
+    .filter((q) => q.question.trim() && q.options.filter((o) => o.text.trim()).length >= 2)
+    .map((q) => {
+      const lines = [`Q: ${q.question.trim()}`];
+      for (const opt of q.options) {
+        const text = opt.text.trim();
+        if (!text) continue;
+        const rat = opt.rationale?.trim();
+        lines.push(`- [${opt.isCorrect ? 'x' : ' '}] ${text}${rat ? ` :: ${rat}` : ''}`);
+      }
+      if (q.explanation?.trim()) {
+        lines.push(`Explication: ${q.explanation.trim()}`);
+      }
+      return lines.join('\n');
+    });
+  if (parts.length === 0) return '';
+  return `\`\`\`qcm\n${parts.join('\n\n---\n\n')}\n\`\`\``;
+}
+
 export function parseInlineMarkdown(input: string, depth = 0): InlineSegment[] {
   if (!input || depth > 5) return input ? [{ kind: 'text', text: input }] : [];
   const out: InlineSegment[] = [];
@@ -838,6 +1099,20 @@ export function parseInlineMarkdown(input: string, depth = 0): InlineSegment[] {
           i = end + 1;
           continue;
         }
+      }
+    }
+
+    // 3a. Inline Cloze deletion {{answer}} or {{c1::answer}}
+    if (input.startsWith('{{', i)) {
+      const cloze = matchClozeAt(input, i);
+      if (cloze) {
+        out.push({
+          kind: 'cloze',
+          answer: cloze.answer,
+          children: parseInlineMarkdown(cloze.answer, depth + 1),
+        });
+        i = cloze.endIdx;
+        continue;
       }
     }
 
@@ -1401,6 +1676,30 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
+    // Flashcards (`Question :: Réponse` or `Q: ...` / `R: ...`)
+    const fcSplit = splitFlashcardLine(raw);
+    if (fcSplit) {
+      blocks.push({
+        type: 'flashcard',
+        question: parseInlineMarkdown(fcSplit.question),
+        answer: parseInlineMarkdown(fcSplit.answer),
+        lineIndex: i,
+      });
+      i += 1;
+      continue;
+    }
+    const qaPair = matchQaPairAt(lines, i);
+    if (qaPair) {
+      blocks.push({
+        type: 'flashcard',
+        question: parseInlineMarkdown(qaPair.question),
+        answer: parseInlineMarkdown(qaPair.answer),
+        lineIndex: i,
+      });
+      i += 2;
+      continue;
+    }
+
     // Paragraph (join consecutive plain lines until blank or structural marker)
     const startLine = i;
     const paraLines: string[] = [raw];
@@ -1408,7 +1707,9 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
-      !/^(#{1,6}\s|```|~~~|\$\$|>|\+\+\+|<details|\[{1,2}\s*TOC\s*\]{1,2}$|\[\^[A-Za-z0-9_-]+\]:|[-*]\s|\d+\.\s|-{3,}$|\*{3,}$)/i.test(lines[i].trimStart())
+      !/^(#{1,6}\s|```|~~~|\$\$|>|\+\+\+|<details|\[{1,2}\s*TOC\s*\]{1,2}$|\[\^[A-Za-z0-9_-]+\]:|[-*]\s|\d+\.\s|-{3,}$|\*{3,}$)/i.test(lines[i].trimStart()) &&
+      !splitFlashcardLine(lines[i]) &&
+      !matchQaPairAt(lines, i)
     ) {
       paraLines.push(lines[i]);
       i += 1;
@@ -1689,4 +1990,33 @@ export function moveMarkdownLines(
     nextSelEnd: Math.max(0, Math.min(nextContent.length, e0 + shift)),
     moved: true,
   };
+}
+
+/**
+ * Replaces the inner body of a fenced code block starting at `fenceLineIndex`
+ * (e.g. ```algo ... ```) while preserving the opening/closing fence lines.
+ */
+export function updateFencedCodeBlockAtLine(
+  content: string,
+  fenceLineIndex: number,
+  nextCode: string,
+): string {
+  const lines = content.split(/\r?\n/);
+  const openLine = lines[fenceLineIndex];
+  if (openLine === undefined) return content;
+  const fenceMatch = openLine.trim().match(/^(`{3,}|~{3,})/);
+  if (!fenceMatch) return content;
+  const fence = fenceMatch[1];
+  const fenceChar = fence[0];
+  let closeIdx = lines.length - 1;
+  for (let i = fenceLineIndex + 1; i < lines.length; i += 1) {
+    const tr = lines[i].trim();
+    if (tr.startsWith(fenceChar.repeat(fence.length)) && tr.replace(new RegExp(`\\${fenceChar}`, 'g'), '') === '') {
+      closeIdx = i;
+      break;
+    }
+  }
+  const cleanBody = nextCode.replace(/\r\n/g, '\n').replace(/\n$/, '');
+  const bodyLines = cleanBody ? cleanBody.split('\n') : [];
+  return [...lines.slice(0, fenceLineIndex + 1), ...bodyLines, ...lines.slice(closeIdx)].join('\n');
 }

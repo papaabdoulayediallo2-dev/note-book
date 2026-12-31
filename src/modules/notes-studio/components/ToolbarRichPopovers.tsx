@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   BookmarkPlus,
@@ -82,9 +83,45 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
   onWrapInline,
   onTransformSelection,
 }) => {
-  const [openMenu, setOpenMenu] = useState<'callout' | 'palette' | 'emoji' | 'transform' | 'blocks' | null>(null);
+  type PopoverMenuKind = 'callout' | 'palette' | 'emoji' | 'transform' | 'blocks';
+  const [openMenu, setOpenMenu] = useState<PopoverMenuKind | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 80, left: 16 });
   const [progressPct, setProgressPct] = useState(65);
   const [progressLabel, setProgressLabel] = useState('Avancement');
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const portalRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleMenu = (kind: PopoverMenuKind, btn: HTMLButtonElement) => {
+    if (openMenu === kind) {
+      setOpenMenu(null);
+      return;
+    }
+    const rect = btn.getBoundingClientRect();
+    const estW = kind === 'palette' || kind === 'blocks' ? 296 : kind === 'transform' ? 216 : 264;
+    const clampedLeft = Math.max(8, Math.min(window.innerWidth - estW - 8, rect.left));
+    const top = Math.min(window.innerHeight - 160, rect.bottom + 6);
+    setMenuPos({ top: Math.max(8, top), left: clampedLeft });
+    setOpenMenu(kind);
+  };
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (rootRef.current?.contains(target) || portalRef.current?.contains(target)) return;
+      setOpenMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
 
   const wrapOrInsert = (before: string, after: string, placeholder: string) => {
     if (onWrapInline) {
@@ -102,11 +139,12 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
   };
 
   return (
-    <div className="relative flex flex-wrap items-center gap-0.5 max-w-full">
+    <div ref={rootRef} className="relative flex flex-wrap items-center gap-0.5 max-w-full">
       {/* Post-it coloré (coin plié) */}
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           onOpenStickyModal();
@@ -122,7 +160,8 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpenMenu((m) => (m === 'callout' ? null : 'callout'))}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => toggleMenu('callout', e.currentTarget)}
         title="Encart Callout (Info, Astuce, Attention, Critique...)"
         className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
@@ -137,6 +176,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           onInsertSnippet('\n+++ Détails à déplier\nContenu masquable ici...\n+++\n');
@@ -152,6 +192,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           onInsertSnippet('\n---\n');
@@ -167,6 +208,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           onInsertSnippet('\n[TOC]\n');
@@ -182,6 +224,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           wrapOrInsert('<sup>', '</sup>', '2');
@@ -195,6 +238,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           wrapOrInsert('<sub>', '</sub>', 'i');
@@ -210,7 +254,8 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpenMenu((m) => (m === 'palette' ? null : 'palette'))}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => toggleMenu('palette', e.currentTarget)}
         title="Couleur texte, Badges statut & Barre de progression"
         className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
@@ -225,6 +270,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           insertTimestamp();
@@ -240,7 +286,8 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpenMenu((m) => (m === 'emoji' ? null : 'emoji'))}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => toggleMenu('emoji', e.currentTarget)}
         title="Insérer un émoji ou symbole"
         className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
@@ -255,6 +302,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           wrapOrInsert('[kbd:', ']', 'Ctrl+S');
@@ -270,6 +318,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           setOpenMenu(null);
           onInsertSnippet('[^1]\n\n[^1]: Note ou source de référence.');
@@ -285,7 +334,8 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpenMenu((m) => (m === 'blocks' ? null : 'blocks'))}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => toggleMenu('blocks', e.currentTarget)}
         title="Blocs structurés (2 colonnes, Chronologie, Cartes KPI, Réunion)"
         className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
         style={{
@@ -301,7 +351,8 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
         <button
           type="button"
           disabled={disabled}
-          onClick={() => setOpenMenu((m) => (m === 'transform' ? null : 'transform'))}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('transform', e.currentTarget)}
           title="Transformer / Trier la sélection"
           className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
           style={{
@@ -313,241 +364,250 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
         </button>
       )}
 
-      {/* Popover Callouts */}
-      {openMenu === 'callout' && (
+      {openMenu && typeof document !== 'undefined' && createPortal(
         <div
-          className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2 z-40 space-y-1 text-xs"
-          style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+          ref={portalRef}
+          data-toolbar-popover={openMenu}
+          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 9999 }}
         >
-          <div className="px-1.5 py-0.5 text-[10px] font-bold uppercase" style={{ color: theme.muted }}>
-            Encarts visuels (Callout)
-          </div>
-          {CALLOUT_PRESETS.map((c) => (
-            <button
-              key={c.variant}
-              type="button"
-              onClick={() => {
-                onInsertSnippet(`\n> [!${c.variant}] ${c.label}\n> ${c.sample}\n`);
-                setOpenMenu(null);
-              }}
-              className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between hover:opacity-90 cursor-pointer border-l-2"
-              style={{ background: c.bg, borderColor: c.color }}
+          {/* Popover Callouts */}
+          {openMenu === 'callout' && (
+            <div
+              className="w-64 max-w-[calc(100vw-16px)] max-h-[70vh] overflow-y-auto rounded-xl border shadow-2xl p-2 space-y-1 text-xs"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
             >
-              <span className="font-semibold" style={{ color: c.color }}>{c.label}</span>
-              <span className="text-[10px] font-mono opacity-75">[!{c.variant}]</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Popover Couleur + Badges + Progression */}
-      {openMenu === 'palette' && (
-        <div
-          className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2.5 z-40 space-y-2.5 text-xs"
-          style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-        >
-          <div>
-            <div className="text-[10px] font-bold uppercase mb-1.5" style={{ color: theme.muted }}>
-              Couleur de texte sur sélection
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {TEXT_COLORS.map((tc) => (
+              <div className="px-1.5 py-0.5 text-[10px] font-bold uppercase" style={{ color: theme.muted }}>
+                Encarts visuels (Callout)
+              </div>
+              {CALLOUT_PRESETS.map((c) => (
                 <button
-                  key={tc.hex}
-                  type="button"
-                  title={tc.label}
-                  onClick={() => {
-                    wrapOrInsert(`[color:${tc.hex}]`, '[/color]', 'texte coloré');
-                    setOpenMenu(null);
-                  }}
-                  className="w-6 h-6 rounded-lg border cursor-pointer hover:scale-110 transition-transform"
-                  style={{ background: tc.hex, borderColor: 'rgba(255,255,255,0.25)' }}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="border-t pt-2" style={{ borderColor: theme.border }}>
-            <div className="text-[10px] font-bold uppercase mb-1.5" style={{ color: theme.muted }}>
-              Badges de statut inline
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {BADGE_PRESETS.map((b) => (
-                <button
-                  key={b.label}
+                  key={c.variant}
                   type="button"
                   onClick={() => {
-                    onInsertSnippet(`[badge:${b.label}|${b.tone}] `);
+                    onInsertSnippet(`\n> [!${c.variant}] ${c.label}\n> ${c.sample}\n`);
                     setOpenMenu(null);
                   }}
-                  className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white cursor-pointer hover:opacity-85"
-                  style={{ background: b.hex }}
+                  className="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between hover:opacity-90 cursor-pointer border-l-2"
+                  style={{ background: c.bg, borderColor: c.color }}
                 >
-                  {b.label}
+                  <span className="font-semibold" style={{ color: c.color }}>{c.label}</span>
+                  <span className="text-[10px] font-mono opacity-75">[!{c.variant}]</span>
                 </button>
               ))}
             </div>
-          </div>
+          )}
 
-          <div className="border-t pt-2 space-y-1.5" style={{ borderColor: theme.border }}>
-            <div className="text-[10px] font-bold uppercase flex items-center gap-1" style={{ color: theme.muted }}>
-              <Gauge className="w-3 h-3" /> Barre de progression ({progressPct}%)
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={progressLabel}
-                onChange={(e) => setProgressLabel(e.target.value)}
-                placeholder="Libellé..."
-                className="flex-1 px-2 py-1 rounded border bg-transparent outline-none text-[11px]"
-                style={{ borderColor: theme.border }}
-              />
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={progressPct}
-                onChange={(e) => setProgressPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                className="w-14 px-1.5 py-1 rounded border bg-transparent outline-none text-[11px]"
-                style={{ borderColor: theme.border }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  onInsertSnippet(`\n[progress:${progressPct}|${progressLabel.trim() || 'Progression'}]\n`);
-                  setOpenMenu(null);
-                }}
-                className="px-2 py-1 rounded text-white font-semibold cursor-pointer text-[11px]"
-                style={{ background: theme.accent }}
-              >
-                OK
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Popover Émojis */}
-      {openMenu === 'emoji' && (
-        <div
-          className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2 z-40"
-          style={{ background: theme.cardBg, borderColor: theme.border }}
-        >
-          <div className="text-[10px] font-bold uppercase mb-1.5 px-1" style={{ color: theme.muted }}>
-            Émojis & Symboles rapides
-          </div>
-          <div className="grid grid-cols-8 gap-1">
-            {QUICK_EMOJIS.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => {
-                  onInsertSnippet(`${em} `);
-                  setOpenMenu(null);
-                }}
-                className="p-1 rounded hover:bg-white/10 text-sm cursor-pointer text-center"
-              >
-                {em}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Popover Transformations texte */}
-      {openMenu === 'transform' && onTransformSelection && (
-        <div
-          className="absolute left-0 top-full mt-1.5 w-52 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-1.5 z-40 space-y-1 text-xs"
-          style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-        >
-          {[
-            { id: 'upper' as const, label: 'MAJUSCULES' },
-            { id: 'lower' as const, label: 'minuscules' },
-            { id: 'sort' as const, label: 'Trier les lignes A→Z' },
-            { id: 'tasks' as const, label: 'Convertir en tâches [ ]' },
-            { id: 'number' as const, label: 'Numéroter les lignes' },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onTransformSelection(item.id);
-                setOpenMenu(null);
-              }}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+          {/* Popover Couleur + Badges + Progression */}
+          {openMenu === 'palette' && (
+            <div
+              className="w-72 max-w-[calc(100vw-16px)] max-h-[70vh] overflow-y-auto rounded-xl border shadow-2xl p-2.5 space-y-2.5 text-xs"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
             >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+              <div>
+                <div className="text-[10px] font-bold uppercase mb-1.5" style={{ color: theme.muted }}>
+                  Couleur de texte sur sélection
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {TEXT_COLORS.map((tc) => (
+                    <button
+                      key={tc.hex}
+                      type="button"
+                      title={tc.label}
+                      onClick={() => {
+                        wrapOrInsert(`[color:${tc.hex}]`, '[/color]', 'texte coloré');
+                        setOpenMenu(null);
+                      }}
+                      className="w-6 h-6 rounded-lg border cursor-pointer hover:scale-110 transition-transform"
+                      style={{ background: tc.hex, borderColor: 'rgba(255,255,255,0.25)' }}
+                    />
+                  ))}
+                </div>
+              </div>
 
-      {/* Popover Blocs structurés avancés */}
-      {openMenu === 'blocks' && (
-        <div
-          className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-32px)] rounded-xl border shadow-2xl p-2 z-40 space-y-1.5 text-xs"
-          style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-        >
-          <div className="px-1 text-[10px] font-bold uppercase" style={{ color: theme.muted }}>
-            Blocs de mise en page &amp; visualisation
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              onInsertSnippet('\n```columns\n### ✅ Avantages\n- Rapide et hors-ligne\n- Export interactif HTML/PDF\n===\n### ⚠️ Points de vigilance\n- Vérifier la sauvegarde ZIP\n- Valider les droits d\'accès\n```\n');
-              setOpenMenu(null);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
-          >
-            <Columns2 className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
-            <div>
-              <div className="font-semibold" style={{ color: theme.heading }}>Grille 2 Colonnes (Comparatif)</div>
-              <div className="text-[10px]" style={{ color: theme.muted }}>Pour / Contre, Avant / Après côte à côte</div>
+              <div className="border-t pt-2" style={{ borderColor: theme.border }}>
+                <div className="text-[10px] font-bold uppercase mb-1.5" style={{ color: theme.muted }}>
+                  Badges de statut inline
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {BADGE_PRESETS.map((b) => (
+                    <button
+                      key={b.label}
+                      type="button"
+                      onClick={() => {
+                        onInsertSnippet(`[badge:${b.label}|${b.tone}] `);
+                        setOpenMenu(null);
+                      }}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white cursor-pointer hover:opacity-85"
+                      style={{ background: b.hex }}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t pt-2 space-y-1.5" style={{ borderColor: theme.border }}>
+                <div className="text-[10px] font-bold uppercase flex items-center gap-1" style={{ color: theme.muted }}>
+                  <Gauge className="w-3 h-3" /> Barre de progression ({progressPct}%)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={progressLabel}
+                    onChange={(e) => setProgressLabel(e.target.value)}
+                    placeholder="Libellé..."
+                    className="flex-1 px-2 py-1 rounded border bg-transparent outline-none text-[11px]"
+                    style={{ borderColor: theme.border }}
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={progressPct}
+                    onChange={(e) => setProgressPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                    className="w-14 px-1.5 py-1 rounded border bg-transparent outline-none text-[11px]"
+                    style={{ borderColor: theme.border }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onInsertSnippet(`\n[progress:${progressPct}|${progressLabel.trim() || 'Progression'}]\n`);
+                      setOpenMenu(null);
+                    }}
+                    className="px-2 py-1 rounded text-white font-semibold cursor-pointer text-[11px]"
+                    style={{ background: theme.accent }}
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
             </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onInsertSnippet('\n```timeline\nJ1 — Cadrage | Définition du périmètre | Atelier équipe produit\nJ3 — Prototype | Validation maquette interactive | Retours utilisateurs\nJ7 — Mise en production | Déploiement et monitoring | Checklist OK\n```\n');
-              setOpenMenu(null);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
-          >
-            <GitCommitHorizontal className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
-            <div>
-              <div className="font-semibold" style={{ color: theme.heading }}>Chronologie / Timeline</div>
-              <div className="text-[10px]" style={{ color: theme.muted }}>Étapes datées en frise verticale</div>
+          )}
+
+          {/* Popover Émojis */}
+          {openMenu === 'emoji' && (
+            <div
+              className="w-64 max-w-[calc(100vw-16px)] max-h-[70vh] overflow-y-auto rounded-xl border shadow-2xl p-2"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+            >
+              <div className="text-[10px] font-bold uppercase mb-1.5 px-1" style={{ color: theme.muted }}>
+                Émojis &amp; Symboles rapides
+              </div>
+              <div className="grid grid-cols-8 gap-1">
+                {QUICK_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => {
+                      onInsertSnippet(`${em} `);
+                      setOpenMenu(null);
+                    }}
+                    className="p-1 rounded hover:bg-white/10 text-sm cursor-pointer text-center"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
             </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onInsertSnippet('\n```kpi\n99.95% | Disponibilité | +0.4%\n42 ms | Latence P95 | -18%\n128 | Tâches livrées | +24\n```\n');
-              setOpenMenu(null);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
-          >
-            <BarChart3 className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
-            <div>
-              <div className="font-semibold" style={{ color: theme.heading }}>Cartes KPI / Métriques</div>
-              <div className="text-[10px]" style={{ color: theme.muted }}>Indicateurs clés avec variation</div>
+          )}
+
+          {/* Popover Transformations texte */}
+          {openMenu === 'transform' && onTransformSelection && (
+            <div
+              className="w-52 max-w-[calc(100vw-16px)] rounded-xl border shadow-2xl p-1.5 space-y-1 text-xs"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+            >
+              {[
+                { id: 'upper' as const, label: 'MAJUSCULES' },
+                { id: 'lower' as const, label: 'minuscules' },
+                { id: 'sort' as const, label: 'Trier les lignes A→Z' },
+                { id: 'tasks' as const, label: 'Convertir en tâches [ ]' },
+                { id: 'number' as const, label: 'Numéroter les lignes' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onTransformSelection(item.id);
+                    setOpenMenu(null);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onInsertSnippet('\n## 📋 Compte-rendu de réunion\n- **Date :** 📅 2026-12-24 · **Statut :** [badge:EN COURS|blue]\n- **Objectif :** Point d\'avancement et arbitrage\n\n### Décisions clés\n> [!SUCCESS] Validé\n> Lancement du lot suivant confirmé.\n\n### Plan d\'action\n- [ ] Finaliser le livrable [kbd:Ctrl+S]\n- [ ] Partager l\'export HTML/PDF interactif\n');
-              setOpenMenu(null);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
-          >
-            <Sparkles className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
-            <div>
-              <div className="font-semibold" style={{ color: theme.heading }}>Bloc Compte-rendu complet</div>
-              <div className="text-[10px]" style={{ color: theme.muted }}>Date, badge, callout et actions cochables</div>
+          )}
+
+          {/* Popover Blocs structurés avancés */}
+          {openMenu === 'blocks' && (
+            <div
+              className="w-72 max-w-[calc(100vw-16px)] max-h-[70vh] overflow-y-auto rounded-xl border shadow-2xl p-2 space-y-1.5 text-xs"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+            >
+              <div className="px-1 text-[10px] font-bold uppercase" style={{ color: theme.muted }}>
+                Blocs de mise en page &amp; visualisation
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onInsertSnippet('\n```columns\n### ✅ Avantages\n- Rapide et hors-ligne\n- Export interactif HTML/PDF\n===\n### ⚠️ Points de vigilance\n- Vérifier la sauvegarde ZIP\n- Valider les droits d\'accès\n```\n');
+                  setOpenMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+              >
+                <Columns2 className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
+                <div>
+                  <div className="font-semibold" style={{ color: theme.heading }}>Grille 2 Colonnes (Comparatif)</div>
+                  <div className="text-[10px]" style={{ color: theme.muted }}>Pour / Contre, Avant / Après côte à côte</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onInsertSnippet('\n```timeline\nJ1 — Cadrage | Définition du périmètre | Atelier équipe produit\nJ3 — Prototype | Validation maquette interactive | Retours utilisateurs\nJ7 — Mise en production | Déploiement et monitoring | Checklist OK\n```\n');
+                  setOpenMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+              >
+                <GitCommitHorizontal className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
+                <div>
+                  <div className="font-semibold" style={{ color: theme.heading }}>Chronologie / Timeline</div>
+                  <div className="text-[10px]" style={{ color: theme.muted }}>Étapes datées en frise verticale</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onInsertSnippet('\n```kpi\n99.95% | Disponibilité | +0.4%\n42 ms | Latence P95 | -18%\n128 | Tâches livrées | +24\n```\n');
+                  setOpenMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+              >
+                <BarChart3 className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
+                <div>
+                  <div className="font-semibold" style={{ color: theme.heading }}>Cartes KPI / Métriques</div>
+                  <div className="text-[10px]" style={{ color: theme.muted }}>Indicateurs clés avec variation</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onInsertSnippet('\n## 📋 Compte-rendu de réunion\n- **Date :** 📅 2026-12-24 · **Statut :** [badge:EN COURS|blue]\n- **Objectif :** Point d\'avancement et arbitrage\n\n### Décisions clés\n> [!SUCCESS] Validé\n> Lancement du lot suivant confirmé.\n\n### Plan d\'action\n- [ ] Finaliser le livrable [kbd:Ctrl+S]\n- [ ] Partager l\'export HTML/PDF interactif\n');
+                  setOpenMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer text-left"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
+                <div>
+                  <div className="font-semibold" style={{ color: theme.heading }}>Bloc Compte-rendu complet</div>
+                  <div className="text-[10px]" style={{ color: theme.muted }}>Date, badge, callout et actions cochables</div>
+                </div>
+              </button>
             </div>
-          </button>
-        </div>
+          )}
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -207,6 +207,12 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                     <div className="text-xs mb-3" style={{ color: theme.muted }}>
                       {selected.description}
                     </div>
+                    <div
+                      className="mb-3 px-2.5 py-1.5 rounded-lg border text-[11px]"
+                      style={{ background: theme.accentSoft, borderColor: `${theme.accent}44`, color: theme.accent }}
+                    >
+                      Variables auto-remplacées à l&apos;insertion : <code className="font-mono">{'{{date}}'}</code>, <code className="font-mono">{'{{date_fr}}'}</code>, <code className="font-mono">{'{{heure}}'}</code>, <code className="font-mono">{'{{dossier}}'}</code>, <code className="font-mono">{'{{titre}}'}</code>
+                    </div>
                     <pre
                       className="p-3 rounded-xl border whitespace-pre-wrap text-xs font-mono leading-relaxed"
                       style={{ background: theme.codeBg, borderColor: theme.border, color: theme.text }}

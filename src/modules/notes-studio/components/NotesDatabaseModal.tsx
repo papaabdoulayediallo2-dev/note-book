@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   BarChart3,
   Calendar,
   Database,
+  Download,
+  FileSpreadsheet,
   Filter,
   GanttChart,
   Kanban,
@@ -15,15 +17,19 @@ import {
   Settings2,
   Sparkles,
   Table2,
+  Upload,
   X,
   Zap,
 } from 'lucide-react';
+import { isTauriRuntime } from '@api/client';
+import { notesApi } from '../api';
 import type { NoteRecord } from '../types';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 import {
   applyDbAutomationsOnRowChange,
   createStarterDatabases,
   DB_PROPERTY_TYPE_LABELS,
+  formatCellText,
   queryDbRows,
   syncBidirectionalRelation,
   type DbAutomationRule,
@@ -63,6 +69,121 @@ const VIEW_KIND_OPTIONS: Array<{ kind: DbViewKind; label: string; icon: React.Re
   { kind: 'form', label: 'Formulaire', icon: <Sparkles className="w-3.5 h-3.5" /> },
 ];
 
+function parseDelimitedSpreadsheetText(raw: string): string[][] {
+  const lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return [];
+  const sample = lines[0];
+  const sep = sample.includes('\t') ? '\t' : sample.includes(';') ? ';' : ',';
+
+  const parseLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === sep && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  return lines.map(parseLine);
+}
+
+function buildDatabaseFromSheet(sheetName: string, rows: string[][]): NotionDatabase | null {
+  if (rows.length === 0) return null;
+  const header = rows[0].map((h, idx) => h.trim() || `Colonne ${idx + 1}`);
+  const dataRows = rows.slice(1).filter((r) => r.some((c) => c.trim() !== ''));
+  const now = new Date().toISOString();
+
+  const properties: DbPropertyDef[] = header.map((name, cIdx) => {
+    const vals = dataRows.map((r) => (r[cIdx] ?? '').trim()).filter(Boolean);
+    const id = `p_${cIdx}_${Date.now().toString(36).slice(-3)}`;
+    if (cIdx > 0 && vals.length > 0 && vals.every((v) => /^-?\d+(?:[.,]\d+)?$/.test(v))) {
+      return { id, name, type: 'number', summaryAgg: 'sum' };
+    }
+    if (vals.length > 0 && vals.every((v) => /^(true|false|oui|non|yes|no|✓|0|1)$/i.test(v))) {
+      return { id, name, type: 'checkbox', summaryAgg: 'pct_checked' };
+    }
+    if (vals.length > 0 && vals.every((v) => /^\d{4}-\d{2}-\d{2}/.test(v))) {
+      return { id, name, type: 'date' };
+    }
+    const uniq = Array.from(new Set(vals));
+    if (cIdx > 0 && uniq.length >= 2 && uniq.length <= 10 && vals.length >= uniq.length * 1.3) {
+      return { id, name, type: 'select', options: uniq };
+    }
+    return { id, name, type: 'text' };
+  });
+
+  const firstSelect = properties.find((p) => p.type === 'select' || p.type === 'status');
+  const firstDate = properties.find((p) => p.type === 'date');
+  const firstNum = properties.find((p) => p.type === 'number');
+
+  const dbRows: DbRow[] = dataRows.map((rawRow, rIdx) => {
+    const cells: Record<string, unknown> = {};
+    properties.forEach((prop, cIdx) => {
+      const rawVal = (rawRow[cIdx] ?? '').trim();
+      if (prop.type === 'number') {
+        const n = parseFloat(rawVal.replace(',', '.'));
+        cells[prop.id] = Number.isFinite(n) ? n : 0;
+      } else if (prop.type === 'checkbox') {
+        cells[prop.id] = /^(true|oui|yes|✓|1)$/i.test(rawVal);
+      } else {
+        cells[prop.id] = rawVal;
+      }
+    });
+    return {
+      id: `r_${Date.now().toString(36)}_${rIdx}`,
+      cells,
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
+  const views: DbSavedView[] = [
+    { id: `v_tbl_${Date.now().toString(36)}`, name: 'Tableau', kind: 'table' },
+  ];
+  if (firstSelect) {
+    views.push({ id: `v_kb_${Date.now().toString(36)}`, name: 'Kanban', kind: 'kanban', groupByPropId: firstSelect.id });
+  }
+  if (firstDate) {
+    views.push({ id: `v_cal_${Date.now().toString(36)}`, name: 'Calendrier', kind: 'calendar', datePropId: firstDate.id });
+  }
+  if (firstSelect || firstNum) {
+    views.push({
+      id: `v_ch_${Date.now().toString(36)}`,
+      name: 'Graphique',
+      kind: 'chart',
+      chartKind: 'bar',
+      chartGroupPropId: firstSelect?.id ?? properties[0]?.id,
+      chartValuePropId: firstNum?.id,
+    });
+  }
+
+  return {
+    id: `db_imp_${Date.now().toString(36)}`,
+    name: sheetName.replace(/\.[^.]+$/, ''),
+    icon: '📊',
+    properties,
+    rows: dbRows,
+    views,
+    automations: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 export const NotesDatabaseModal: React.FC<NotesDatabaseModalProps> = ({
   notes,
   databases,
@@ -88,6 +209,8 @@ export const NotesDatabaseModal: React.FC<NotesDatabaseModalProps> = ({
   };
 
   const [scope, setScope] = useState<'relational' | 'notes_props'>('relational');
+  const fileImportRef = useRef<HTMLInputElement | null>(null);
+  const [importingSheet, setImportingSheet] = useState(false);
   const [activeDbId, setActiveDbId] = useState<string>(dbs[0]?.id ?? 'db_projets');
   const activeDb = useMemo(
     () => dbs.find((d) => d.id === activeDbId) ?? dbs[0],
@@ -222,7 +345,7 @@ export const NotesDatabaseModal: React.FC<NotesDatabaseModalProps> = ({
         <div className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0" style={{ borderColor: theme.border, background: theme.sidebarBg }}>
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4" style={{ color: theme.accent }} />
-            <span className="font-bold text-sm" style={{ color: theme.heading }}>Bases de données Notion & Wiki</span>
+            <span className="font-bold text-sm" style={{ color: theme.heading }}>Bases de données &amp; Tableaux Wiki</span>
             <div className="flex rounded-lg border p-0.5 ml-2" style={{ borderColor: theme.border }}>
               <button
                 type="button"
@@ -297,6 +420,66 @@ export const NotesDatabaseModal: React.FC<NotesDatabaseModalProps> = ({
                 >
                   + Nouvelle base
                 </button>
+                <input
+                  ref={fileImportRef}
+                  type="file"
+                  accept=".csv,.tsv,.xlsx,.xls,.ods"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setImportingSheet(true);
+                    try {
+                      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+                      let sheets: Array<{ name: string; rows: string[][] }> = [];
+                      if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
+                        const txt = await file.text();
+                        sheets = [{ name: file.name, rows: parseDelimitedSpreadsheetText(txt) }];
+                      } else if (isTauriRuntime()) {
+                        const buf = await file.arrayBuffer();
+                        const bytes = new Uint8Array(buf);
+                        let bin = '';
+                        const chunk = 0x8000;
+                        for (let i = 0; i < bytes.length; i += chunk) {
+                          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+                        }
+                        sheets = await notesApi.parseSpreadsheetBytes(file.name, btoa(bin));
+                      } else {
+                        onNotify?.('L’import Excel binaire (.xlsx) nécessite l’app Desktop ; utilisez un .csv/.tsv sur le Web.');
+                        return;
+                      }
+                      const first = sheets.find((s) => s.rows.length > 0);
+                      if (!first) {
+                        onNotify?.('Aucune donnée exploitable trouvée dans ce fichier.');
+                        return;
+                      }
+                      const createdDb = buildDatabaseFromSheet(
+                        sheets.length > 1 ? `${file.name.replace(/\.[^.]+$/, '')} — ${first.name}` : file.name,
+                        first.rows,
+                      );
+                      if (!createdDb) return;
+                      commitDbs([...dbs, createdDb]);
+                      setActiveDbId(createdDb.id);
+                      setActiveViewId(createdDb.views[0]?.id ?? '');
+                      onNotify?.(`Table « ${createdDb.name} » importée (${createdDb.rows.length} ligne(s)) ✓`);
+                    } catch (err) {
+                      onNotify?.(String(err));
+                    } finally {
+                      setImportingSheet(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={importingSheet}
+                  onClick={() => fileImportRef.current?.click()}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:opacity-85 cursor-pointer"
+                  style={{ borderColor: theme.border, color: '#10b981' }}
+                  title="Importer un fichier .csv, .tsv, .xlsx, .xls ou .ods en base filtrable"
+                >
+                  <Upload className="w-3 h-3" /> {importingSheet ? 'Import…' : 'Importer CSV / Excel'}
+                </button>
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -313,6 +496,50 @@ export const NotesDatabaseModal: React.FC<NotesDatabaseModalProps> = ({
                     <Link2 className="w-3 h-3" /> Insérer Vue liée
                   </button>
                 )}
+                {onInsertLinkedView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const props = activeDb.properties;
+                      const header = `| ${props.map((p) => p.name.replace(/\|/g, '\\|')).join(' | ')} |`;
+                      const sep = `| ${props.map(() => '---').join(' | ')} |`;
+                      const body = activeDb.rows.slice(0, 60).map((r) =>
+                        `| ${props.map((p) => formatCellText(r.cells[p.id]).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')).join(' | ')} |`,
+                      );
+                      onInsertLinkedView(`\n### ${activeDb.name}\n\n${[header, sep, ...body].join('\n')}\n`);
+                      onNotify?.('Tableau Markdown inséré dans la note active ✓');
+                    }}
+                    className="px-2 py-1 rounded-lg border text-[11px] inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+                    style={{ borderColor: theme.border }}
+                    title="Convertir cette base en tableau Markdown dans la note"
+                  >
+                    <FileSpreadsheet className="w-3 h-3" /> Tableau MD
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const escCsv = (v: string) => `"${v.replace(/"/g, '""')}"`;
+                    const hdr = activeDb.properties.map((p) => escCsv(p.name)).join(';');
+                    const lines = activeDb.rows.map((r) =>
+                      activeDb.properties.map((p) => escCsv(formatCellText(r.cells[p.id]))).join(';'),
+                    );
+                    const csv = `\uFEFF${[hdr, ...lines].join('\n')}`;
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${activeDb.name.replace(/[^A-Za-z0-9À-ÿ_-]+/g, '_')}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    onNotify?.(`Export CSV « ${activeDb.name}.csv » téléchargé ✓`);
+                  }}
+                  className="px-2 py-1 rounded-lg border text-[11px] inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+                  style={{ borderColor: theme.border }}
+                  title="Exporter les lignes en .csv (compatible Excel)"
+                >
+                  <Download className="w-3 h-3" /> CSV
+                </button>
                 <button
                   type="button"
                   onClick={() => setPanel((p) => (p === 'props' ? 'none' : 'props'))}

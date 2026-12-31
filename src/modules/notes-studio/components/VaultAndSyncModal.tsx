@@ -294,7 +294,7 @@ export const VaultAndSyncModal: React.FC<VaultAndSyncModalProps> = ({
                         color: externalMdMode ? theme.accent : theme.muted,
                       }}
                     >
-                      {externalMdMode ? 'Dossier .md brut (façon Obsidian)' : 'Coffre intégré par défaut'}
+                      {externalMdMode ? 'Dossier .md brut local' : 'Coffre intégré par défaut'}
                     </span>
                   </div>
                 </div>
@@ -302,7 +302,7 @@ export const VaultAndSyncModal: React.FC<VaultAndSyncModalProps> = ({
                   {dataDir}
                 </div>
                 <div className="text-[11px]" style={{ color: theme.muted }}>
-                  Ouvrez n’importe quel dossier local sur votre ordinateur : chaque note est enregistrée directement en <code className="px-1 rounded bg-white/10">.md</code> brut dans ses sous-dossiers, 100 % compatible Git, Obsidian, OneDrive ou Syncthing.
+                  Ouvrez n’importe quel dossier local sur votre ordinateur : chaque note est enregistrée directement en <code className="px-1 rounded bg-white/10">.md</code> brut dans ses sous-dossiers, 100 % compatible Git, cloud ou synchronisation locale.
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-1">
@@ -382,10 +382,10 @@ export const VaultAndSyncModal: React.FC<VaultAndSyncModalProps> = ({
               {/* Bulk Import Card */}
               <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: theme.appBg, borderColor: theme.border }}>
                 <div className="font-semibold" style={{ color: theme.heading }}>
-                  Import massif d’un coffre complet (Obsidian / Notion / Dossier .md)
+                  Import massif d’un coffre complet (Dossier .md / Archive ZIP)
                 </div>
                 <div className="text-[11px]" style={{ color: theme.muted }}>
-                  Importe en une fois un dossier entier ou une archive <code className="px-1 rounded bg-white/10">.zip</code> (export Notion avec IDs nettoyés automatiquement, coffre Obsidian ou sauvegarde Note-Book) en conservant les sous-dossiers, les <code className="px-1 rounded bg-white/10">#tags</code> et les images/PDFs intégrés.
+                  Importe en une fois un dossier entier ou une archive <code className="px-1 rounded bg-white/10">.zip</code> de notes Markdown en conservant les sous-dossiers, les <code className="px-1 rounded bg-white/10">#tags</code> et les images/PDFs intégrés.
                 </div>
 
                 <label className="block space-y-1">
@@ -419,7 +419,7 @@ export const VaultAndSyncModal: React.FC<VaultAndSyncModalProps> = ({
                     style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    {busy === 'bulk_zip' ? 'Extraction ZIP...' : 'Importer un ZIP Notion / Obsidian'}
+                    {busy === 'bulk_zip' ? 'Extraction ZIP...' : 'Importer une archive ZIP'}
                   </button>
                 </div>
               </div>

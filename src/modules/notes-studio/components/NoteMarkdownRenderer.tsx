@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   AlarmClock,
   AlertTriangle,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
   Crop,
   ExternalLink,
+  Eye,
   FileText,
   Film,
   HelpCircle,
@@ -48,10 +50,38 @@ import {
   type NotionDatabase,
 } from '../utils/relationalDbEngine';
 import { resolveDynamicEmbed, resolveNoteByTitleOrAlias } from '../utils/wikiFeatures';
-import { DbViewsRenderer } from './DbViewsRenderer';
 import { InlineMathSpan, MathBlockView, MermaidBlockView } from './MathMermaidRenderer';
+const DbViewsRenderer = React.lazy(() =>
+  import('./DbViewsRenderer').then((m) => ({ default: m.DbViewsRenderer })),
+);
+const CircuitDiagramBlockView = React.lazy(() =>
+  import('./ScienceRenderers').then((m) => ({ default: m.CircuitDiagramBlockView })),
+);
+const DataChartBlockView = React.lazy(() =>
+  import('./ScienceRenderers').then((m) => ({ default: m.DataChartBlockView })),
+);
+const MathPlotBlockView = React.lazy(() =>
+  import('./ScienceRenderers').then((m) => ({ default: m.MathPlotBlockView })),
+);
+const Plot3DBlockView = React.lazy(() =>
+  import('./ScienceRenderers').then((m) => ({ default: m.Plot3DBlockView })),
+);
+const VariationTableBlockView = React.lazy(() =>
+  import('./ScienceRenderers').then((m) => ({ default: m.VariationTableBlockView })),
+);
+const DossierProgressifBlockView = React.lazy(() =>
+  import('./DossierProgressifBlockView').then((m) => ({ default: m.DossierProgressifBlockView })),
+);
+const OcclusionBlockView = React.lazy(() =>
+  import('./OcclusionBlockView').then((m) => ({ default: m.OcclusionBlockView })),
+);
 import { NoteWordImage } from './NoteWordImage';
+import { QcmBlockView } from './QcmBlockView';
 import { StickyNoteCard } from './StickyNoteModal';
+
+const AlgoBlockView = React.lazy(() =>
+  import('./AlgoBlockView').then((m) => ({ default: m.AlgoBlockView })),
+);
 
 interface NoteMarkdownRendererProps {
   note: NoteRecord;
@@ -73,6 +103,9 @@ interface NoteMarkdownRendererProps {
   allNotes?: NoteRecord[];
   onSortTableColumn?: (tableLineIndex: number, colIdx: number, dir: 'asc' | 'desc') => void;
   onUpdateImageLayout?: (lineIndex: number, patch: Partial<NoteImageMeta>) => void;
+  onUpdateCodeBlock?: (lineIndex: number, nextCode: string) => void;
+  onEditOcclusion?: (code: string, lineIndex: number, resolvedSrc: string) => void;
+  onPlayAudioTimestamp?: (attachmentId: string, seconds: number, label: string) => void;
   transclusionDepth?: number;
   syncedBlocks?: Record<string, SyncedBlockRecord>;
   notionDatabases?: NotionDatabase[];
@@ -100,6 +133,9 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
   allNotes = [],
   onSortTableColumn,
   onUpdateImageLayout,
+  onUpdateCodeBlock,
+  onEditOcclusion,
+  onPlayAudioTimestamp,
   transclusionDepth = 0,
   syncedBlocks = {},
   notionDatabases = [],
@@ -109,6 +145,8 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
   const [collapsedSections, setCollapsedSections] = useState<Record<number, boolean>>({});
   const [collapsedLists, setCollapsedLists] = useState<Record<number, boolean>>({});
   const [copiedLine, setCopiedLine] = useState<number | null>(null);
+  const [revealedClozes, setRevealedClozes] = useState<Record<string, boolean>>({});
+  const [revealedFlashcards, setRevealedFlashcards] = useState<Record<number, boolean>>({});
   const [tableSortState, setTableSortState] = useState<Record<number, { col: number; dir: 'asc' | 'desc' }>>({});
 
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
@@ -328,7 +366,29 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
           );
         case 'math':
           return <InlineMathSpan key={k} tex={seg.tex} theme={theme} />;
-        case 'link':
+        case 'link': {
+          if (seg.url.startsWith('#audio-ts=')) {
+            const raw = seg.url.slice('#audio-ts='.length);
+            const [attId, secStr] = raw.split(':');
+            const sec = Math.max(0, parseFloat(secStr || '0') || 0);
+            return (
+              <button
+                key={k}
+                type="button"
+                data-audio-timestamp-btn="1"
+                onClick={() => onPlayAudioTimestamp?.(attId, sec, seg.label)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-md border text-[11.5px] font-mono font-semibold cursor-pointer hover:opacity-85"
+                style={{
+                  borderColor: theme.accent,
+                  background: theme.accentSoft,
+                  color: theme.accent,
+                }}
+                title={`Écouter l'audio à ${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`}
+              >
+                {seg.label}
+              </button>
+            );
+          }
           return (
             <a
               key={k}
@@ -344,6 +404,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
               <ExternalLink className="w-3 h-3 inline" />
             </a>
           );
+        }
         case 'wikilink': {
           const text = seg.alias ?? (seg.section ? `${seg.target} › ${seg.section}` : seg.target);
           return (
@@ -358,6 +419,44 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
               {!config.hide_markdown_in_reading && '[['}
               {text}
               {!config.hide_markdown_in_reading && ']]'}
+            </button>
+          );
+        }
+        case 'cloze': {
+          const clozeKey = `${keyPrefix}-${idx}`;
+          const isOpen = Boolean(revealedClozes[clozeKey]);
+          return (
+            <button
+              key={`${keyPrefix}-${idx}`}
+              type="button"
+              onClick={() =>
+                setRevealedClozes((prev) => ({ ...prev, [clozeKey]: !prev[clozeKey] }))
+              }
+              title={isOpen ? 'Cliquer pour masquer' : 'Cliquer pour révéler la réponse'}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 mx-0.5 text-[12.5px] font-medium align-baseline border transition-all cursor-pointer hover:opacity-90"
+              style={
+                isOpen
+                  ? {
+                      borderColor: '#10b981',
+                      background: 'rgba(16,185,129,0.14)',
+                      color: theme.heading,
+                    }
+                  : {
+                      borderColor: 'rgba(217,119,6,0.65)',
+                      borderStyle: 'dashed',
+                      background: 'rgba(245,158,11,0.14)',
+                      color: '#d97706',
+                    }
+              }
+            >
+              {isOpen ? (
+                <span>{renderInline(seg.children, `${clozeKey}-ans`)}</span>
+              ) : (
+                <>
+                  <Eye className="w-3 h-3 shrink-0 opacity-80" />
+                  <span className="tracking-wider">[ ••• ]</span>
+                </>
+              )}
             </button>
           );
         }
@@ -396,7 +495,106 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
         return <MathBlockView key={keyPrefix} tex={block.tex} theme={theme} />;
       case 'mermaid':
         return <MermaidBlockView key={keyPrefix} code={block.code} theme={theme} />;
-      case 'code':
+      case 'code': {
+        const langLc = (block.lang || '').toLowerCase();
+        if (langLc === 'plot' || langLc === 'graph') {
+          return (
+            <React.Suspense key={keyPrefix} fallback={null}>
+              <MathPlotBlockView code={block.code} theme={theme} />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'plot3d' || langLc === 'surface3d') {
+          return (
+            <React.Suspense key={keyPrefix} fallback={null}>
+              <Plot3DBlockView code={block.code} theme={theme} />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'chart' || langLc === 'graphique') {
+          return (
+            <React.Suspense key={keyPrefix} fallback={null}>
+              <DataChartBlockView code={block.code} theme={theme} />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'variation') {
+          return (
+            <React.Suspense key={keyPrefix} fallback={null}>
+              <VariationTableBlockView code={block.code} theme={theme} />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'circuit') {
+          return (
+            <React.Suspense key={keyPrefix} fallback={null}>
+              <CircuitDiagramBlockView code={block.code} theme={theme} />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'qcm' || langLc === 'quiz') {
+          return <QcmBlockView key={keyPrefix} code={block.code} blockKey={keyPrefix} theme={theme} />;
+        }
+        if (langLc === 'dp' || langLc === 'dossier') {
+          return (
+            <React.Suspense
+              key={keyPrefix}
+              fallback={
+                <div className="p-3 rounded-xl border text-xs my-2" style={{ borderColor: theme.border, color: theme.muted }}>
+                  Chargement du dossier progressif…
+                </div>
+              }
+            >
+              <DossierProgressifBlockView code={block.code} blockKey={keyPrefix} theme={theme} />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'occlusion') {
+          return (
+            <React.Suspense
+              key={keyPrefix}
+              fallback={
+                <div className="p-3 rounded-xl border text-xs my-2" style={{ borderColor: theme.border, color: theme.muted }}>
+                  Chargement du schéma Image Occlusion…
+                </div>
+              }
+            >
+              <OcclusionBlockView
+                code={block.code}
+                blockKey={keyPrefix}
+                lineIndex={block.lineIndex}
+                note={note}
+                attachmentUrls={attachmentUrls}
+                onLoadAttachmentPreview={onLoadAttachmentPreview}
+                onEditOcclusion={onEditOcclusion}
+                theme={theme}
+              />
+            </React.Suspense>
+          );
+        }
+        if (langLc === 'algo' || langLc === 'algorithme') {
+          return (
+            <React.Suspense
+              key={keyPrefix}
+              fallback={
+                <div className="p-3 rounded-xl border text-xs my-2" style={{ borderColor: theme.border, color: theme.muted }}>
+                  Chargement du bloc algorithmique interactif…
+                </div>
+              }
+            >
+              <AlgoBlockView
+                code={block.code}
+                blockKey={keyPrefix}
+                theme={theme}
+                onChangeCode={
+                  !note.is_read_only && !note.is_locked && onUpdateCodeBlock
+                    ? (nextCode) => onUpdateCodeBlock(block.lineIndex, nextCode)
+                    : undefined
+                }
+              />
+            </React.Suspense>
+          );
+        }
         return (
           <div
             key={keyPrefix}
@@ -460,6 +658,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
             </pre>
           </div>
         );
+      }
       case 'blockquote':
         return (
           <blockquote
@@ -762,9 +961,10 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
           <div key={keyPrefix} className="rounded-xl border p-3 space-y-2" style={{ ...spacingStyle, borderColor: theme.border, background: theme.cardBg }}>
             <div className="flex items-center justify-between text-xs font-bold" style={{ color: theme.heading }}>
               <span>{db.icon} {db.name} — {view?.name ?? 'Tableau'}</span>
-              <span className="text-[10px] opacity-65">Vue liée Notion ({rows.length})</span>
+              <span className="text-[10px] opacity-65">Vue liée Base ({rows.length})</span>
             </div>
             {view && (
+              <React.Suspense fallback={null}>
               <DbViewsRenderer
                 db={db}
                 view={view}
@@ -795,6 +995,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
                   void onSaveDatabases(notionDatabases.map((d) => (d.id === db.id ? { ...d, rows: [...d.rows, newRow] } : d)));
                 }}
               />
+              </React.Suspense>
             )}
           </div>
         );
@@ -1040,6 +1241,85 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
                   ? `Afficher toute la liste (${block.items.length} éléments)`
                   : 'Replier la liste longue'}
               </button>
+            )}
+          </div>
+        );
+      }
+      case 'flashcard': {
+        const isShown = Boolean(revealedFlashcards[block.lineIndex]);
+        return (
+          <div
+            key={keyPrefix}
+            className="rounded-lg border px-3.5 py-2.5 my-2 shadow-xs"
+            style={{
+              ...spacingStyle,
+              background: theme.cardBg,
+              borderColor: theme.border,
+              color: theme.text,
+            }}
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <span
+                  className="inline-flex items-center gap-1 shrink-0 mt-0.5 px-1.5 py-0.5 rounded border text-[9.5px] font-semibold uppercase tracking-wide"
+                  style={{
+                    background: theme.accentSoft,
+                    borderColor: `${theme.accent}44`,
+                    color: theme.accent,
+                  }}
+                >
+                  <Brain className="w-2.5 h-2.5" />
+                  Flashcard
+                </span>
+                <div
+                  className="text-[13.5px] font-medium leading-relaxed min-w-0"
+                  style={{ color: theme.heading }}
+                >
+                  {renderInline(block.question, `${keyPrefix}-fc-q`)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setRevealedFlashcards((prev) => ({
+                    ...prev,
+                    [block.lineIndex]: !prev[block.lineIndex],
+                  }))
+                }
+                className="inline-flex items-center gap-1 shrink-0 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer hover:opacity-90"
+                style={
+                  isShown
+                    ? {
+                        borderColor: '#10b981',
+                        background: 'rgba(16,185,129,0.14)',
+                        color: '#10b981',
+                      }
+                    : {
+                        borderColor: theme.border,
+                        background: theme.appBg,
+                        color: theme.heading,
+                      }
+                }
+              >
+                <Eye className="w-3 h-3" />
+                {isShown ? 'Masquer' : 'Voir la réponse'}
+              </button>
+            </div>
+            {isShown && (
+              <div
+                className="mt-2 pt-2 border-t flex items-baseline gap-2 text-[13.5px]"
+                style={{ borderColor: theme.border }}
+              >
+                <span
+                  className="text-[10.5px] font-semibold uppercase tracking-wider shrink-0"
+                  style={{ color: '#10b981' }}
+                >
+                  Réponse :
+                </span>
+                <div className="leading-relaxed" style={{ color: theme.heading }}>
+                  {renderInline(block.answer, `${keyPrefix}-fc-a`)}
+                </div>
+              </div>
             )}
           </div>
         );

@@ -73,6 +73,7 @@ interface NotesListColumnProps {
   onCreateFolder: (name: string, parentId?: string | null) => Promise<NoteFolder | void>;
   onRenameFolder: (id: string, name: string) => Promise<void>;
   onDeleteFolder: (id: string) => Promise<void>;
+  onExportFolderBooklet?: (folder: NoteFolder, format: 'pdf' | 'docx') => void | Promise<void>;
   onMoveNotesToFolder: (noteIds: string[], folderId: string | null) => Promise<void>;
   onMergeNotes: (ids: string[]) => Promise<void>;
   onCreateSubpage?: (parentId: string) => void;
@@ -105,6 +106,7 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  onExportFolderBooklet,
   onMoveNotesToFolder,
   onMergeNotes,
   onCreateSubpage,
@@ -737,6 +739,7 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
           setRenameDraft(folder.name);
         }}
         onDeleteFolder={onDeleteFolder}
+        onExportFolderBooklet={onExportFolderBooklet}
         onOpenNote={onSelectNote}
         onCreateSubpage={onCreateSubpage}
         onTogglePinNote={onTogglePinNote}

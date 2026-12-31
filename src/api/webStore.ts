@@ -5,6 +5,7 @@ import type {
   CreateNoteInput,
   DocxBlock,
   ExternalDocContent,
+  FolderPcFile,
   GistPublishResult,
   GithubUpdateCheckResult,
   GitSyncStatus,
@@ -28,6 +29,10 @@ import type {
   VaultSwitchReport,
   VaultSyncConfig,
 } from '../modules/notes-studio/types';
+import {
+  expandSnippetTemplate,
+  extractSnippetFormFields,
+} from '../modules/notes-studio/utils/snippetExpand';
 import {
   classifyBrowserFileKind,
   parseFrontmatterAndBody,
@@ -396,6 +401,13 @@ const DEFAULT_CONFIG: NotesStudioConfig = {
   auto_lock_minutes: 0,
   git_sync_mirror: false,
   bear_smart_hide: false,
+  show_line_numbers: true,
+  word_autocomplete: true,
+  auto_pairs_enabled: true,
+  show_column_guide: false,
+  highlight_active_line: false,
+  typewriter_mode: false,
+  split_scroll_sync: true,
 };
 
 function nowIso(): string {
@@ -459,11 +471,11 @@ function computeStats(note: NoteRecord, autoTags = true): NoteRecord {
 function buildWelcomeNote(): NoteRecord {
   const ts = nowIso();
   const content = [
-    '# Bienvenue dans Note-Book',
+    '# Note-Book',
     '',
     '#guides/demarrage #productivite',
     '',
-    'Bienvenue dans **Note-Book**, votre espace de notes Markdown, Wiki personnel, formules visuelles, bases de données et tableau blanc infini.',
+    '**Note-Book**, votre espace de notes Markdown, Wiki personnel, formules visuelles, bases de données et tableau blanc infini.',
     '',
     '## Fonctionnalités prêtes à tester',
     '- **Rédaction fluide** : mode **Direct (WYSIWYG)**, **Éditeur**, **Split** ou **Lecture**.',
@@ -486,7 +498,7 @@ function buildWelcomeNote(): NoteRecord {
 
   return computeStats({
     id: 'note_welcome',
-    title: 'Bienvenue dans Note-Book',
+    title: 'Note-Book',
     content,
     tags: [],
     aliases: ['Accueil', 'Welcome'],
@@ -882,12 +894,49 @@ async function decryptTextWeb(note: NoteRecord, password: string): Promise<strin
   }
 }
 
+const WEB_BUILTIN_TEMPLATES: NoteTemplate[] = [
+  {
+    id: 'tpl-math-physics',
+    name: 'Fiche de révision Maths / Physique',
+    category: 'Études & Sciences',
+    description: 'Théorèmes, formules LaTeX, courbe interactive et exercices types.',
+    is_builtin: true,
+    content: "# Fiche de Révision — [Chapitre]\n\n#etudes/maths #sciences/fiches\n\n## Définitions & Théorèmes essentiels\n> [!IMPORTANT]\n> Énoncé exact du théorème à retenir.\n\nFormule clé : $$f(x) = \\int_{a}^{b} u(t)\\,dt$$\n\n```plot\nxmin=-3\nxmax=3\nderivative=true\nx^3 - 3*x\n```\n",
+  },
+  {
+    id: 'tpl-lab-report',
+    name: 'Compte-rendu de TP / Labo',
+    category: 'Études & Sciences',
+    description: 'Objectif, montage/circuit, tableau de mesures, incertitudes et conclusion.',
+    is_builtin: true,
+    content: "# Compte-rendu TP — [Titre]\n\n#etudes/tp #physique\n\n## 1. Objectif & Principe théorique\nDécrire le phénomène étudié.\n\n```circuit\n[V:5V] -- [R:1kΩ] -- [C:10µF] -- [GND]\n```\n\n| Essai | Grandeur X | Grandeur Y | Écart (%) |\n| --- | --- | --- | --- |\n| 1 | 1.0 | 2.4 | 1.2% |\n",
+  },
+  {
+    id: 'tpl-sql-oracle',
+    name: 'Fiche SQL & Oracle PL/SQL',
+    category: 'Dev & Tech',
+    description: 'Modèle relationnel ER Mermaid, requêtes SQL avancées et bloc PL/SQL.',
+    is_builtin: true,
+    content: "# Fiche SQL / Oracle — [Thème]\n\n#dev/sql #oracle\n\n```sql\nSELECT d.dname, COUNT(e.empno) AS nb_employes\nFROM dept d LEFT JOIN emp e ON e.deptno = d.deptno\nGROUP BY d.dname;\n```\n",
+  },
+  {
+    id: 'tpl-calculus-study',
+    name: 'Étude de fonction & Dérivées',
+    category: 'Études & Sciences',
+    description: "Plan complet d'analyse : domaine, limites, f', f'', variations et primitive.",
+    is_builtin: true,
+    content: "# Étude de la fonction — $f(x)$\n\n#etudes/analyse\n\n## 1. Domaine & Parité\n$$D_f = \\mathbb{R}$$\n\n## 2. Dérivées f'(x) & f''(x)\n*Ctrl+M → Calculatrice CAS complète → Étude complète.*\n",
+  },
+];
+
 function makeSnapshot(ws: WebWorkspaceState): NotesWorkspaceSnapshot {
+  const customOnly = ws.templates.filter((t) => !t.is_builtin);
   return {
     notes: ws.notes,
     folders: ws.folders,
+    folder_files: (ws as unknown as { folder_files?: FolderPcFile[] }).folder_files ?? [],
     tag_metas: ws.tag_metas,
-    templates: ws.templates,
+    templates: [...WEB_BUILTIN_TEMPLATES, ...customOnly],
     config: ws.config,
     data_dir: activeWebDirHandle ? `dossier-local://${activeWebDirHandle.name}` : 'navigateur://localStorage/note-book',
     external_md_mode: Boolean(activeWebDirHandle),
@@ -896,18 +945,6 @@ function makeSnapshot(ws: WebWorkspaceState): NotesWorkspaceSnapshot {
     synced_blocks: ws.synced_blocks,
     canvases: ws.canvases,
   };
-}
-
-function expandDynamicTokens(raw: string): string {
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('fr-FR');
-  const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  const uid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
-  return raw
-    .replace(/\{\{date\}\}/g, dateStr)
-    .replace(/\{\{heure\}\}/g, timeStr)
-    .replace(/\{\{datetime\}\}/g, `${dateStr} ${timeStr}`)
-    .replace(/\{\{uuid\}\}/g, uid);
 }
 
 const listeners = new Set<() => void>();
@@ -1008,13 +1045,38 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
 
     case 'notes_get_or_create_journal_today': {
       const todayIso = new Date().toISOString().slice(0, 10);
-      const todayTitle = `Journal - ${todayIso}`;
-      const existing = ws.notes.find((n) => (n.journal_date === todayIso || n.title === todayTitle) && !n.is_trashed);
+      const todayTitle = `Journal — ${todayIso}`;
+      const existing = ws.notes.find(
+        (n) => (n.journal_date === todayIso || n.title === todayTitle || n.title === `Journal - ${todayIso}`) && !n.is_trashed,
+      );
       if (existing) return existing as T;
+
+      const prevJournals = ws.notes
+        .filter((n) => n.is_journal && !n.is_trashed && n.journal_date && n.journal_date < todayIso)
+        .sort((a, b) => (b.journal_date || '').localeCompare(a.journal_date || ''));
+      const latestPrev = prevJournals[0];
+      const carriedTasks: string[] = [];
+      const seenTasks = new Set<string>();
+      if (latestPrev) {
+        for (const line of latestPrev.content.split(/\r?\n/)) {
+          const m = line.trim().match(/^[-*]\s+\[\s\]\s+(.+)$/);
+          if (m && m[1].trim()) {
+            const norm = `- [ ] ${m[1].trim()}`;
+            if (!seenTasks.has(norm.toLowerCase())) {
+              seenTasks.add(norm.toLowerCase());
+              carriedTasks.push(norm);
+            }
+          }
+        }
+      }
+      const carryoverBlock =
+        carriedTasks.length > 0 && latestPrev?.journal_date
+          ? `## Tâches reportées de la veille (${latestPrev.journal_date})\n${carriedTasks.join('\n')}\n\n`
+          : '';
       return runWebBackendCommand<T>('notes_create', {
         input: {
           title: todayTitle,
-          content: `# ${todayTitle}\n\n#journal\n\n## Objectifs du jour\n- [ ] `,
+          content: `# Journal du ${todayIso}\n\n#journal/quotidien\n\n${carryoverBlock}## Intentions du jour\n- [ ] Priorité #1\n\n## Notes & réflexions\n\n`,
           is_journal: true,
           journal_date: todayIso,
         },
@@ -1437,6 +1499,19 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
       return fname as T;
     }
 
+    case 'notes_export_folder_booklet': {
+      const p = (args ?? {}) as { title?: string; markdown?: string };
+      const title = String(p.title || 'Livret');
+      const md = String(p.markdown || '');
+      const fname = `${title.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_Livret.html`;
+      downloadBlob(
+        fname,
+        `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${title.replace(/</g, '&lt;')}</title></head><body><pre style="font-family:sans-serif;white-space:pre-wrap">${md.replace(/</g, '&lt;')}</pre></body></html>`,
+        'text/html;charset=utf-8',
+      );
+      return fname as T;
+    }
+
     case 'notes_open_detached_window': {
       const idParam = args.note_id ? `&id=${encodeURIComponent(String(args.note_id))}` : '';
       window.open(`${window.location.pathname}?mode=notes_studio${idParam}`, '_blank', 'noopener');
@@ -1782,7 +1857,25 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
     case 'expand_snippet_for_editor': {
       const s = loadSnippets().find((x) => x.id === args.id);
       if (!s) throw 'Raccourci introuvable.';
-      const expanded = expandDynamicTokens(s.content);
+      const pendingFields = extractSnippetFormFields(s.content);
+      const hasFormValues = args.form_values && typeof args.form_values === 'object';
+      if (pendingFields.length > 0 && !hasFormValues) {
+        return {
+          snippet_name: s.name,
+          expanded: s.content,
+          raw_content: s.content,
+          pending_fields: pendingFields,
+        } as T;
+      }
+      let clip = '';
+      if (/\{\{\s*(clipboard|clip_trim|clip_upper|clip_lower)\s*\}\}/i.test(s.content) && navigator.clipboard?.readText) {
+        clip = await navigator.clipboard.readText().catch(() => '');
+      }
+      const expanded = expandSnippetTemplate(
+        s.content,
+        hasFormValues ? (args.form_values as Record<string, string>) : null,
+        clip,
+      );
       return {
         snippet_name: s.name,
         expanded,
@@ -1804,6 +1897,7 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
     case 'whisper_start_dictation':
     case 'whisper_download_engine':
     case 'whisper_download_model':
+    case 'whisper_transcribe_wav_b64':
       throw 'La dictée locale Whisper nécessite la version Desktop Tauri.';
 
     case 'whisper_stop_and_transcribe':
@@ -1862,6 +1956,40 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
     case 'notes_list_mounted_files':
       return browserMountedFiles.map((f) => f.item) as T;
 
+    case 'notes_search_external_docs': {
+      const q = String(args.query || '').trim().toLowerCase();
+      if (q.length < 2) return [] as T;
+      const out: Array<{ path: string; name: string; ext: string; kind: string; page_or_section: number; snippet: string }> = [];
+      for (const f of browserMountedFiles) {
+        if (f.item.name.toLowerCase().includes(q)) {
+          out.push({ path: f.item.path, name: f.item.name, ext: f.item.ext, kind: String(f.item.kind), page_or_section: 1, snippet: `Fichier monté : ${f.item.name}` });
+        }
+      }
+      for (const m of browserMountedFolders) {
+        for (const [p, bytes] of m.filesByPath.entries()) {
+          const fname = p.split('/').pop() || p;
+          const ext = fname.split('.').pop()?.toLowerCase() || '';
+          if (fname.toLowerCase().includes(q)) {
+            out.push({ path: p, name: fname, ext, kind: classifyBrowserFileKind(ext), page_or_section: 1, snippet: `Fichier : ${fname}` });
+          } else if (['md', 'txt', 'ts', 'tsx', 'js', 'py', 'sql', 'json', 'csv'].includes(ext) && bytes.length < 512 * 1024) {
+            const txt = new TextDecoder().decode(bytes);
+            const idx = txt.toLowerCase().indexOf(q);
+            if (idx >= 0) {
+              out.push({
+                path: p,
+                name: fname,
+                ext,
+                kind: classifyBrowserFileKind(ext),
+                page_or_section: 1,
+                snippet: txt.slice(Math.max(0, idx - 25), idx + 70).replace(/\s+/g, ' '),
+              });
+            }
+          }
+        }
+      }
+      return out.slice(0, 20) as T;
+    }
+
     case 'notes_mount_external_files': {
       const picked = await pickBrowserSingleOrMultiFiles();
       for (const pf of picked) {
@@ -1887,6 +2015,105 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
       if (idx >= 0) browserMountedFiles.splice(idx, 1);
       notifyWebUpdated();
       return browserMountedFiles.map((f) => f.item) as T;
+    }
+
+    case 'notes_add_pc_files_to_folder': {
+      const folderId = args.folder_id ? String(args.folder_id) : null;
+      const picked = await pickBrowserSingleOrMultiFiles();
+      const wsAny = ws as unknown as { folder_files?: FolderPcFile[] };
+      const curList: FolderPcFile[] = Array.isArray(wsAny.folder_files) ? [...wsAny.folder_files] : [];
+      for (const pf of picked) {
+        const vPath = `web-file://${genId('wf')}/${pf.name}`;
+        browserMountedFiles.push({
+          item: {
+            name: pf.name,
+            path: vPath,
+            ext: pf.ext,
+            kind: classifyBrowserFileKind(pf.ext),
+            size_bytes: pf.bytes.length,
+          },
+          bytes: pf.bytes,
+        });
+        curList.push({
+          id: genId('pf'),
+          folder_id: folderId && folderId !== '__unfiled__' ? folderId : null,
+          name: pf.name,
+          path: vPath,
+          ext: pf.ext,
+          kind: classifyBrowserFileKind(pf.ext),
+          size_bytes: pf.bytes.length,
+          added_at: new Date().toISOString(),
+        });
+      }
+      wsAny.folder_files = curList;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return curList as T;
+    }
+
+    case 'notes_add_pc_file_data_url_to_folder': {
+      const folderId = args.folder_id ? String(args.folder_id) : null;
+      const filename = String(args.filename || 'fichier');
+      const dataUrl = String(args.data_url || '');
+      const b64 = dataUrl.split(',')[1] ?? '';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const ext = (filename.split('.').pop() || '').toLowerCase();
+      const vPath = `web-file://${genId('wf')}/${filename}`;
+      browserMountedFiles.push({
+        item: {
+          name: filename,
+          path: vPath,
+          ext,
+          kind: classifyBrowserFileKind(ext),
+          size_bytes: bytes.length,
+        },
+        bytes,
+      });
+      const wsAny = ws as unknown as { folder_files?: FolderPcFile[] };
+      const curList: FolderPcFile[] = Array.isArray(wsAny.folder_files) ? [...wsAny.folder_files] : [];
+      curList.push({
+        id: genId('pf'),
+        folder_id: folderId && folderId !== '__unfiled__' ? folderId : null,
+        name: filename,
+        path: vPath,
+        ext,
+        kind: classifyBrowserFileKind(ext),
+        size_bytes: bytes.length,
+        added_at: new Date().toISOString(),
+      });
+      wsAny.folder_files = curList;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return curList as T;
+    }
+
+    case 'notes_move_pc_file_to_folder': {
+      const fileId = String(args.file_id || '');
+      const folderId = args.folder_id ? String(args.folder_id) : null;
+      const wsAny = ws as unknown as { folder_files?: FolderPcFile[] };
+      const curList: FolderPcFile[] = (Array.isArray(wsAny.folder_files) ? wsAny.folder_files : []).map((pf) =>
+        pf.id === fileId
+          ? { ...pf, folder_id: folderId && folderId !== '__unfiled__' ? folderId : null }
+          : pf,
+      );
+      wsAny.folder_files = curList;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return curList as T;
+    }
+
+    case 'notes_remove_pc_file_from_folder': {
+      const fileId = String(args.file_id || '');
+      const wsAny = ws as unknown as { folder_files?: FolderPcFile[] };
+      const curList: FolderPcFile[] = (Array.isArray(wsAny.folder_files) ? wsAny.folder_files : []).filter(
+        (pf) => pf.id !== fileId,
+      );
+      wsAny.folder_files = curList;
+      saveWorkspace(ws);
+      notifyWebUpdated();
+      return curList as T;
     }
 
     case 'notes_read_external_raw_b64': {

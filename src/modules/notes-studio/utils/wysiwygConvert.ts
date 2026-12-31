@@ -84,6 +84,9 @@ export function segmentsToHtml(segs: InlineSegment[]): string {
             : `${s.target}${s.section ? `#${s.section}` : ''}`;
           return `<span data-wikilink="${escapeHtml(raw)}" style="padding:1px 6px;border-radius:6px;font-weight:600;background:rgba(239,68,68,0.16);color:#f87171;">[[${escapeHtml(raw)}]]</span>`;
         }
+        case 'cloze': {
+          return `<span data-cloze="1" style="padding:1px 7px;border-radius:6px;border:1px dashed rgba(245,158,11,0.6);background:rgba(245,158,11,0.12);font-weight:500;">${segmentsToHtml(s.children)}</span>`;
+        }
         case 'tag': {
           const tagText = s.tag.includes(' ') ? `#${s.tag}#` : `#${s.tag}`;
           return `<span data-tag="${escapeHtml(s.tag)}" style="padding:1px 7px;border-radius:9999px;font-weight:600;background:rgba(239,68,68,0.14);color:#fb7185;">${escapeHtml(tagText)}</span>`;
@@ -107,6 +110,8 @@ export function markdownToWysiwygHtml(
           const tag = `h${Math.min(6, Math.max(1, b.level))}`;
           return `<${tag}>${segmentsToHtml(b.segments) || '<br/>'}</${tag}>`;
         }
+        case 'flashcard':
+          return `<div data-flashcard="1" style="border:1px solid rgba(148,163,184,0.35);border-radius:8px;padding:8px 12px;margin:8px 0;background:rgba(248,250,252,0.7);"><div style="font-weight:600;">${segmentsToHtml(b.question)}</div><div style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(148,163,184,0.35);font-size:0.95em;"><strong>Réponse :</strong> ${segmentsToHtml(b.answer)}</div></div>`;
         case 'paragraph':
           return `<p>${segmentsToHtml(b.segments).replace(/\n/g, '<br/>') || '<br/>'}</p>`;
         case 'blockquote':
@@ -136,8 +141,16 @@ export function markdownToWysiwygHtml(
           return `<div data-fn-def="${escapeHtml(b.id)}" style="font-size:12px;padding:4px 8px;border-radius:6px;border:1px solid currentColor;margin:4px 0;"><strong>[^${escapeHtml(b.id)}]:</strong> ${segmentsToHtml(b.segments)}</div>`;
         case 'hr':
           return '<hr/>';
-        case 'code':
+        case 'code': {
+          const langLc = (b.lang || '').trim().toLowerCase();
+          if (langLc === 'qcm' || langLc === 'quiz') {
+            return `<div data-qcm-block="${escapeHtml(b.code)}" contenteditable="false" style="padding:10px 14px;border-radius:10px;border:1px solid rgba(239,68,68,0.35);background:rgba(239,68,68,0.06);margin:8px 0;font-size:12.5px;"><strong style="color:#ef4444;">📝 QCM interactif</strong><pre style="margin:6px 0 0;white-space:pre-wrap;font-family:inherit;">${escapeHtml(b.code)}</pre></div>`;
+          }
+          if (langLc === 'algo' || langLc === 'algorithme') {
+            return `<div data-algo-block="${escapeHtml(b.code)}" contenteditable="false" style="padding:10px 14px;border-radius:10px;border:1px solid rgba(59,130,246,0.35);background:rgba(59,130,246,0.07);margin:8px 0;font-size:12.5px;"><strong style="color:#3b82f6;">🧮 Animation Algorithmique Interactive (Play / Étapes)</strong><div style="opacity:0.75;font-size:11px;margin-top:3px;">Passez en vue Split ou Lecture pour exécuter l’algorithme pas à pas.</div></div>`;
+          }
           return `<pre data-code-lang="${escapeHtml(b.lang)}" style="padding:10px 14px;border-radius:10px;background:rgba(128,128,128,0.12);border:1px solid rgba(128,128,128,0.25);margin:8px 0;font-family:Consolas,monospace;font-size:13px;overflow-x:auto;"><code>${escapeHtml(b.code)}</code></pre>`;
+        }
         case 'transclusion': {
           const raw = `![[${b.target}${b.section ? `#${b.section}` : ''}]]`;
           return `<div data-transclusion-raw="${escapeHtml(raw)}" contenteditable="false" style="padding:8px 12px;border-radius:10px;border-left:4px solid #ef4444;background:rgba(128,128,128,0.1);margin:8px 0;font-size:12px;"><strong>📎 Transclusion :</strong> ${escapeHtml(raw)}</div>`;
@@ -148,7 +161,7 @@ export function markdownToWysiwygHtml(
           return `<div data-synced-id="${escapeHtml(b.blockId)}" data-synced-title="${escapeHtml(b.title)}" data-synced-body="${escapeHtml(b.fallbackBody)}" style="padding:10px 12px;border-radius:10px;border:2px solid #ef4444;background:rgba(239,68,68,0.06);margin:8px 0;font-size:13px;"><div contenteditable="false" style="font-size:11px;font-weight:700;color:#ef4444;margin-bottom:4px;">🔄 Bloc synchronisé : ${escapeHtml(b.title)}</div><div data-synced-editable="1">${escapeHtml(b.fallbackBody).replace(/\n/g, '<br/>')}</div></div>`;
         case 'linkedDbView': {
           const raw = `[db-view:${b.dbId}${b.viewId ? `|${b.viewId}` : ''}]`;
-          return `<div data-dbview-raw="${escapeHtml(raw)}" contenteditable="false" style="padding:8px 12px;border-radius:10px;border:1px dashed currentColor;margin:8px 0;font-size:12px;"><strong>🗂️ Vue liée Notion :</strong> ${escapeHtml(raw)}</div>`;
+          return `<div data-dbview-raw="${escapeHtml(raw)}" contenteditable="false" style="padding:8px 12px;border-radius:10px;border:1px dashed currentColor;margin:8px 0;font-size:12px;"><strong>🗂️ Vue liée Base :</strong> ${escapeHtml(raw)}</div>`;
         }
         case 'image': {
           const attId = b.src.startsWith('attachment:') ? b.src.slice('attachment:'.length) : '';

@@ -416,9 +416,7 @@ impl NotesStudioStore {
                 zw.finish().map_err(|e| e.to_string())?;
             }
             "docx" => {
-                let plain = format!("{}\n\n{}", note.title, markdown_to_plain_text(&content));
-                let pages = vec![(1u32, plain)];
-                crate::pdf_helper::write_docx_from_pages(&pages, output_path)?;
+                write_rich_docx_from_markdown(&note.title, &content, output_path)?;
             }
             "pdf_normal" => {
                 let imgs = self.collect_embedded_images(&note);
@@ -916,5 +914,451 @@ document.querySelectorAll('.wiki-page').forEach(function(p){{p.style.display=!q|
         std::fs::write(output_path, full_wiki_html).map_err(|e| e.to_string())?;
         let _ = combined_md;
         Ok(output_path.to_string_lossy().to_string())
+    }
+}
+
+fn docx_inline_runs_xml(text: &str, force_bold: bool) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+    let mut buf = String::new();
+
+    let flush = |buf: &mut String, out: &mut String| {
+        if buf.is_empty() {
+            return;
+        }
+        let b_xml = if force_bold { "<w:b/>" } else { "" };
+        out.push_str(&format!(
+            "<w:r><w:rPr>{b_xml}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            xml_escape(buf)
+        ));
+        buf.clear();
+    };
+
+    while i < n {
+        // **bold**
+        if i + 1 < n && chars[i] == '*' && chars[i + 1] == '*' {
+            if let Some(end) = (i + 2..n.saturating_sub(1)).find(|&k| chars[k] == '*' && chars[k + 1] == '*') {
+                flush(&mut buf, &mut out);
+                let inner: String = chars[i + 2..end].iter().collect();
+                out.push_str(&format!(
+                    "<w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    xml_escape(&inner)
+                ));
+                i = end + 2;
+                continue;
+            }
+        }
+        // ==highlight==
+        if i + 1 < n && chars[i] == '=' && chars[i + 1] == '=' {
+            if let Some(end) = (i + 2..n.saturating_sub(1)).find(|&k| chars[k] == '=' && chars[k + 1] == '=') {
+                flush(&mut buf, &mut out);
+                let inner: String = chars[i + 2..end].iter().collect();
+                out.push_str(&format!(
+                    "<w:r><w:rPr><w:highlight w:val=\"yellow\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    xml_escape(&inner)
+                ));
+                i = end + 2;
+                continue;
+            }
+        }
+        // ~~strike~~
+        if i + 1 < n && chars[i] == '~' && chars[i + 1] == '~' {
+            if let Some(end) = (i + 2..n.saturating_sub(1)).find(|&k| chars[k] == '~' && chars[k + 1] == '~') {
+                flush(&mut buf, &mut out);
+                let inner: String = chars[i + 2..end].iter().collect();
+                out.push_str(&format!(
+                    "<w:r><w:rPr><w:strike/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    xml_escape(&inner)
+                ));
+                i = end + 2;
+                continue;
+            }
+        }
+        // `code`
+        if chars[i] == '`' {
+            if let Some(end) = (i + 1..n).find(|&k| chars[k] == '`') {
+                flush(&mut buf, &mut out);
+                let inner: String = chars[i + 1..end].iter().collect();
+                out.push_str(&format!(
+                    "<w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F5F9\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    xml_escape(&inner)
+                ));
+                i = end + 1;
+                continue;
+            }
+        }
+        // *italic*
+        if chars[i] == '*' && (i + 1 >= n || chars[i + 1] != '*') {
+            if let Some(end) = (i + 1..n).find(|&k| chars[k] == '*') {
+                flush(&mut buf, &mut out);
+                let inner: String = chars[i + 1..end].iter().collect();
+                out.push_str(&format!(
+                    "<w:r><w:rPr><w:i/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    xml_escape(&inner)
+                ));
+                i = end + 1;
+                continue;
+            }
+        }
+        buf.push(chars[i]);
+        i += 1;
+    }
+    flush(&mut buf, &mut out);
+    out
+}
+
+pub fn write_rich_docx_from_markdown(
+    title: &str,
+    md: &str,
+    output_path: &Path,
+) -> Result<(), String> {
+    let mut body = String::new();
+    let doc_title = if title.trim().is_empty() {
+        infer_title_from_content("", md)
+    } else {
+        title.trim().to_string()
+    };
+    body.push_str(&format!(
+        "<w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr>{}</w:p>",
+        docx_inline_runs_xml(&doc_title, true)
+    ));
+
+    let lines: Vec<&str> = md.lines().collect();
+    let mut med_annex_blocks: Vec<(String, Vec<String>)> = Vec::new();
+    let mut med_counter = 0usize;
+    let mut i = 0usize;
+    while i < lines.len() {
+        let raw = lines[i];
+        let t = raw.trim_start();
+
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if matches!(t.trim(), "---" | "***" | "___") {
+            body.push_str("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"CBD5E1\"/></w:pBdr></w:pPr></w:p>");
+            i += 1;
+            continue;
+        }
+
+        // Fenced code / plot / variation / mermaid block
+        if t.starts_with("```") || t.starts_with("~~~") {
+            let fence = &t[..3];
+            let lang = t[3..].trim();
+            i += 1;
+            let mut code_lines: Vec<&str> = Vec::new();
+            while i < lines.len() && !lines[i].trim_start().starts_with(fence) {
+                code_lines.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            let lang_lc = lang.to_ascii_lowercase();
+            if matches!(lang_lc.as_str(), "qcm" | "quiz" | "dp" | "dossier" | "occlusion") {
+                med_counter += 1;
+                let block_body = code_lines.join("\n");
+                let (title_lbl, q_lines, corr_lines) =
+                    super::interactive_export::extract_medical_export_text(&lang_lc, &block_body, med_counter);
+                body.push_str(&format!(
+                    "<w:p><w:pPr><w:spacing w:before=\"120\" w:after=\"60\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EFF6FF\"/></w:pPr>{}</w:p>",
+                    docx_inline_runs_xml(&title_lbl, true)
+                ));
+                for ql in q_lines {
+                    body.push_str(&format!(
+                        "<w:p><w:pPr><w:ind w:left=\"240\"/><w:spacing w:after=\"40\"/></w:pPr>{}</w:p>",
+                        docx_inline_runs_xml(&ql, false)
+                    ));
+                }
+                if !corr_lines.is_empty() {
+                    med_annex_blocks.push((title_lbl, corr_lines));
+                }
+                continue;
+            }
+            if !lang.is_empty() {
+                body.push_str(&format!(
+                    "<w:p><w:pPr><w:spacing w:after=\"20\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"E2E8F0\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"18\"/></w:rPr><w:t>{}</w:t></w:r></w:p>",
+                    xml_escape(&format!("[{}]", lang.to_uppercase()))
+                ));
+            }
+            for cl in code_lines {
+                body.push_str(&format!(
+                    "<w:p><w:pPr><w:spacing w:after=\"20\" w:line=\"240\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F5F9\"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"19\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                    xml_escape(cl)
+                ));
+            }
+            continue;
+        }
+
+        // Display math block $$ ... $$
+        if t.starts_with("$$") {
+            let tex = if t.ends_with("$$") && t.len() > 4 {
+                i += 1;
+                t[2..t.len() - 2].trim().to_string()
+            } else {
+                i += 1;
+                let mut buf = Vec::new();
+                while i < lines.len() && !lines[i].trim().starts_with("$$") {
+                    buf.push(lines[i]);
+                    i += 1;
+                }
+                if i < lines.len() {
+                    i += 1;
+                }
+                buf.join(" ").trim().to_string()
+            };
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:jc w:val=\"center\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EFF6FF\"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val=\"1E3A8A\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                xml_escape(&tex)
+            ));
+            continue;
+        }
+
+        // GFM Markdown table
+        if t.contains('|') && i + 1 < lines.len() && lines[i + 1].trim().contains("---") {
+            let split_row = |row: &str| -> Vec<String> {
+                row.trim()
+                    .trim_start_matches('|')
+                    .trim_end_matches('|')
+                    .split('|')
+                    .map(|c| c.trim().to_string())
+                    .collect()
+            };
+            let hdrs = split_row(t);
+            i += 2;
+            body.push_str("<w:tbl><w:tblPr><w:tblW w:w=\"9000\" w:type=\"dxa\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"6\" w:color=\"94A3B8\"/><w:left w:val=\"single\" w:sz=\"6\" w:color=\"94A3B8\"/><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"94A3B8\"/><w:right w:val=\"single\" w:sz=\"6\" w:color=\"94A3B8\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/></w:tblBorders></w:tblPr>");
+            body.push_str("<w:tr>");
+            for h in &hdrs {
+                body.push_str(&format!(
+                    "<w:tc><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"E2E8F0\"/></w:tcPr><w:p>{}</w:p></w:tc>",
+                    docx_inline_runs_xml(h, true)
+                ));
+            }
+            body.push_str("</w:tr>");
+            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
+                let row_cells = split_row(lines[i]);
+                body.push_str("<w:tr>");
+                for col_idx in 0..hdrs.len() {
+                    let cell_txt = row_cells.get(col_idx).map(String::as_str).unwrap_or("");
+                    body.push_str(&format!(
+                        "<w:tc><w:p>{}</w:p></w:tc>",
+                        docx_inline_runs_xml(cell_txt, false)
+                    ));
+                }
+                body.push_str("</w:tr>");
+                i += 1;
+            }
+            body.push_str("</w:tbl>");
+            continue;
+        }
+
+        // Headings H1..H3
+        if let Some(rest) = t.strip_prefix("### ") {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading3\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(rest.trim(), true)
+            ));
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("## ") {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(rest.trim(), true)
+            ));
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("# ") {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(rest.trim(), true)
+            ));
+            i += 1;
+            continue;
+        }
+
+        // Blockquote / Callout
+        if let Some(rest) = t.strip_prefix('>') {
+            let txt = rest.trim();
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:ind w:left=\"420\"/><w:pBdr><w:left w:val=\"single\" w:sz=\"18\" w:space=\"8\" w:color=\"3B82F6\"/></w:pBdr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F8FAFC\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(txt, false)
+            ));
+            i += 1;
+            continue;
+        }
+
+        // Checklists & Bullet lists
+        if let Some(rest) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:ind w:left=\"360\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(&format!("☑  {}", rest.trim()), false)
+            ));
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("- [ ] ") {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:ind w:left=\"360\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(&format!("☐  {}", rest.trim()), false)
+            ));
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:ind w:left=\"360\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(&format!("•  {}", rest.trim()), false)
+            ));
+            i += 1;
+            continue;
+        }
+
+        // Standard paragraph
+        body.push_str(&format!(
+            "<w:p>{}</w:p>",
+            docx_inline_runs_xml(raw.trim(), false)
+        ));
+        i += 1;
+    }
+
+    if !med_annex_blocks.is_empty() {
+        body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
+        body.push_str(&format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>{}</w:p>",
+            docx_inline_runs_xml("Annexe — Corrigés détaillés", true)
+        ));
+        for (heading, lines_corr) in &med_annex_blocks {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading3\"/></w:pPr>{}</w:p>",
+                docx_inline_runs_xml(heading, true)
+            ));
+            for cl in lines_corr {
+                body.push_str(&format!(
+                    "<w:p><w:pPr><w:ind w:left=\"300\"/></w:pPr>{}</w:p>",
+                    docx_inline_runs_xml(cl, false)
+                ));
+            }
+        }
+    }
+
+    let document_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\"/></w:sectPr></w:body></w:document>"
+    );
+
+    let styles_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"120\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\
+<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:pPr><w:spacing w:after=\"220\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"1E3A8A\"/><w:sz w:val=\"40\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:pPr><w:spacing w:before=\"240\" w:after=\"100\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"0F172A\"/><w:sz w:val=\"32\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:pPr><w:spacing w:before=\"180\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2563EB\"/><w:sz w:val=\"26\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:pPr><w:spacing w:before=\"140\" w:after=\"60\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"334155\"/><w:sz w:val=\"24\"/></w:rPr></w:style>\
+</w:styles>";
+
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+<Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
+<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
+</Types>";
+
+    let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
+</Relationships>";
+
+    let doc_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
+</Relationships>";
+
+    let file = std::fs::File::create(output_path)
+        .map_err(|e| format!("Création DOCX impossible : {e}"))?;
+    let mut zw = ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    for (entry, content) in [
+        ("[Content_Types].xml", content_types),
+        ("_rels/.rels", root_rels),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("word/styles.xml", styles_xml),
+        ("word/document.xml", document_xml.as_str()),
+    ] {
+        zw.start_file(entry, opts).map_err(|e| e.to_string())?;
+        zw.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    zw.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Exports a compiled booklet Markdown document (`folderName` + Table of Contents + chapters)
+/// into PDF (`pdf`), Word (`docx`), or standalone interactive HTML (`html`).
+pub fn export_folder_booklet_from_markdown(
+    title: &str,
+    markdown: &str,
+    format: &str,
+    output_path: &Path,
+    mermaid_svgs: Option<&std::collections::HashMap<String, String>>,
+) -> Result<String, String> {
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let clean_title = if title.trim().is_empty() {
+        "Livret Note-Book"
+    } else {
+        title.trim()
+    };
+    let fmt = format.trim().to_ascii_lowercase();
+    if fmt == "docx" {
+        write_rich_docx_from_markdown(clean_title, markdown, output_path)?;
+        return Ok(output_path.to_string_lossy().to_string());
+    }
+    let html = super::interactive_export::build_interactive_html_with_mermaids(
+        clean_title,
+        markdown,
+        false,
+        &[],
+        true,
+        mermaid_svgs,
+    );
+    if fmt == "pdf" {
+        if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path).is_err() {
+            write_fallback_lopdf(clean_title, markdown, output_path)?;
+        }
+        return Ok(output_path.to_string_lossy().to_string());
+    }
+    std::fs::write(output_path, html.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(output_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_rich_docx_from_markdown;
+    use std::io::Read;
+
+    #[test]
+    fn rich_docx_export_preserves_headings_tables_tasks_and_code() {
+        let tmp = std::env::temp_dir().join("notebook_test_rich_export.docx");
+        let md = "# Chapitre 1\n\nTexte avec **gras** et `code`.\n\n- [x] Tâche faite\n- [ ] À faire\n\n| Col1 | Col2 |\n| --- | --- |\n| A | B |\n";
+        write_rich_docx_from_markdown("Mon Cours", md, &tmp).expect("docx write");
+        let f = std::fs::File::open(&tmp).expect("open docx");
+        let mut zip = zip::ZipArchive::new(f).expect("valid zip");
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .expect("word/document.xml")
+            .read_to_string(&mut doc_xml)
+            .expect("read xml");
+        assert!(doc_xml.contains("Heading1"));
+        assert!(doc_xml.contains("<w:tbl>"));
+        assert!(doc_xml.contains("☑"));
+        assert!(doc_xml.contains("<w:b/>"));
+        let _ = std::fs::remove_file(&tmp);
     }
 }

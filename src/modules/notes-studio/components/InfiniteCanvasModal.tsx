@@ -1,9 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Download,
+  FileCode,
   FileText,
   Image as ImageIcon,
   Layers,
+  ListTree,
   Maximize,
   Plus,
   StickyNote,
@@ -96,17 +99,153 @@ interface InfiniteCanvasModalProps {
   notes: NoteRecord[];
   canvases?: InfiniteCanvasDoc[];
   theme: NotesThemePreset;
+  hasActiveNote?: boolean;
   onSaveCanvases: (next: InfiniteCanvasDoc[]) => Promise<void>;
   onUpdateNoteContent: (note: NoteRecord, nextContent: string) => Promise<void>;
+  onInsertMarkdownIntoNote?: (md: string) => void;
+  onInsertImageIntoNote?: (name: string, dataUrl: string) => Promise<void>;
   onClose: () => void;
+}
+
+function escSvgXml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildCanvasSvgExport(doc: InfiniteCanvasDoc, notes: NoteRecord[], theme: NotesThemePreset): string {
+  if (doc.nodes.length === 0) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="320" style="background:${theme.appBg}"></svg>`;
+  }
+  const minX = Math.min(...doc.nodes.map((n) => n.x)) - 40;
+  const minY = Math.min(...doc.nodes.map((n) => n.y)) - 40;
+  const maxX = Math.max(...doc.nodes.map((n) => n.x + n.width)) + 40;
+  const maxY = Math.max(...doc.nodes.map((n) => n.y + n.height)) + 40;
+  const width = Math.max(400, maxX - minX);
+  const height = Math.max(280, maxY - minY);
+
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}" style="background:${theme.appBg};font-family:Inter,Segoe UI,sans-serif;">`,
+    `<defs><marker id="canvasArr" markerWidth="10" markerHeight="10" refX="7" refY="3.5" orient="auto"><polygon points="0 0, 8 3.5, 0 7" fill="${theme.accent}"/></marker></defs>`,
+  ];
+
+  // Groups in background first
+  for (const node of doc.nodes.filter((n) => n.kind === 'group')) {
+    parts.push(
+      `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="12" fill="rgba(255,255,255,0.03)" stroke="${node.color || theme.border}" stroke-width="2" stroke-dasharray="6 4"/>`,
+      `<text x="${node.x + 12}" y="${node.y + 22}" fill="${theme.heading}" font-size="13" font-weight="700">${escSvgXml(node.label)}</text>`,
+    );
+  }
+
+  // Edges
+  for (const edge of doc.edges) {
+    const a = doc.nodes.find((n) => n.id === edge.fromId);
+    const b = doc.nodes.find((n) => n.id === edge.toId);
+    if (!a || !b) continue;
+    const x1 = a.x + a.width / 2;
+    const y1 = a.y + a.height / 2;
+    const x2 = b.x + b.width / 2;
+    const y2 = b.y + b.height / 2;
+    const cx = (x1 + x2) / 2;
+    parts.push(`<path d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="${theme.accent}" stroke-width="2.2" marker-end="url(#canvasArr)"/>`);
+    if (edge.label) {
+      parts.push(`<text x="${cx}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle" fill="${theme.heading}" font-size="11">${escSvgXml(edge.label)}</text>`);
+    }
+  }
+
+  // Foreground cards
+  for (const node of doc.nodes.filter((n) => n.kind !== 'group')) {
+    const linked = node.kind === 'note' ? notes.find((n) => n.id === node.noteId) : undefined;
+    const title = linked ? linked.title : node.label;
+    const body = linked ? (linked.is_locked ? '[Note chiffrée]' : linked.content.slice(0, 140)) : (node.text ?? '');
+    parts.push(
+      `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="12" fill="${theme.cardBg}" stroke="${node.color || theme.border}" stroke-width="2"/>`,
+      `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="28" rx="10" fill="${theme.sidebarBg}"/>`,
+      `<text x="${node.x + 12}" y="${node.y + 18}" fill="${theme.heading}" font-size="12" font-weight="700">${escSvgXml(title.slice(0, 34))}</text>`,
+    );
+    const bodyLines = body.split(/\r?\n/).slice(0, 5);
+    bodyLines.forEach((ln, li) => {
+      parts.push(
+        `<text x="${node.x + 12}" y="${node.y + 46 + li * 16}" fill="${theme.text}" font-size="11">${escSvgXml(ln.slice(0, 42))}</text>`,
+      );
+    });
+  }
+
+  parts.push('</svg>');
+  return parts.join('');
+}
+
+function buildCanvasMarkdownOutline(doc: InfiniteCanvasDoc, notes: NoteRecord[]): string {
+  const nonGroup = doc.nodes.filter((n) => n.kind !== 'group');
+  const groups = doc.nodes.filter((n) => n.kind === 'group');
+  const inDegree = new Map<string, number>();
+  const children = new Map<string, Array<{ toId: string; label?: string }>>();
+
+  for (const n of nonGroup) inDegree.set(n.id, 0);
+  for (const e of doc.edges) {
+    if (!inDegree.has(e.fromId) || !inDegree.has(e.toId)) continue;
+    inDegree.set(e.toId, (inDegree.get(e.toId) ?? 0) + 1);
+    const arr = children.get(e.fromId) ?? [];
+    arr.push({ toId: e.toId, label: e.label });
+    children.set(e.fromId, arr);
+  }
+
+  const visited = new Set<string>();
+  const lines: string[] = [`# ${doc.name}`, ''];
+
+  const renderNodeBranch = (nodeId: string, depth: number, viaLabel?: string) => {
+    if (visited.has(nodeId)) return;
+    visited.add(nodeId);
+    const node = doc.nodes.find((n) => n.id === nodeId);
+    if (!node || node.kind === 'group') return;
+    const linked = node.kind === 'note' ? notes.find((n) => n.id === node.noteId) : undefined;
+    const title = linked ? `[[${linked.title}]]` : node.label;
+    const indent = '  '.repeat(depth);
+    const edgePrefix = viaLabel ? `*(${viaLabel})* ` : '';
+    lines.push(`${indent}- ${edgePrefix}**${title}**`);
+    const bodyText = linked
+      ? (linked.is_locked ? '' : linked.content.split(/\r?\n/).find((l) => l.trim()) ?? '')
+      : (node.text ?? '').trim();
+    if (bodyText) {
+      lines.push(`${indent}  > ${bodyText.slice(0, 180)}`);
+    }
+    for (const ch of children.get(nodeId) ?? []) {
+      renderNodeBranch(ch.toId, depth + 1, ch.label);
+    }
+  };
+
+  for (const grp of groups) {
+    lines.push(`## ${grp.label}`);
+    const inside = nonGroup.filter(
+      (n) => n.x >= grp.x && n.x <= grp.x + grp.width && n.y >= grp.y && n.y <= grp.y + grp.height,
+    );
+    const roots = inside.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
+    for (const r of roots.length > 0 ? roots : inside) renderNodeBranch(r.id, 0);
+    lines.push('');
+  }
+
+  const remainingRoots = nonGroup.filter((n) => !visited.has(n.id) && (inDegree.get(n.id) ?? 0) === 0);
+  if (remainingRoots.length > 0) {
+    if (groups.length > 0) lines.push('## Autres éléments');
+    for (const r of remainingRoots) renderNodeBranch(r.id, 0);
+  }
+  for (const n of nonGroup) {
+    if (!visited.has(n.id)) renderNodeBranch(n.id, 0);
+  }
+  return lines.join('\n');
 }
 
 export const InfiniteCanvasModal: React.FC<InfiniteCanvasModalProps> = ({
   notes,
   canvases,
   theme,
+  hasActiveNote = false,
   onSaveCanvases,
   onUpdateNoteContent,
+  onInsertMarkdownIntoNote,
+  onInsertImageIntoNote,
   onClose,
 }) => {
   const [localCanvases, setLocalCanvases] = useState<InfiniteCanvasDoc[]>(() =>
@@ -236,6 +375,82 @@ export const InfiniteCanvasModal: React.FC<InfiniteCanvasModalProps> = ({
             </button>
             <button type="button" onClick={() => addNode('group')} className="px-2 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer" style={{ borderColor: theme.border }}>
               <Box className="w-3.5 h-3.5" /> + Groupe
+            </button>
+
+            <div className="w-px h-4 mx-1" style={{ background: theme.border }} />
+
+            <button
+              type="button"
+              onClick={() => {
+                const svg = buildCanvasSvgExport(doc, notes, theme);
+                const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${doc.name.replace(/[^A-Za-z0-9À-ÿ_-]+/g, '_')}.svg`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="px-2 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{ borderColor: theme.border }}
+              title="Télécharger le Canvas en vecteur SVG"
+            >
+              <FileCode className="w-3.5 h-3.5" /> SVG
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const svg = buildCanvasSvgExport(doc, notes, theme);
+                const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+                const svgUrl = URL.createObjectURL(svgBlob);
+                const img = new Image();
+                img.onload = async () => {
+                  const cv = document.createElement('canvas');
+                  cv.width = img.width * 2;
+                  cv.height = img.height * 2;
+                  const ctx = cv.getContext('2d');
+                  if (ctx) {
+                    ctx.scale(2, 2);
+                    ctx.drawImage(img, 0, 0);
+                    const pngUrl = cv.toDataURL('image/png');
+                    if (hasActiveNote && onInsertImageIntoNote) {
+                      await onInsertImageIntoNote(`${doc.name.replace(/[^A-Za-z0-9À-ÿ_-]+/g, '_')}.png`, pngUrl);
+                    } else {
+                      const a = document.createElement('a');
+                      a.href = pngUrl;
+                      a.download = `${doc.name.replace(/[^A-Za-z0-9À-ÿ_-]+/g, '_')}.png`;
+                      a.click();
+                    }
+                  }
+                  URL.revokeObjectURL(svgUrl);
+                };
+                img.src = svgUrl;
+              }}
+              className="px-2 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{ borderColor: theme.border, color: theme.accent }}
+              title={hasActiveNote ? 'Exporter en PNG et insérer dans la note active' : 'Télécharger en image PNG haute résolution'}
+            >
+              <Download className="w-3.5 h-3.5" /> {hasActiveNote ? 'PNG → Note' : 'PNG'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const md = buildCanvasMarkdownOutline(doc, notes);
+                if (hasActiveNote && onInsertMarkdownIntoNote) {
+                  onInsertMarkdownIntoNote(md);
+                  onClose();
+                } else {
+                  void navigator.clipboard?.writeText(md).catch(() => {});
+                  window.alert('Plan Markdown généré et copié dans le presse-papiers !');
+                }
+              }}
+              className="px-2 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{ borderColor: '#10b981', color: '#10b981' }}
+              title="Convertir les cartes et flèches en plan Markdown hiérarchique"
+            >
+              <ListTree className="w-3.5 h-3.5" /> Plan → Note
             </button>
 
             <div className="w-px h-4 mx-1" style={{ background: theme.border }} />

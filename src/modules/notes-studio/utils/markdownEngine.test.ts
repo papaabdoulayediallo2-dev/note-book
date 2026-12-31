@@ -22,41 +22,139 @@ import {
   parseInlineMarkdown,
   parseMarkdownBlocks,
   parseMarkdownImageLine,
+  parseQcmBlock,
+  serializeQcmBlock,
   setMarkdownTableColAlignment,
   slugifyHeading,
   sortMarkdownTableByColumn,
   toggleTaskAtLine,
   tokenizeCodeLine,
+  updateFencedCodeBlockAtLine,
   updateImageBlockAtLine,
 } from './markdownEngine.ts';
 import {
+  applyTemplateVariables,
   auditNotesVault,
+  autoExtractFlashcardsFromCourse,
+  buildFlashcardQuizOptions,
+  exportFlashcardsToAnkiTsv,
   extractDueReminders,
   extractFlashcards,
   extractHighlightedSnippet,
+  extractUncheckedTasksForCarryover,
   filterSlashCommands,
   matchesBooleanFuzzyText,
+  parseAnkiTsvCsvToMarkdown,
   parseNoteProperties,
   resolveDynamicEmbed,
   resolveNoteByTitleOrAlias,
   scheduleFlashcardReview,
   setNoteProperty,
+  SLASH_COMMAND_ITEMS,
   splitNoteIntoSlides,
 } from './wikiFeatures.ts';
 import {
+  buildWordAutocompleteSuggestions,
+  collectWordIndexFromText,
+  extractWordTokenBeforeCursor,
+  fuzzyMatchCandidate,
+} from './wordAutocomplete.ts';
+import {
+  extractWordSpanAtOffset,
+  mergeSpellSuggestions,
+  transformTextCase,
+} from '../../../shared/utils/textContextHelpers.ts';
+import {
+  buildFolderBookletMarkdown,
+  findNotesReferencingWikiTitle,
+  renameWikiLinksInMarkdown,
+} from './vaultAutomationHelpers.ts';
+import {
+  computeArithmeticHornerWithSteps,
+  computeProbabilityWithSteps,
+} from './mathProbaArithCas.ts';
+import {
+  getActiveNotesThemeCssVars,
+  resolveVideoPalette,
+  syncVideoThemeWithNotesPreset,
+} from '../../algo-studio/mediaVideo/algoVideoExporter.ts';
+import { evalSafeMathVars } from './editorHelpers.ts';
+import {
   applyDbAutomationsOnRowChange,
   computeColumnSummary,
+  createMedicalItemsTrackerDatabase,
   createStarterDatabases,
   evaluateDbFormula,
   queryDbRows,
   syncBidirectionalRelation,
 } from './relationalDbEngine.ts';
+import { MEDICAL_TERMS_CATALOG } from './medicalDictionary.ts';
+import {
+  analyzeArterialBloodGas,
+  BIOLOGICAL_CONSTANTS_CATALOG,
+  calcCorrectedSodiumAndAnionGap,
+  calcEcgAnalysis,
+  calcGlasgow,
+  calcRenalClearance,
+  computeConcoursDiscordanceScore,
+  parseDossierProgressifBlock,
+  parseOcclusionBlock,
+  serializeDossierProgressifBlock,
+  serializeOcclusionBlock,
+} from './medicalSuiteEngine.ts';
+import {
+  balanceChemicalEquation,
+  computeMolarMass,
+  PERIODIC_ELEMENTS,
+  solveChemistryEquilibrium,
+} from './chemistryEngine.ts';
 import { TAG_ICON_CATALOG } from './tagIconsCatalog.ts';
 import { CODE_LANGUAGES_CATALOG } from './codeLanguagesCatalog.ts';
+import {
+  analyzeFunctionVariation,
+  applyMultiCursorInput,
+  buildEditorSegments,
+  computeAutoIndentEnter,
+  computeFoldableSections,
+  computeLcsDiff,
+  evalSafeMathExpression,
+  extractWeeklyAgenda,
+  findNextOccurrence,
+  mathExprToLatex,
+  findWordAtOffset,
+  handleAutoPairBackspace,
+  handleAutoPairKey,
+  MERMAID_TEMPLATES,
+  spliceOpenSegment,
+  stripMarkdownForSpeech,
+} from './editorHelpers.ts';
 import { EXTRA_MATH_FORMULAS, SUPERIEUR_MATH_FORMULAS } from './mathFormulasCatalog.ts';
 import { LATEX_SYMBOLS_CATALOG, LATEX_SYMBOL_CATEGORIES } from './latexSymbolsCatalog.ts';
+import {
+  analyzeContinuityAndDiffAtPoint,
+  buildFunctionValueTable,
+  computeAdvancedCasWithSteps,
+  computeDerivativeWithSteps,
+  computeEquationWithSteps,
+  computeFullStudyWithSteps,
+  computeIntegralWithSteps,
+  computeLimitWithSteps,
+  computeMatrixWithSteps,
+} from './calculusStepsEngine.ts';
+import {
+  computeComplexCalcWithSteps,
+  computeOdeWithSteps,
+  computeSequenceWithSteps,
+} from './mathCurriculumCas.ts';
+import { MATH_LESSONS_CATALOG } from './mathLessonsCatalog.ts';
 import { markdownToWysiwygHtml } from './wysiwygConvert.ts';
-import { findSnippetTriggerMatch, isValidSnippetPrefixBoundary } from './snippetExpand.ts';
+import {
+  expandSnippetTemplate,
+  extractSnippetFormFields,
+  findSnippetTriggerMatch,
+  formatSnippetLivePreview,
+  isValidSnippetPrefixBoundary,
+} from './snippetExpand.ts';
 import {
   APP_THEMES,
   getThemeWindowChrome,
@@ -1320,8 +1418,25 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
   );
   assert.ok(
     interactiveExportSrc.includes('build_interactive_html_with_mermaids') &&
+      interactiveExportSrc.includes('highlight_code_to_html') &&
+      interactiveExportSrc.includes('tok-kw') &&
       mathMermaidHtmlSrc.includes('wrap_rendered_mermaid_svg'),
-    'PDF/HTML export must embed pre-rendered official Mermaid SVGs instead of relying only on simplified Rust fallback',
+    'PDF/HTML export must embed pre-rendered official Mermaid SVGs and syntax-highlight fenced code blocks',
+  );
+
+  const editorSrcLineNums = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'),
+    'utf8',
+  );
+  const settingsSrcLineNums = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSettingsModal.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    editorSrcLineNums.includes('data-line-number-gutter={showLineNumbers') &&
+      editorSrcLineNums.includes('data-line-numbers-toggle="1"') &&
+      settingsSrcLineNums.includes('show_line_numbers'),
+    'NoteEditorPane and NotesSettingsModal must support toggleable line numbers',
   );
 
   const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
@@ -1353,6 +1468,1277 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
   assert.ok(
     settingsSrc.includes('Moteur Office autonome (LibreOffice portable)') && settingsSrc.includes('handleInstallEngine') && settingsSrc.includes('handleRemoveEngine'),
     'NotesSettingsModal must expose managed LibreOffice status, install/update and removal controls',
+  );
+});
+
+test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), science blocks, TTS, agenda & LCS diff work cleanly', () => {
+  // 1. Section folding + lossless segment splicing (ignoring # inside fenced code)
+  const sampleLines = [
+    '# Chapitre 1',
+    'Ligne A',
+    '```bash',
+    '# Commentaire bash ignoré',
+    '```',
+    '## Sous-chapitre',
+    'Détail B',
+    '# Chapitre 2',
+    'Fin C',
+  ];
+  const secs = computeFoldableSections(sampleLines);
+  assert.equal(secs.length, 3);
+  assert.equal(secs[0].headingLine, 0);
+  assert.equal(secs[0].endLine, 6);
+
+  const foldedSet = new Set<number>([0]);
+  const segs = buildEditorSegments(sampleLines, foldedSet);
+  assert.equal(segs.length, 2);
+  assert.equal(segs[0].kind, 'folded');
+  assert.equal(segs[1].kind, 'open');
+  if (segs[1].kind === 'open') {
+    const spliced = spliceOpenSegment(sampleLines.join('\n'), segs[1].startIdx, segs[1].lineCount, '# Chapitre 2\nFin Modifiée');
+    assert.ok(spliced.includes('Détail B') && spliced.includes('Fin Modifiée'));
+  }
+
+  // 2. Auto-pairs, smart backspace & auto-indent
+  const wrapped = handleAutoPairKey('hello world', 6, 11, '"');
+  assert.equal(wrapped?.content, 'hello "world"');
+  const inserted = handleAutoPairKey('foo ', 4, 4, '(');
+  assert.equal(inserted?.content, 'foo ()');
+  assert.equal(inserted?.nextSelStart, 5);
+  const backspaced = handleAutoPairBackspace('foo ()', 5, 5);
+  assert.equal(backspaced?.content, 'foo ');
+  const apostropheSkipped = handleAutoPairKey("l", 1, 1, "'");
+  assert.equal(apostropheSkipped, null);
+  const indented = computeAutoIndentEnter('  - [ ] Tâche 1', 15, 15);
+  assert.equal(indented.content, '  - [ ] Tâche 1\n  - [ ] ');
+
+  // 3. Ctrl+D multi-cursor word finding & simultaneous edit
+  const textMulti = 'let alpha = alpha + alpha;';
+  const w0 = findWordAtOffset(textMulti, 5);
+  assert.deepEqual(w0, { start: 4, end: 9 });
+  const w1 = findNextOccurrence(textMulti, 'alpha', [w0!]);
+  assert.deepEqual(w1, { start: 12, end: 17 });
+  const multiRes = applyMultiCursorInput(textMulti, [w0!, w1!], { type: 'insert', value: 'beta' });
+  assert.equal(multiRes.content, 'let beta = beta + alpha;');
+
+  // 4. LCS Diff (side-by-side & unified)
+  const diff = computeLcsDiff('a\nb\nc', 'a\nb2\nc\nd');
+  assert.ok(diff.removedCount === 1 && diff.addedCount === 2);
+  assert.ok(diff.sideBySide.some((r) => r.kind === 'changed' && r.leftText === 'b' && r.rightText === 'b2'));
+
+  // 5. Safe math expression evaluator (without eval) + speech cleanup + Mermaid templates
+  assert.ok(Math.abs((evalSafeMathExpression('sin(pi / 2) + x^2', 3) ?? 0) - 10) < 1e-6);
+  assert.equal(evalSafeMathExpression('1 / (x - 2)', 2), null);
+  const spoken = stripMarkdownForSpeech('Mon Cours', '## Intro\n- [ ] Lire **vite** [[Autre|le chapitre]].');
+  assert.ok(spoken[0]?.includes('Mon Cours.') && spoken[1]?.includes('Lire vite le chapitre.'));
+  assert.ok(MERMAID_TEMPLATES.length >= 6);
+
+  // 6. Weekly Agenda extraction (@today & @remind)
+  const fakeNote = {
+    id: 'n1',
+    title: 'Planning',
+    content: '- [ ] Fait aujourd hui @today\n- [ ] Hier @remind(2020-01-01 09:00)\n- [ ] Libre',
+    folder_id: null,
+    tags: [],
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    is_pinned: false,
+    is_trashed: false,
+    is_archived: false,
+    is_locked: false,
+    is_read_only: false,
+    is_journal: false,
+    direction: 'auto',
+    view_mode: 'split',
+    word_count: 10,
+    char_count: 60,
+    reading_minutes: 1,
+    todo_total: 3,
+    todo_done: 0,
+    attachments: [],
+    link_previews: [],
+    snapshots: [],
+  };
+  const agenda = extractWeeklyAgenda([fakeNote], new Date('2026-05-10T10:00:00Z'));
+  assert.equal(agenda.find((t) => t.text.includes('aujourd'))?.bucket, 'today');
+  assert.equal(agenda.find((t) => t.text.includes('Hier'))?.bucket, 'overdue');
+  assert.equal(agenda.find((t) => t.text.includes('Libre'))?.bucket, 'unscheduled');
+
+  // 7. Wire checks on NoteEditorPane, ScienceRenderers, MathMermaidRenderer, GlobalTasksModal, VersionHistoryModal, NoteAudioReaderModal
+  const editorSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'), 'utf8');
+  const viewSrcStatus = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'), 'utf8');
+  assert.ok(
+    editorSrc.includes('data-goto-line-bar="1"') &&
+      viewSrcStatus.includes('data-editor-statusbar="1"') &&
+      viewSrcStatus.includes('useState(false)') &&
+      editorSrc.includes('highlightActiveLine') &&
+      editorSrc.includes('data-column-guide="80"') &&
+      editorSrc.includes('data-mermaid-templates-popover="1"') &&
+      editorSrc.includes('typewriterMode'),
+    'NoteEditorPane and NotesStudioView missing Ctrl+G, unified status bar, optional active line highlight, column guide, typewriter mode, or Mermaid templates',
+  );
+
+  const rendererSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteMarkdownRenderer.tsx'), 'utf8');
+  const sciSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/ScienceRenderers.tsx'), 'utf8');
+  const mmdSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/MathMermaidRenderer.tsx'), 'utf8');
+  const formulaModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/MathFormulaBuilderModal.tsx'), 'utf8');
+  assert.ok(
+    rendererSrc.includes('MathPlotBlockView') &&
+      rendererSrc.includes('VariationTableBlockView') &&
+      rendererSrc.includes('CircuitDiagramBlockView') &&
+      sciSrc.includes('evalSafeMathExpression') &&
+      sciSrc.includes('markerEnd=') &&
+      mmdSrc.includes('\\ce') &&
+      mmdSrc.includes('image/svg+xml') &&
+      formulaModalSrc.includes('data-formula-science-tab="1"') &&
+      formulaModalSrc.includes('data-auto-variation-panel="1"') &&
+      formulaModalSrc.includes('data-variation-symbol-bar="1"') &&
+      formulaModalSrc.includes('data-fx-math-keyboard="1"') &&
+      formulaModalSrc.includes('data-function-preview-card="1"') &&
+      formulaModalSrc.includes('data-calculus-solver-panel="1"') &&
+      formulaModalSrc.includes('data-calculus-steps-preview="1"') &&
+      formulaModalSrc.includes('data-calculus-full-keyboard="1"') &&
+      formulaModalSrc.includes('SafeMathPreviewBoundary'),
+    'Science renderers, textbook SVG variation table, mhchem \\ce, Mermaid SVG/PNG export, and formula science tab must be wired',
+  );
+
+  // Extended safe evaluator (implicit mul, -x^2 precedence, French/Unicode math functions) & LaTeX formatting
+  assert.equal(evalSafeMathExpression('-x^2 + 4x', 2), 4);
+  assert.equal(evalSafeMathExpression('-x^2', -3), -9);
+  assert.equal(evalSafeMathExpression('2(x+1)(x-1)', 3), 16);
+  assert.equal(evalSafeMathExpression('√(4 - x²) + |x|', 0), 2);
+  assert.ok(Math.abs((evalSafeMathExpression('arctan(1) + sh(0) + ln(e)', 0) ?? 0) - (Math.PI / 4 + 1)) < 1e-6);
+  assert.ok(mathExprToLatex('(x^2 + 1)/(x - 1)').includes('\\frac'));
+
+  // Automatic calculus variation analysis for polynomials, poles, ln(x)/x, bounded roots, exterior gaps & abs corners
+  const varCubic = analyzeFunctionVariation('x^3 - 3*x', '-∞', '+∞');
+  assert.ok(varCubic && varCubic.xLine === '-∞, -1, 1, +∞');
+  assert.equal(varCubic.signLine, '+, 0, -, 0, +');
+  assert.equal(varCubic.fxLine, '-∞, ↗, 2, ↘, -2, ↗, +∞');
+  assert.equal(varCubic.domainLabel, 'ℝ');
+  assert.equal(varCubic.parityLabel, 'impaire');
+
+  const varNegQuad = analyzeFunctionVariation('-x² + 4x', '-∞', '+∞');
+  assert.ok(varNegQuad && varNegQuad.xLine === '-∞, 2, +∞' && varNegQuad.fxLine.includes('4'));
+
+  const varPole = analyzeFunctionVariation('1/x', '-∞', '+∞');
+  assert.ok(varPole && varPole.signLine.includes('||') && varPole.fxLine.includes('||'));
+  assert.ok(varPole.domainLabel.includes('0'));
+
+  const varLnOverX = analyzeFunctionVariation('ln(x)/x', '-∞', '+∞');
+  assert.ok(varLnOverX && varLnOverX.xLine === '0, e, +∞' && varLnOverX.domainLabel.includes('0'));
+
+  const varHalfCircle = analyzeFunctionVariation('√(4 - x²)', '-∞', '+∞');
+  assert.ok(varHalfCircle && varHalfCircle.xLine === '-2, 0, 2' && varHalfCircle.domainLabel === '[-2, 2]');
+
+  const varGap = analyzeFunctionVariation('sqrt(x^2 - 4)', '-∞', '+∞');
+  assert.ok(varGap && varGap.signLine.includes('///') && varGap.domainLabel.includes('∪'));
+
+  const varAbs = analyzeFunctionVariation('|x^2 - 4|', '-∞', '+∞');
+  assert.ok(varAbs && varAbs.xLine.includes('-2') && varAbs.xLine.includes('0') && varAbs.xLine.includes('2'));
+
+  // Nerdamer CAS step-by-step Limits & Primitives/Integrals engine
+  const limSin = computeLimitWithSteps('sin(x)/x', '0', 'both');
+  assert.ok(limSin && limSin.resultText === '1' && limSin.steps.length >= 3);
+  assert.ok(limSin.indeterminateForm === '0 / 0');
+
+  const limExpInf = computeLimitWithSteps('(1+1/x)^x', '+∞', 'both');
+  assert.ok(limExpInf && limExpInf.resultText === 'e');
+
+  const intIpp = computeIntegralWithSteps('x*e^x');
+  assert.ok(intIpp && intIpp.steps.some((s) => s.title.includes('parties')) && intIpp.antiderivativeLatex.includes('e^{x}'));
+
+  const intPartfrac = computeIntegralWithSteps('(2*x+3)/(x^2-1)');
+  assert.ok(intPartfrac && intPartfrac.steps.some((s) => s.title.includes('éléments simples')) && intPartfrac.antiderivativeLatex.includes('\\ln'));
+
+  const intDef = computeIntegralWithSteps('sin(x)', { lower: '0', upper: 'pi' });
+  assert.ok(intDef && intDef.isDefinite && intDef.definiteValueText === '2');
+
+  // Derivatives f'(x), f''(x), f^(3)(x), tangent line, product/quotient steps & Full Study
+  const drvCubic = computeDerivativeWithSteps('x^3 - 3*x', 3, '1');
+  assert.ok(
+    drvCubic &&
+      drvCubic.secondDerivativeText === '6*x' &&
+      drvCubic.nthDerivativeText === '6' &&
+      drvCubic.criticalPointsLatex?.includes('1') &&
+      drvCubic.inflectionPointsLatex === '0' &&
+      drvCubic.tangentLineLatex?.includes('y ='),
+  );
+
+  const drvQuot = computeDerivativeWithSteps('(x^2+1)/(x-1)', 2, '0');
+  assert.ok(drvQuot && drvQuot.steps.some((s) => s.title.includes('quotient u / v')));
+
+  const fullStudy = computeFullStudyWithSteps('x^3 - 3*x');
+  assert.ok(
+    fullStudy &&
+      fullStudy.domainLabel === 'ℝ' &&
+      fullStudy.secondDerivativeLatex.includes('6') &&
+      fullStudy.variationCode?.includes('↗') &&
+      fullStudy.markdownSnippet.includes('Étude complète'),
+  );
+
+  // Incomplete syntax safety (e.g. typing '^', 'x^', 'x^(' live must never throw)
+  for (const partial of ['^', 'x^', '^2', 'x^^2', 'x^(', '()', '/', '|', '2*']) {
+    assert.doesNotThrow(() => evalSafeMathExpression(partial, 1));
+    assert.doesNotThrow(() => mathExprToLatex(partial));
+    assert.doesNotThrow(() => analyzeFunctionVariation(partial));
+    assert.doesNotThrow(() => computeLimitWithSteps(partial, '0'));
+    assert.doesNotThrow(() => computeDerivativeWithSteps(partial, 2, '0'));
+    assert.doesNotThrow(() => computeIntegralWithSteps(partial));
+    assert.doesNotThrow(() => computeFullStudyWithSteps(partial));
+    assert.doesNotThrow(() => computeEquationWithSteps(partial));
+    assert.doesNotThrow(() => computeMatrixWithSteps(partial));
+    assert.doesNotThrow(() => computeAdvancedCasWithSteps(partial, 'taylor'));
+  }
+
+  // Equations, Linear Systems, Matrices, Taylor, Laplace & Value Tables
+  const eqQuad = computeEquationWithSteps('2*x^2 - 5*x + 2 = 0');
+  assert.ok(eqQuad && eqQuad.discriminantLatex === '9' && eqQuad.canonicalFormLatex);
+
+  const eqSys = computeEquationWithSteps('2*x + y = 5\nx - y = 1');
+  assert.ok(eqSys && eqSys.isSystem && eqSys.solutionsText.includes('x = 2') && eqSys.solutionsText.includes('y = 1'));
+
+  const matRes = computeMatrixWithSteps('1, 2\n3, 4', '2, 0\n1, 2');
+  assert.ok(matRes && matRes.detLatex === '-2' && matRes.traceLatex === '5' && matRes.inverseLatex && matRes.productLatex);
+
+  const dlSin = computeAdvancedCasWithSteps('sin(x)', 'taylor', { center: '0', order: 5 });
+  assert.ok(dlSin && dlSin.resultLatex.includes('120'));
+
+  const lapRes = computeAdvancedCasWithSteps('t^2*e^(-3*t)', 'laplace', { varName: 't' });
+  assert.ok(lapRes && lapRes.resultLatex.includes('s+3'));
+
+  const valTbl = computeAdvancedCasWithSteps('x^2', 'table', { tMin: 0, tMax: 2, tStep: 1 });
+  assert.ok(valTbl && valTbl.markdownTable?.includes('| 2 | 4 |'));
+
+  // Science SVG export, Deep Links, Doc Search, Rich DOCX, Templates, Global ErrorBoundary & Code-Splitting
+  const interactiveExportSrc2 = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/interactive_export.rs'), 'utf8');
+  const libSrc2 = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
+  const apiSrc2 = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/api.ts'), 'utf8');
+  const webStoreSrc2 = fs.readFileSync(path.join(ROOT_DIR, 'src/api/webStore.ts'), 'utf8');
+  assert.ok(
+    sciSrc.includes('preRenderScienceSvgs') &&
+      sciSrc.includes('parsePlotSpec') &&
+      interactiveExportSrc2.includes('__sci_') &&
+      viewSrcStatus.includes('preRenderScienceSvgs') &&
+      viewSrcStatus.includes('NotesPaneSafeBoundary') &&
+      viewSrcStatus.includes('React.lazy'),
+  );
+  const nativeDocSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NativeDocViewer.tsx'), 'utf8');
+  const cmdPalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesCommandPalette.tsx'), 'utf8');
+  const expImpSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/export_import.rs'), 'utf8');
+  const modRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/mod.rs'), 'utf8');
+  const docsRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/docs_viewer.rs'), 'utf8');
+  const viteCfgSrc = fs.readFileSync(path.join(ROOT_DIR, 'vite.config.ts'), 'utf8');
+  const appRootSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+  assert.ok(
+    nativeDocSrc.includes('data-cite-doc-page-btn="1"') &&
+      cmdPalSrc.includes('searchExternalDocs') &&
+      docsRsSrc.includes('search_external_documents') &&
+      libSrc2.includes('notes_search_external_docs') &&
+      apiSrc2.includes('notes_search_external_docs') &&
+      webStoreSrc2.includes('notes_search_external_docs') &&
+      expImpSrc.includes('write_rich_docx_from_markdown') &&
+      modRsSrc.includes('tpl-math-physics') &&
+      modRsSrc.includes('tpl-sql-oracle') &&
+      viteCfgSrc.includes('codeSplitting') &&
+      appRootSrc.includes('GlobalAppErrorBoundary'),
+  );
+
+  const ttsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteAudioReaderModal.tsx'), 'utf8');
+  const tasksSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/GlobalTasksModal.tsx'), 'utf8');
+  const histSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/VersionHistoryModal.tsx'), 'utf8');
+  assert.ok(
+    ttsSrc.includes('speechSynthesis') &&
+      tasksSrc.includes('extractWeeklyAgenda') &&
+      histSrc.includes('computeLcsDiff'),
+    'TTS Audio Reader, Weekly Agenda Tasks, and LCS Diff Version History must be wired',
+  );
+
+  // Polar/Parametric/3D/Chart + Full Study differentiability & value table
+  assert.ok(Math.abs((evalSafeMathVars('x^2 + y^2', { x: 3, y: 4 }) ?? 0) - 25) < 1e-6);
+  assert.ok(Math.abs((evalSafeMathVars('2*(1+cos(theta))', { theta: 0 }) ?? 0) - 4) < 1e-6);
+  const absStudy = computeFullStudyWithSteps('|x^2 - 4|', 'x', { xmin: -4, xmax: 4 });
+  assert.ok(
+    absStudy &&
+      absStudy.differentiabilitySummary.includes('anguleux') &&
+      absStudy.valueTable.length >= 9 &&
+      absStudy.detailedDerivativeSteps.length >= 1,
+    'Full study must compute differentiability details and value table',
+  );
+
+  // Cloze flashcards, QCM choices, Anki TSV import/export, and Slide speaker notes
+  const clozeCards = extractFlashcards([
+    {
+      id: 'n_cloze',
+      title: 'Cours Analyse',
+      folder_id: null,
+      content: 'La dérivée de ln(x) vaut {{1/x}} sur R*+.\ne^0 :: 1\ncos(0) :: 1\nsin(0) :: 0',
+      tags: [],
+      is_pinned: false,
+      is_archived: false,
+      is_trashed: false,
+      is_read_only: false,
+      is_journal: false,
+      direction: 'auto',
+      view_mode: 'split',
+      is_locked: false,
+      created_at: '',
+      updated_at: '',
+      attachments: [],
+    } as any,
+  ]);
+  assert.ok(clozeCards.some((c) => c.kind === 'cloze' && c.answer === '1/x' && c.question.includes('[____]')));
+  const qcmOpts = buildFlashcardQuizOptions(clozeCards[0], clozeCards, 4);
+  assert.equal(qcmOpts.length, 4);
+  assert.ok(qcmOpts.includes(clozeCards[0].answer));
+  const ankiTsv = exportFlashcardsToAnkiTsv(clozeCards);
+  const parsedAnki = parseAnkiTsvCsvToMarkdown(ankiTsv);
+  assert.equal(parsedAnki.length, clozeCards.length);
+
+  const presenterSlides = splitNoteIntoSlides('## Intro\nContenu visible\n<!-- note: Parler du théorème ici -->', 'Titre');
+  assert.ok(
+    presenterSlides.length === 1 &&
+      presenterSlides[0].speakerNotes?.includes('théorème') &&
+      !presenterSlides[0].markdown.includes('Parler du théorème'),
+  );
+
+  // Check Science 3D/Chart, PDF Annotator, Excel/CSV DB Import, and Canvas SVG/PNG/Outline
+  const dbModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesDatabaseModal.tsx'), 'utf8');
+  const canvasModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/InfiniteCanvasModal.tsx'), 'utf8');
+  const pdfAnnSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/PdfAnnotatorCanvas.tsx'), 'utf8');
+  const slideModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteSlideshowModal.tsx'), 'utf8');
+  assert.ok(
+    sciSrc.includes('Plot3DBlockView') &&
+      sciSrc.includes('DataChartBlockView') &&
+      sciSrc.includes('__sci_plot3d__') &&
+      sciSrc.includes('__sci_chart__') &&
+      dbModalSrc.includes('parseSpreadsheetBytes') &&
+      dbModalSrc.includes('buildDatabaseFromSheet') &&
+      canvasModalSrc.includes('buildCanvasSvgExport') &&
+      canvasModalSrc.includes('buildCanvasMarkdownOutline') &&
+      pdfAnnSrc.includes('pdfjs-dist') &&
+      slideModalSrc.includes('speakerNotes'),
+  );
+
+  // Custom-step value table, continuity & differentiability at x0, complex numbers, sequences, ODEs & lessons
+  const steppedTbl = buildFunctionValueTable('x^2', 0, 2, { step: 0.5 });
+  assert.equal(steppedTbl.rows.length, 5);
+  assert.equal(steppedTbl.rows[1].x, '0.5');
+  assert.equal(steppedTbl.rows[1].fx, '0.25');
+
+  const contAbs = analyzeContinuityAndDiffAtPoint('|x^2 - 4|', '2', 'x');
+  assert.ok(
+    contAbs &&
+      contAbs.isContinuous &&
+      !contAbs.isDifferentiable &&
+      contAbs.geometricInterpretation.includes('anguleux'),
+  );
+  const contSq = analyzeContinuityAndDiffAtPoint('x^2', '1', 'x');
+  assert.ok(contSq && contSq.isContinuous && contSq.isDifferentiable && contSq.tangentLatex);
+
+  const cpxSingle = computeComplexCalcWithSteps({ subMode: 'single', z1Raw: '5 + 12*i', powerN: 2, rootN: 3 });
+  assert.ok(cpxSingle && cpxSingle.steps.length >= 4 && cpxSingle.summaryLatex.includes('13'));
+  const cpxQuad = computeComplexCalcWithSteps({
+    subMode: 'quadratic',
+    z1Raw: '',
+    coefA: '1',
+    coefB: '5 + i',
+    coefC: '6 + 7*i',
+  });
+  assert.ok(cpxQuad && cpxQuad.steps.some((s) => s.tex?.includes('-4') || s.tex?.includes('i')));
+  const cpxTr = computeComplexCalcWithSteps({
+    subMode: 'transform',
+    z1Raw: '',
+    transformA: '-1 + i',
+    transformB: '-1 - 2*i',
+  });
+  assert.ok(cpxTr && cpxTr.summaryLatex.includes('Similitude directe'));
+
+  const seqAG = computeSequenceWithSteps({
+    mode: 'arith_geom',
+    pIndex: 0,
+    uP: 2,
+    rOrQ: 2 / 3,
+    bConst: 1,
+    nTarget: 6,
+  });
+  assert.ok(seqAG && seqAG.limitLatex.includes('3') && seqAG.terms.length >= 6);
+
+  const odeRes = computeOdeWithSteps({
+    order: 2,
+    a: 1,
+    b: -2,
+    c: 1,
+    rhsConst: 0,
+    x0: 0,
+    y0: 3,
+    dy0: 4,
+  });
+  assert.ok(odeRes && odeRes.generalLatex.includes('Ax + B'));
+
+  assert.equal(MATH_LESSONS_CATALOG.length, 6);
+  const mathRendererSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/MathMermaidRenderer.tsx'), 'utf8');
+  const mathHtmlRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/math_mermaid_html.rs'), 'utf8');
+  assert.ok(
+    mathRendererSrc.includes("'\\\\dfrac'") &&
+      mathRendererSrc.includes("'\\\\displaystyle'") &&
+      mathRendererSrc.includes("'\\\\operatorname'") &&
+      mathHtmlRsSrc.includes('"\\\\dfrac"') &&
+      mathHtmlRsSrc.includes('"\\\\displaystyle"') &&
+      viewSrcStatus.includes('MathLessonsModal') &&
+      fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesRightToolsDrawer.tsx'), 'utf8').includes('onOpenLessons'),
+  );
+});
+
+test('flashcard blocks and inline cloze deletions render cleanly with LaTeX and metadata guards', () => {
+  const sample = [
+    'statut:: À faire',
+    'Quelle est la dérivée de $x^2$ ? :: $2x$',
+    'La dérivée de $\\ln(x)$ est {{1/x}} sur $]0,+\\infty[$.',
+    'Q: Primitive de $e^x$ ?',
+    'R: $e^x + C$',
+    'Date du jour : {{date}}',
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(sample);
+  assert.equal(blocks[0].type, 'paragraph');
+  assert.equal(blocks[1].type, 'flashcard');
+  if (blocks[1].type === 'flashcard') {
+    assert.ok(blocks[1].question.some((s) => s.kind === 'math' && s.tex === 'x^2'));
+    assert.ok(blocks[1].answer.some((s) => s.kind === 'math' && s.tex === '2x'));
+  }
+
+  assert.equal(blocks[2].type, 'paragraph');
+  if (blocks[2].type === 'paragraph') {
+    const cloze = blocks[2].segments.find((s) => s.kind === 'cloze');
+    assert.ok(cloze && cloze.kind === 'cloze' && cloze.answer === '1/x');
+  }
+
+  assert.equal(blocks[3].type, 'flashcard');
+  assert.equal(blocks[4].type, 'paragraph');
+  if (blocks[4].type === 'paragraph') {
+    assert.equal(blocks[4].segments.some((s) => s.kind === 'cloze'), false);
+  }
+
+  const inlineNested = parseInlineMarkdown('Résultat : {{c1::$\\frac{1}{x}$}} et {{c2::2x}}');
+  const clozes = inlineNested.filter((s) => s.kind === 'cloze');
+  assert.equal(clozes.length, 2);
+  if (clozes[0].kind === 'cloze' && clozes[1].kind === 'cloze') {
+    assert.equal(clozes[0].answer, '$\\frac{1}{x}$');
+    assert.equal(clozes[1].answer, '2x');
+  }
+
+  const extracted = extractFlashcards([
+    {
+      id: 'n-fc',
+      title: 'Révision',
+      content: [
+        'statut:: En cours',
+        'Quelle est la dérivée de $x^2$ ? :: $2x$',
+        'La dérivée est {{\\frac{1}{x}}} et {{c1::2x}}.',
+      ].join('\n'),
+      tags: [],
+      is_pinned: false,
+      is_archived: false,
+      is_trashed: false,
+      is_read_only: false,
+      is_journal: false,
+      direction: 'auto',
+      view_mode: 'split',
+      is_locked: false,
+      attachments: [],
+      link_previews: [],
+      word_count: 10,
+      char_count: 50,
+      reading_minutes: 1,
+      todo_total: 0,
+      todo_done: 0,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+  ]);
+  assert.equal(extracted.length, 3);
+  assert.equal(extracted[0].kind, 'qa');
+  assert.equal(extracted[1].kind, 'cloze');
+  assert.equal(extracted[1].answer, '\\frac{1}{x}');
+  assert.equal(extracted[2].kind, 'cloze');
+  assert.equal(extracted[2].answer, '2x');
+
+  const qcmMd = serializeQcmBlock([
+    {
+      question: 'Quelle est la dérivée de $\\ln(x)$ ?',
+      options: [
+        { text: '$\\ln(x)$', isCorrect: false },
+        { text: '$\\frac{1}{x}$', isCorrect: true },
+        { text: '$e^x$', isCorrect: false },
+      ],
+      multiple: false,
+      explanation: 'Dérivée usuelle sur ]0,+∞[.',
+    },
+    {
+      question: 'Quelles fonctions sont paires ?',
+      options: [
+        { text: '$\\cos(x)$', isCorrect: true },
+        { text: '$x^2$', isCorrect: true },
+        { text: '$\\sin(x)$', isCorrect: false },
+      ],
+      multiple: true,
+    },
+  ]);
+  assert.ok(qcmMd.startsWith('```qcm') && qcmMd.includes('- [x] $\\frac{1}{x}$'));
+
+  const qcmBlocks = parseMarkdownBlocks(qcmMd);
+  assert.equal(qcmBlocks[0].type, 'code');
+  if (qcmBlocks[0].type === 'code') {
+    const parsedQcm = parseQcmBlock(qcmBlocks[0].code);
+    assert.equal(parsedQcm.length, 2);
+    assert.equal(parsedQcm[0].multiple, false);
+    assert.equal(parsedQcm[0].explanation, 'Dérivée usuelle sur ]0,+∞[.');
+    assert.equal(parsedQcm[1].multiple, true);
+    assert.equal(parsedQcm[1].options.filter((o) => o.isCorrect).length, 2);
+  }
+
+  const qcmExtracted = extractFlashcards([
+    {
+      id: 'n-qcm',
+      title: 'QCM Analyse',
+      content: qcmMd,
+      tags: [],
+      is_pinned: false,
+      is_archived: false,
+      is_trashed: false,
+      is_read_only: false,
+      is_journal: false,
+      direction: 'auto',
+      view_mode: 'split',
+      is_locked: false,
+      attachments: [],
+      link_previews: [],
+      word_count: 10,
+      char_count: 50,
+      reading_minutes: 1,
+      todo_total: 0,
+      todo_done: 0,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+  ]);
+  assert.equal(qcmExtracted.length, 2);
+  assert.equal(qcmExtracted[0].kind, 'qcm');
+  assert.deepEqual(buildFlashcardQuizOptions(qcmExtracted[0], qcmExtracted), [
+    '$\\ln(x)$',
+    '$\\frac{1}{x}$',
+    '$e^x$',
+  ]);
+  assert.equal(filterSlashCommands('qcm').some((c) => c.id === 'qcm'), true);
+
+  const rendererSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteMarkdownRenderer.tsx'), 'utf8');
+  assert.ok(rendererSrc.includes('QcmBlockView') && !rendererSrc.includes('dark:text-slate-100'));
+});
+
+test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS, auto-extract, template vars & daily carryover', () => {
+  // 1. 6e leçon Maths : Primitive.pdf
+  assert.equal(MATH_LESSONS_CATALOG.length, 6);
+  const primLesson = MATH_LESSONS_CATALOG.find((l) => l.pdfFilename === 'Primitive.pdf');
+  assert.ok(primLesson && primLesson.markdown.includes('\\cos^2 x') && primLesson.markdown.includes('area=-1..2'));
+
+  // 2. Aire entre deux courbes : int_{-1}^{2} |(x+2) - x^2| dx = 9/2 = 4.5
+  const plotSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/ScienceRenderers.tsx'), 'utf8');
+  assert.ok(plotSrc.includes('betweenTwoCurves') && plotSrc.includes('buildPlotAreaPolygonPath'));
+
+  // 3. Solveur Probabilités & Dénombrement
+  const binRes = computeProbabilityWithSteps({ subMode: 'binomial', n: 10, p: 0.5, k: 5, a: 4, b: 6 });
+  assert.ok(binRes && binRes.summaryLatex.includes('E(X)=5') && (binRes.binomialBars?.length ?? 0) === 11);
+  const normRes = computeProbabilityWithSteps({ subMode: 'normal', mu: 0, sigma: 1, a: -1, b: 1 });
+  assert.ok(normRes && normRes.summaryLatex.includes('0.6827') && (normRes.normalCurve?.points.length ?? 0) > 50);
+  const combRes = computeProbabilityWithSteps({ subMode: 'combinatorics', n: 6, k: 2 });
+  assert.ok(combRes && combRes.summaryLatex.includes('15'));
+  const treeRes = computeProbabilityWithSteps({ subMode: 'tree', pA: 0.4, pBgivenA: 0.8, pBgivenNotA: 0.1 });
+  assert.ok(treeRes && treeRes.treeMermaid?.includes('flowchart LR'));
+
+  // 4. Arithmétique & Division d'Horner
+  const hornerRes = computeArithmeticHornerWithSteps({
+    subMode: 'horner',
+    polyInput: 'x^3 - 6*x^2 + 11*x - 6',
+    x0: 2,
+  });
+  assert.ok(hornerRes?.hornerTable && hornerRes.hornerTable.remainder === 0);
+  assert.deepEqual(hornerRes.hornerTable.quotientCoeffs, [1, -4, 3]);
+  assert.ok(hornerRes.steps.some((s) => s.tex?.includes('{2;\\; 1;\\; 3}') || s.tex?.includes('1;\\; 3')));
+
+  const euclidRes = computeArithmeticHornerWithSteps({ subMode: 'euclid', a: 168, b: 120, c: 24 });
+  assert.ok(euclidRes && euclidRes.summaryLatex.includes('= 24'));
+  const congRes = computeArithmeticHornerWithSteps({ subMode: 'congruence', a: 2, b: 1, modN: 10, powerK: 10 });
+  assert.ok(congRes && congRes.summaryLatex.includes('2^{10}'));
+
+  // 5. Extraction automatique de flashcards depuis un cours
+  const autoCards = autoExtractFlashcardsFromCourse(
+    '# Limites & Primitives\n- **Bijection** : Application injective et surjective entre deux ensembles.\n$$\\cos^2(x) = \\frac{1+\\cos(2x)}{2}$$\nOn appelle **asymptote** une droite dont la courbe se rapproche à l’infini.',
+  );
+  assert.ok(autoCards.length >= 3);
+  assert.ok(autoCards.some((c) => c.kind === 'qa' && c.markdown.includes('::')));
+  assert.ok(autoCards.some((c) => c.kind === 'cloze' && c.markdown.includes('{{asymptote}}')));
+
+  // 6. Variables de modèles & Report Daily Notes
+  const expanded = applyTemplateVariables('Date={{date}} Fr={{date_fr}} H={{heure}} Dir={{dossier}} T={{titre}}', {
+    folderName: 'Maths',
+    title: 'Cours 1',
+    now: new Date(2026, 11, 31, 9, 45),
+  });
+  assert.equal(expanded, 'Date=2026-12-31 Fr=31/12/2026 H=09:45 Dir=Maths T=Cours 1');
+
+  const carried = extractUncheckedTasksForCarryover(
+    [
+      {
+        id: 'j-yest',
+        title: 'Journal — 2026-12-30',
+        content: '- [x] Fait\n- [ ] Finir exos Primitive\n- [ ] Relire Horner',
+        tags: [],
+        is_pinned: false,
+        is_archived: false,
+        is_trashed: false,
+        is_read_only: false,
+        is_journal: true,
+        journal_date: '2026-12-30',
+        direction: 'auto',
+        view_mode: 'split',
+        is_locked: false,
+        attachments: [],
+        link_previews: [],
+        word_count: 5,
+        char_count: 20,
+        reading_minutes: 1,
+        todo_total: 3,
+        todo_done: 1,
+        created_at: '2026-12-30T08:00:00Z',
+        updated_at: '2026-12-30T08:00:00Z',
+      },
+    ],
+    '2026-12-31',
+  );
+  assert.equal(carried.prevDate, '2026-12-30');
+  assert.deepEqual(carried.tasks, ['- [ ] Finir exos Primitive', '- [ ] Relire Horner']);
+
+  // 7. Bouton Leçons Maths & Labo Algorithmes (barre d'outils Σ / éditeur + modale thématisée)
+  const sidebarSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSidebar.tsx'), 'utf8');
+  const rightDrawerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesRightToolsDrawer.tsx'), 'utf8');
+  const editorPaneSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'), 'utf8');
+  const wysiwygSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteWysiwygEditor.tsx'), 'utf8');
+  const algoViewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/algo-studio/views/AlgoStudioView.tsx'), 'utf8');
+  const notesViewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'), 'utf8');
+  assert.ok(sidebarSrc.includes('data-sidebar-lessons-btn') && sidebarSrc.includes('data-sidebar-algo-btn') && rightDrawerSrc.includes('PomodoroStudyWidget'));
+  assert.ok(
+    editorPaneSrc.includes('notebook:open-algo-studio') &&
+      wysiwygSrc.includes('notebook:open-algo-studio') &&
+      notesViewSrc.includes('AlgoStudioView') &&
+      algoViewSrc.includes('algoThemeAdapt.css') &&
+      algoViewSrc.includes('notebook:insert-algo-markdown'),
+  );
+
+  // 8. Blocs ```algo interactifs (pas d'image PNG statique) dans les notes
+  const rendererSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteMarkdownRenderer.tsx'),
+    'utf8',
+  );
+  const blockViewSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/AlgoBlockView.tsx'),
+    'utf8',
+  );
+  const snapshotStoreSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/algo-studio/algoLiveSnapshotStore.ts'),
+    'utf8',
+  );
+  const sdTabSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/algo-studio/components/SystemDesignStudioTab.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    rendererSrc.includes("langLc === 'algo'") &&
+      rendererSrc.includes('<AlgoBlockView') &&
+      blockViewSrc.includes('renderStepperControls') &&
+      blockViewSrc.includes("payload.kind === 'system_design'") &&
+      snapshotStoreSrc.includes("kind: 'system_design'") &&
+      sdTabSrc.includes("setLiveAlgoSnapshot('system_design'") &&
+      !algoViewSrc.includes("canvas.toDataURL('image/png')"),
+  );
+
+  const sampleAlgoMd = [
+    '```algo',
+    JSON.stringify({
+      kind: 'sort',
+      algo: 'quick',
+      values: [5, 2, 9, 1],
+    }),
+    '```',
+  ].join('\n');
+  const algoBlocks = parseMarkdownBlocks(sampleAlgoMd);
+  assert.ok(algoBlocks.some((b) => b.type === 'code' && b.lang === 'algo'));
+  const algoHtml = markdownToWysiwygHtml(sampleAlgoMd);
+  assert.ok(algoHtml.includes('data-algo-block=') && algoHtml.includes('&quot;sort&quot;'));
+  assert.ok(SLASH_COMMAND_ITEMS.some((c) => c.id === 'algo'));
+
+  // 9. Popovers barre d'outils & Mermaid toujours visibles via Portal (jamais coupés par scroll / overflow-hidden)
+  const popoversSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/ToolbarRichPopovers.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    popoversSrc.includes('createPortal') && popoversSrc.includes('data-toolbar-popover'),
+  );
+  assert.ok(
+    editorPaneSrc.includes('createPortal') && editorPaneSrc.includes('data-mermaid-templates-popover'),
+  );
+  assert.ok(
+    wysiwygSrc.includes('createPortal') &&
+      wysiwygSrc.includes('data-mermaid-templates-popover') &&
+      wysiwygSrc.includes('MERMAID_TEMPLATES'),
+  );
+
+  // 10. Studio Vidéo FFmpeg 1-clic, combinaison thème logiciel & déplacement réel des tris dans les notes
+  const rustFfmpegSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/commands/algo_video_studio.rs'),
+    'utf8',
+  );
+  const libRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
+  assert.ok(
+    rustFfmpegSrc.includes('algo_video_ffmpeg_install') &&
+      rustFfmpegSrc.includes('algo_video_ffmpeg_start') &&
+      libRsSrc.includes('commands::algo_video_studio::algo_video_ffmpeg_install'),
+  );
+
+  const uniModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/algo-studio/components/UniversalVideoExportModal.tsx'),
+    'utf8',
+  );
+  const sortModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/algo-studio/components/SortVideoExportModal.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    uniModalSrc.includes('data-install-ffmpeg-btn') &&
+      uniModalSrc.includes('data-combine-theme-btn') &&
+      sortModalSrc.includes('data-install-ffmpeg-btn') &&
+      sortModalSrc.includes('data-combine-theme-btn'),
+  );
+
+  // Vérification combinaison thème vidéo + thème Note-Book actif (clair/sombre)
+  const synced = syncVideoThemeWithNotesPreset({
+    appBg: '#fafaf9',
+    editorBg: '#ffffff',
+    cardBg: '#f5f5f4',
+    heading: '#18181b',
+    text: '#27272a',
+    muted: '#71717a',
+    accent: '#0d9488',
+  });
+  assert.equal(synced.isLight, true);
+  assert.equal(synced.bg, '#ffffff');
+  assert.equal(synced.accent, '#0d9488');
+  const combined = resolveVideoPalette('cyber_cyan', undefined, true);
+  assert.equal(combined.isLight, true);
+  assert.equal(combined.bg, '#ffffff');
+  assert.equal(combined.accent, '#06b6d4');
+
+  // Déplacement réel vs instantané pour les tris insérés dans une note
+  const sortTabSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/algo-studio/components/SortingStudioTab.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    snapshotStoreSrc.includes("motionMode?: 'physical' | 'instant'") &&
+      sortTabSrc.includes('motionMode: barMotionMode') &&
+      blockViewSrc.includes('buildTrackedSortFrames') &&
+      blockViewSrc.includes('data-sort-stage="physical"') &&
+      blockViewSrc.includes('data-sort-motion-btn="physical"'),
+  );
+
+  // 11. Modales Export Vidéo thématisées Note-Book + Édition directe & glisser-déposer par nœud/composant dans AlgoBlockView
+  const cssMeta = getActiveNotesThemeCssVars();
+  assert.equal(cssMeta.isLight, true);
+  assert.equal(cssMeta.cssVars['--algo-bg'], '#ffffff');
+  assert.equal(cssMeta.cssVars['--algo-accent'], '#0d9488');
+  const battleModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/algo-studio/components/BattleVideoExportModal.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    uniModalSrc.includes('data-algo-studio-root="1"') &&
+      sortModalSrc.includes('data-algo-studio-root="1"') &&
+      battleModalSrc.includes('data-algo-studio-root="1"'),
+  );
+
+  const sampleWithAlgo = ['# Cours Graphes', '', '```algo', '{"kind":"graph","algo":"dijkstra"}', '```', '', 'Fin'].join('\n');
+  const replacedAlgo = updateFencedCodeBlockAtLine(
+    sampleWithAlgo,
+    2,
+    '{"kind":"graph","algo":"dijkstra","edited":true}',
+  );
+  assert.ok(
+    replacedAlgo.includes('# Cours Graphes') &&
+      replacedAlgo.includes('{"kind":"graph","algo":"dijkstra","edited":true}') &&
+      replacedAlgo.endsWith('Fin'),
+  );
+  assert.ok(
+    blockViewSrc.includes('data-graph-add-node') &&
+      blockViewSrc.includes('data-graph-add-edge') &&
+      blockViewSrc.includes('data-sd-editor-bar') &&
+      blockViewSrc.includes('nodeDragRef') &&
+      blockViewSrc.includes('sdNodeDragRef') &&
+      rendererSrc.includes('onUpdateCodeBlock') &&
+      notesViewSrc.includes('updateFencedCodeBlockAtLine'),
+  );
+
+  // 12. Bouton Plein écran dans la barre supérieure + permissions Tauri
+  const capDefault = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/capabilities/default.json'), 'utf8'),
+  ) as { permissions: string[] };
+  assert.ok(
+    capDefault.permissions.includes('core:window:allow-set-fullscreen') &&
+      capDefault.permissions.includes('core:window:allow-is-fullscreen') &&
+      notesViewSrc.includes('data-fullscreen-toggle') &&
+      notesViewSrc.includes('data-sidebar-toggle') &&
+      notesViewSrc.includes('prevPanelsBeforeFsRef') &&
+      notesViewSrc.includes('setAppWindowFullscreen'),
+  );
+
+  // 13. Aucune mention visible de concurrents / autres marques dans l'interface utilisateur
+  const settingsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSettingsModal.tsx'),
+    'utf8',
+  );
+  const flashModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteFlashcardsModal.tsx'),
+    'utf8',
+  );
+  const vaultModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/VaultAndSyncModal.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    !editorPaneSrc.includes('Bear Hide') &&
+      !settingsSrc.includes('Masquage intelligent Bear') &&
+      !notesViewSrc.includes('Mode Blocs Notion') &&
+      !rendererSrc.includes('Vue liée Notion') &&
+      !flashModalSrc.includes('Import Anki') &&
+      !vaultModalSrc.includes('façon Obsidian'),
+  );
+
+  // 14. Formulaire flottant translucide pour raccourcis à champs ({{Nom}}, {{iso_date}}, Opacité, Aperçu formaté)
+  const formFields = extractSnippetFormFields('{{Nom}} — {{Notes:multi}} — {{iso_date}}');
+  assert.equal(formFields.length, 2);
+  assert.equal(formFields[0].key, 'nom');
+  assert.equal(formFields[0].multiline, false);
+  assert.equal(formFields[1].key, 'notes');
+  assert.equal(formFields[1].multiline, true);
+
+  const expandedSnippet = expandSnippetTemplate('{{Nom}} · {{iso_date}}', { nom: 'Alice' });
+  assert.ok(expandedSnippet.startsWith('Alice · ') && /\d{4}-\d{2}-\d{2}/.test(expandedSnippet));
+  const livePrev = formatSnippetLivePreview('{{Nom}} · {{date}}', { nom: 'Alice' });
+  assert.ok(livePrev.startsWith('Alice · ') && /\d{2}\/\d{2}\/\d{4}/.test(livePrev));
+
+  const snippetModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteSnippetQuickModal.tsx'),
+    'utf8',
+  );
+  const rustSnippetsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/commands/snippets_and_os.rs'),
+    'utf8',
+  );
+  assert.ok(
+    snippetModalSrc.includes('data-snippet-form-hud') &&
+      !snippetModalSrc.includes('data-snippet-opacity-slider') &&
+      snippetModalSrc.includes('data-snippet-live-preview') &&
+      snippetModalSrc.includes('Aperçu formaté') &&
+      rustSnippetsSrc.includes('extract_form_fields_from_template'),
+  );
+
+  // 15. Auto-complétion inline des mots déjà écrits et raccourcis (prefix + fuzzy + popup au curseur)
+  const tokRu = extractWordTokenBeforeCursor('bonjour ru', false);
+  assert.ok(tokRu && tokRu.token === 'ru' && tokRu.isSnippetPrefix === false);
+  const tokSlashSnip = extractWordTokenBeforeCursor('bonjour \\tr', false);
+  assert.ok(tokSlashSnip && tokSlashSnip.token === '\\tr' && tokSlashSnip.isSnippetPrefix === true);
+  assert.equal(extractWordTokenBeforeCursor('tag #ru', false), null);
+  assert.equal(extractWordTokenBeforeCursor('lien [[ru', false), null);
+
+  const sampleText = 'run runs rust Run Rust Recurse pull_request et encore ru';
+  const noteIdx = collectWordIndexFromText(sampleText, { start: sampleText.length - 2, end: sampleText.length });
+  assert.ok(!noteIdx.has('ru'), 'le préfixe en cours de frappe ne doit pas être compté seul');
+  assert.ok(noteIdx.has('run') && noteIdx.has('pull_request') && noteIdx.has('Recurse'));
+
+  const fuzzyPull = fuzzyMatchCandidate('ru', 'pull_request');
+  assert.ok(fuzzyPull && fuzzyPull.matchedIndices.length === 2);
+  assert.equal(fuzzyPull.matchedIndices[0], 5);
+  assert.equal(fuzzyPull.matchedIndices[1], 8);
+
+  const wordSuggs = buildWordAutocompleteSuggestions({
+    query: 'ru',
+    noteWords: noteIdx,
+    snippets: [
+      {
+        id: 's1',
+        name: 'Rust block',
+        keyword: '\\rust',
+        content: '```rust\n```',
+        category: 'Code',
+        auto_expand: true,
+      },
+    ],
+    maxResults: 10,
+  });
+  const suggLabels = wordSuggs.map((s) => s.label);
+  assert.ok(suggLabels.includes('run') && suggLabels.includes('rust') && suggLabels.includes('pull_request'));
+  assert.ok(suggLabels.indexOf('run') < suggLabels.indexOf('pull_request'));
+
+  const acPopupSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/AutocompletePopup.tsx'),
+    'utf8',
+  );
+  const wysiwygAcSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteWysiwygEditor.tsx'),
+    'utf8',
+  );
+  const notesModRsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/mod.rs'),
+    'utf8',
+  );
+  assert.ok(
+    acPopupSrc.includes('data-notes-autocomplete-popup') &&
+      editorPaneSrc.includes('triggerManualWordAutocomplete') &&
+      editorPaneSrc.includes('applyWordSuggestion') &&
+      wysiwygAcSrc.includes('detectWysiwygWord') &&
+      wysiwygAcSrc.includes('applyWysiwygWordSuggestion') &&
+      settingsSrc.includes('word_autocomplete') &&
+      notesModRsSrc.includes('word_autocomplete'),
+  );
+
+  // 16. Menu contextuel clic droit : orthographe native, casse MAJ/min/Titre et sélection CSS sans bleu
+  const spanRes = extractWordSpanAtOffset('Resolution de problemes', 4);
+  assert.ok(spanRes && spanRes.word === 'Resolution' && spanRes.start === 0 && spanRes.end === 10);
+  const spanMid = extractWordSpanAtOffset('Resolution de problemes', 18);
+  assert.ok(spanMid && spanMid.word === 'problemes');
+
+  assert.equal(transformTextCase('résolution de problèmes', 'upper'), 'RÉSOLUTION DE PROBLÈMES');
+  assert.equal(transformTextCase('RÉSOLUTION', 'lower'), 'résolution');
+  assert.equal(transformTextCase('résolution de problèmes', 'title'), 'Résolution De Problèmes');
+
+  const mergedSpell = mergeSpellSuggestions([], 'Resolution');
+  assert.ok(mergedSpell.includes('Résolution'));
+
+  const ctxMenuSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/shared/components/NativeTextContextMenu.tsx'),
+    'utf8',
+  );
+  const indexCssSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/index.css'),
+    'utf8',
+  );
+  const spellRsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/commands/spellcheck.rs'),
+    'utf8',
+  );
+  assert.ok(
+    ctxMenuSrc.includes('data-spell-suggestion') &&
+      ctxMenuSrc.includes('data-case-transform') &&
+      ctxMenuSrc.includes('handleIgnoreOrAddSpellWord') &&
+      indexCssSrc.includes('::selection') &&
+      spellRsSrc.includes('spellcheck_word_suggestions') &&
+      spellRsSrc.includes('ISpellCheckerFactory'),
+  );
+
+  // 17. Améliorations globales Note-Book : WikiLink Rename, Livret Dossier, Scroll Sync, Parité Repli, Drag & Drop, Config persistée & CAS
+  const notesSrcSample = [
+    {
+      id: 'n1',
+      title: 'Cours Algèbre',
+      content: 'Voir [[Analyse Réelle]] et [[Analyse Réelle#Limites|Les limites]].\n```\n[[Analyse Réelle]]\n```',
+      folder_id: 'f_math',
+      is_trashed: false,
+      is_locked: false,
+    },
+    {
+      id: 'n2',
+      title: 'Analyse Réelle',
+      content: '# Analyse Réelle\n\nContenu théorique.',
+      folder_id: 'f_math',
+      is_trashed: false,
+      is_locked: false,
+    },
+  ] as any[];
+
+  const refsFound = findNotesReferencingWikiTitle(notesSrcSample, 'Analyse Réelle', 'n2');
+  assert.equal(refsFound.length, 1);
+  assert.equal(refsFound[0].id, 'n1');
+
+  const renamedRes = renameWikiLinksInMarkdown(notesSrcSample[0].content, 'Analyse Réelle', 'Analyse Moderne');
+  assert.equal(renamedRes.replacements, 2);
+  assert.ok(renamedRes.content.includes('[[Analyse Moderne]]'));
+  assert.ok(renamedRes.content.includes('[[Analyse Moderne#Limites|Les limites]]'));
+  assert.ok(renamedRes.content.includes('```\n[[Analyse Réelle]]\n```'));
+
+  const bookletMd = buildFolderBookletMarkdown('Mathématiques', notesSrcSample, true);
+  assert.ok(
+    bookletMd.includes('# Mathématiques') &&
+      bookletMd.includes('## Table des matières') &&
+      bookletMd.includes('## 1. Cours Algèbre') &&
+      bookletMd.includes('## 2. Analyse Réelle'),
+  );
+
+  // Dedicated calculusStepsEngine unit checks
+  const limRes = computeLimitWithSteps('(x^2 - 4)/(x - 2)', '2', 'both', 'x');
+  assert.ok(limRes && limRes.resultText.includes('4') && limRes.steps.length >= 2);
+  const drvRes = computeDerivativeWithSteps('x^3 + 2*x', 1, '', 'x');
+  assert.ok(drvRes && drvRes.firstDerivativeText.includes('3') && drvRes.steps.length >= 1);
+  const intRes = computeIntegralWithSteps('2*x', undefined, 'x');
+  assert.ok(intRes && intRes.antiderivativeText.includes('x^2'));
+  const eqRes = computeEquationWithSteps('x^2 - 5*x + 6 = 0', 'x');
+  assert.ok(eqRes && eqRes.solutionsText.includes('2') && eqRes.solutionsText.includes('3'));
+  const matRes = computeMatrixWithSteps('1 2\n3 4');
+  assert.ok(matRes && (matRes.detLatex ?? '').includes('-2'));
+  const valTbl = buildFunctionValueTable('x^2', -2, 2, { step: 1 });
+  assert.equal(valTbl.rows.length, 5);
+
+  const rendererLazySrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteMarkdownRenderer.tsx'),
+    'utf8',
+  );
+  const itemCtxSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/ItemContextMenu.tsx'),
+    'utf8',
+  );
+  const vaultRsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/vault.rs'),
+    'utf8',
+  );
+  assert.ok(
+    notesViewSrc.includes('data-split-scroll-sync') &&
+      notesViewSrc.includes('data-wikilink-rename-banner') &&
+      notesViewSrc.includes('handleDropFilesToActiveNote') &&
+      notesViewSrc.includes('handleExportFolderBooklet') &&
+      editorPaneSrc.includes('handleSharedKeyDown') &&
+      editorPaneSrc.includes('useDeferredValue') &&
+      editorPaneSrc.includes('data-editor-drop-overlay') &&
+      rendererLazySrc.includes('React.lazy') &&
+      itemCtxSrc.includes('data-export-folder-booklet') &&
+      vaultRsSrc.includes('is_external_disk_conflict') &&
+      settingsSrc.includes('split_scroll_sync'),
+  );
+});
+
+test('Suite Médecine : Image Occlusion SM-2, Discordances, Dossiers Progressifs, Clinique & Dictionnaire', () => {
+  // 1. Image Occlusion roundtrip + SM-2 extraction
+  const occMd = serializeOcclusionBlock({
+    title: 'Valves cardiaques',
+    image: 'attachment:heart_01',
+    mode: 'hide_all_guess_one',
+    boxes: [
+      { id: 'b1', xPct: 12, yPct: 30, wPct: 18, hPct: 8, label: 'Valve mitrale', hint: 'Cœur gauche' },
+      { id: 'b2', xPct: 55, yPct: 40, wPct: 15, hPct: 7, label: 'Valve tricuspide' },
+    ],
+  });
+  const parsedOcc = parseOcclusionBlock(occMd.replace(/^```occlusion\n/, '').replace(/\n```$/, ''));
+  assert.ok(parsedOcc && parsedOcc.boxes.length === 2);
+  assert.equal(parsedOcc.boxes[0].label, 'Valve mitrale');
+  assert.equal(parsedOcc.boxes[0].hint, 'Cœur gauche');
+
+  // 2. Concours Discordances grading
+  assert.deepEqual(computeConcoursDiscordanceScore([0, 2], [0, 2], 5), { discordances: 0, points: 1 });
+  assert.deepEqual(computeConcoursDiscordanceScore([0], [0, 2], 5), { discordances: 1, points: 0.5 });
+  assert.deepEqual(computeConcoursDiscordanceScore([0, 1], [0, 2], 5), { discordances: 2, points: 0.2 });
+  assert.deepEqual(computeConcoursDiscordanceScore([0, 1, 3], [0, 2], 5), { discordances: 3, points: 0 });
+
+  // 3. QCM per-option rationale (:: Justification)
+  const qcmRaw = [
+    'Q: Signes d’OAP cardiogénique ?',
+    '- [x] Orthopnée :: Dyspnée majorée en décubitus',
+    '- [ ] Bradycardie :: Tachycardie réflexe habituelle',
+    'Explication: Insuffisance ventriculaire gauche aiguë.',
+  ].join('\n');
+  const qcmParsed = parseQcmBlock(qcmRaw);
+  assert.equal(qcmParsed.length, 1);
+  assert.equal(qcmParsed[0].options[0].rationale, 'Dyspnée majorée en décubitus');
+  assert.ok(serializeQcmBlock(qcmParsed).includes(':: Dyspnée majorée en décubitus'));
+
+  // 4. Dossier Progressif parser & SM-2 extraction
+  const dpBody = [
+    'title=DP Dyspnée aiguë',
+    'vignette=Homme 70 ans tabagique.',
+    '[Q1]',
+    'Question: Quel(s) examen(s) en urgence ?',
+    '- [x] GDS artériels :: Quantifie hypoxie',
+    '- [ ] Épreuve d’effort :: Contre-indiquée',
+    '[Q2]',
+    'Question: Oxygénothérapie cible sur BPCO ?',
+    '- [x] 88–92% :: Éviter hypercapnie',
+    '- [ ] 100% haut débit :: Risque d’hypercapnie',
+  ].join('\n');
+  const dpParsed = parseDossierProgressifBlock(dpBody);
+  assert.ok(dpParsed && dpParsed.questions.length === 2);
+  assert.equal(dpParsed.questions[0].label, 'Q1');
+  assert.equal(dpParsed.questions[1].options[0].rationale, 'Éviter hypercapnie');
+
+  const medNote = {
+    id: 'med1',
+    title: 'Cardio Item 339',
+    content: `${occMd}\n\n\`\`\`dp\n${dpBody}\n\`\`\``,
+    tags: ['medecine'],
+    is_pinned: false,
+    is_archived: false,
+    is_trashed: false,
+    is_read_only: false,
+    is_locked: false,
+    is_journal: false,
+    view_mode: 'split' as const,
+    word_count: 30,
+    char_count: 150,
+    reading_minutes: 1,
+    todo_done: 0,
+    todo_total: 0,
+    direction: 'auto' as const,
+    attachments: [],
+    link_previews: [],
+    revisions: [],
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  };
+  const extractedMedCards = extractFlashcards([medNote]);
+  assert.equal(extractedMedCards.filter((c) => c.kind === 'occlusion').length, 2);
+  assert.equal(extractedMedCards.filter((c) => c.kind === 'qcm').length, 2);
+
+  // 5. Clinical calculators, Blood Gas Analyzer & Biological Constants
+  const gcs = calcGlasgow(2, 2, 3);
+  assert.equal(gcs.total, 7);
+  assert.ok(gcs.interpretation.includes('Coma'));
+  const renal = calcRenalClearance({ age: 60, weightKg: 70, creatUmol: 90, sex: 'M' });
+  assert.ok(renal.cockcroftMlMin > 50 && renal.ckdEpi2021 > 50);
+  const iono = calcCorrectedSodiumAndAnionGap({ na: 132, cl: 96, hco3: 14, glucoseMmol: 25.5 });
+  assert.equal(iono.naCorrected, 138);
+  assert.equal(iono.anionGap, 22);
+  const gds = analyzeArterialBloodGas({ ph: 7.25, paco2: 26, hco3: 12, na: 138, cl: 102 });
+  assert.equal(gds.primaryDisorder, 'Acidose métabolique');
+  assert.ok(gds.compensation.includes('Winter'));
+  assert.ok(BIOLOGICAL_CONSTANTS_CATALOG.length >= 15);
+
+  // 6. Medical dictionary + autocomplete + spellcheck diacritics
+  assert.ok(MEDICAL_TERMS_CATALOG.length >= 100);
+  const medSug = buildWordAutocompleteSuggestions({
+    query: 'tach',
+    isSnippetPrefix: false,
+    noteWords: new Map(),
+    maxResults: 10,
+  });
+  assert.ok(medSug.some((s) => s.label === 'tachycardie'));
+  const medSpell = mergeSpellSuggestions([], 'hemoglobine');
+  assert.ok(medSpell.includes('hémoglobine'));
+
+  // 7. Medical Kanban R1->R3, Mermaid templates & Rust templates
+  const trackerDb = createMedicalItemsTrackerDatabase();
+  assert.ok(trackerDb.views.some((v) => v.kind === 'kanban'));
+  assert.ok(MERMAID_TEMPLATES.some((t) => t.id === 'med_diag_tree'));
+  assert.ok(MERMAID_TEMPLATES.some((t) => t.id === 'med_sauv'));
+
+  const modRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/mod.rs'), 'utf8');
+  const viewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteMarkdownRenderer.tsx'), 'utf8');
+  const pdfCanvasSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/PdfAnnotatorCanvas.tsx'), 'utf8');
+  assert.ok(
+    modRsSrc.includes('tpl-med-item') &&
+      modRsSrc.includes('tpl-med-pharma') &&
+      modRsSrc.includes('tpl-med-soap') &&
+      modRsSrc.includes('tpl-med-dp') &&
+      viewSrc.includes('MedicalStudioModal') &&
+      viewSrc.includes('ImageOcclusionModal') &&
+      rendererSrc.includes('OcclusionBlockView') &&
+      rendererSrc.includes('DossierProgressifBlockView') &&
+      pdfCanvasSrc.includes('onSendCaptureToOcclusion'),
+  );
+
+  // 18. Fichiers réels du PC dans les dossiers créés (Sidebar + Context Menu + Drag & Drop)
+  const sidebarSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSidebar.tsx'),
+    'utf8',
+  );
+  const itemCtxMenuSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/ItemContextMenu.tsx'),
+    'utf8',
+  );
+  const apiSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/api.ts'),
+    'utf8',
+  );
+  assert.ok(
+    sidebarSrc.includes('data-folder-drop-id') &&
+      sidebarSrc.includes('data-folder-upload-btn') &&
+      sidebarSrc.includes('renderFolderPcFileRow') &&
+      itemCtxMenuSrc.includes('data-add-pc-files-folder') &&
+      itemCtxMenuSrc.includes("target.kind === 'pc_file'") &&
+      viewSrc.includes('handleAddPcFilesToFolder') &&
+      viewSrc.includes('onDragDropEvent') &&
+      apiSrc.includes('notes_add_pc_files_to_folder'),
+  );
+
+  // 19. Compléments Médecine v1.2.3 : Générateur DP + ECG, Occlusion ré-éditable & groupes, Heatmap SM-2, Audio horodaté, Annexe PDF/DOCX & Atelier Chimie
+  const serializedDp = serializeDossierProgressifBlock({
+    title: 'DP Neurologie',
+    vignette: 'Patiente de 32 ans avec déficit hémicorporel brutal.',
+    questions: [
+      {
+        question: 'Quel examen en urgence ?',
+        options: [
+          { text: 'IRM cérébrale avec séquences diffusion', isCorrect: true, rationale: 'Référence AVC < 4h30' },
+          { text: 'EEG en urgence', isCorrect: false, rationale: 'Non prioritaire' },
+        ],
+        explanation: 'Ne pas retarder la thrombolyse.',
+      },
+    ],
+  });
+  const dpRoundtrip = parseDossierProgressifBlock(serializedDp.replace(/^```dp\n/, '').replace(/\n```$/, ''));
+  assert.ok(dpRoundtrip && dpRoundtrip.questions.length === 1 && dpRoundtrip.questions[0].options[0].rationale === 'Référence AVC < 4h30');
+
+  const ecg = calcEcgAnalysis({ rrLargeBoxes: 3, qtMs: 360, leadI: 'pos', leadAvf: 'pos', sex: 'M' });
+  assert.equal(ecg.bpm, 100);
+  assert.ok(ecg.qtcBazettMs >= 460 && ecg.axisInterpretation.includes('normal'));
+
+  const occGrouped = serializeOcclusionBlock({
+    title: 'Reins',
+    image: 'attachment:kidneys',
+    mode: 'hide_all_guess_one',
+    boxes: [
+      { id: '1', xPct: 10, yPct: 20, wPct: 10, hPct: 10, label: 'Rein droit', group: 'c1' },
+      { id: '2', xPct: 70, yPct: 20, wPct: 10, hPct: 10, label: 'Rein gauche', group: 'c1' },
+    ],
+  });
+  const parsedGrp = parseOcclusionBlock(occGrouped.replace(/^```occlusion\n/, '').replace(/\n```$/, ''));
+  assert.ok(parsedGrp && parsedGrp.boxes[0].group === 'c1' && parsedGrp.boxes[1].group === 'c1');
+
+  assert.equal(PERIODIC_ELEMENTS.length, 118);
+  const mmWater = computeMolarMass('H2O');
+  assert.ok(Math.abs(mmWater.molarMass - 18.015) < 0.02);
+  const mmComplex = computeMolarMass('CuSO4·5H2O');
+  assert.ok(mmComplex.molarMass > 249 && mmComplex.molarMass < 250.5);
+  const phBuf = solveChemistryEquilibrium({ mode: 'buffer', concA: 0.1, concB: 0.1, pka: 4.75 });
+  assert.equal(phBuf.value, 4.75);
+  const bal = balanceChemicalEquation('Fe + O2 -> Fe2O3');
+  assert.equal(bal.balancedText, '4 Fe + 3 O2 -> 2 Fe2O3');
+
+  const occViewSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/OcclusionBlockView.tsx'),
+    'utf8',
+  );
+  const flashSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteFlashcardsModal.tsx'),
+    'utf8',
+  );
+  const voiceSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteVoiceMemoModal.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    occViewSrc.includes('data-edit-occlusion-btn') &&
+      flashSrc.includes('data-weak-cards-btn') &&
+      flashSrc.includes('heatmapMap') &&
+      voiceSrc.includes('data-add-audio-marker') &&
+      rendererSrc.includes('data-audio-timestamp-btn') &&
+      viewSrc.includes('data-audio-timestamp-player'),
   );
 });
 

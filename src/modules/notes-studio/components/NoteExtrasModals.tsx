@@ -111,7 +111,7 @@ export const NoteExportModal: React.FC<{
   const formats: Array<{ id: string; label: string; desc: string }> = [
     { id: 'md', label: 'Markdown (.md)', desc: 'Texte structuré brut standard' },
     { id: 'txt', label: 'Texte brut (.txt)', desc: 'Sans balisage Markdown' },
-    { id: 'textbundle', label: 'TextBundle (.textbundle)', desc: 'Format Bear avec pièces jointes' },
+    { id: 'textbundle', label: 'TextBundle (.textbundle)', desc: 'Archive Markdown avec pièces jointes' },
     { id: 'rtf', label: 'Texte enrichi (.rtf)', desc: 'Compatible Word & WordPad' },
     { id: 'html', label: 'Page Web (.html)', desc: 'Interactive (recherche, tâches, Mermaid, maths)' },
     { id: 'pdf_normal', label: 'PDF Standard (.pdf)', desc: 'Document propre HD sans champs de formulaire' },

@@ -1,5 +1,16 @@
 import type { NoteRecord } from '../types';
-import { extractNoteSectionMarkdown } from './markdownEngine.ts';
+import {
+  extractClozeMatchesInLine,
+  extractNoteSectionMarkdown,
+  parseQcmBlock,
+  splitFlashcardLine,
+} from './markdownEngine.ts';
+import {
+  parseDossierProgressifBlock,
+  parseOcclusionBlock,
+  type OcclusionBox,
+  type OcclusionMode,
+} from './medicalSuiteEngine.ts';
 
 export interface NoteProperties {
   status: string;
@@ -122,6 +133,18 @@ export interface FlashcardItem {
   noteTitle: string;
   question: string;
   answer: string;
+  kind?: 'qa' | 'cloze' | 'qcm' | 'occlusion';
+  choices?: string[];
+  correctChoices?: string[];
+  explanation?: string;
+  occlusion?: {
+    imageSrc: string;
+    title: string;
+    mode: OcclusionMode;
+    boxes: OcclusionBox[];
+    targetBoxId: string;
+    targetIdx: number;
+  };
 }
 
 export interface FlashcardProgress {
@@ -131,25 +154,6 @@ export interface FlashcardProgress {
   dueAt: number;
 }
 
-const META_PROP_KEYS = new Set([
-  'statut',
-  'status',
-  'etat',
-  'état',
-  'priorite',
-  'priorité',
-  'priority',
-  'echeance',
-  'échéance',
-  'due',
-  'date',
-  'assignee',
-  'auteur',
-  'author',
-  'tag',
-  'tags',
-]);
-
 export function extractFlashcards(notes: NoteRecord[], activeNoteId?: string | null): FlashcardItem[] {
   const out: FlashcardItem[] = [];
   for (const n of notes) {
@@ -158,29 +162,127 @@ export function extractFlashcards(notes: NoteRecord[], activeNoteId?: string | n
 
     const lines = n.content.split(/\r?\n/);
     let inFence = false;
+    let fenceLang = '';
+    let fenceStartLine = 0;
+    let fenceBuf: string[] = [];
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i].trim();
       if (raw.startsWith('```') || raw.startsWith('~~~')) {
-        inFence = !inFence;
+        if (!inFence) {
+          inFence = true;
+          fenceLang = raw.slice(3).trim().toLowerCase();
+          fenceStartLine = i;
+          fenceBuf = [];
+        } else {
+          if (fenceLang === 'qcm' || fenceLang === 'quiz') {
+            const qcmList = parseQcmBlock(fenceBuf.join('\n'));
+            qcmList.forEach((q, qIdx) => {
+              const correctList = q.options.filter((o) => o.isCorrect).map((o) => o.text);
+              const fallbackAns = correctList[0] ?? q.options[0]?.text ?? '';
+              out.push({
+                id: `${n.id}:${fenceStartLine}:qcm${qIdx}`,
+                noteId: n.id,
+                noteTitle: n.title || 'Sans titre',
+                question: q.question,
+                answer: correctList.length > 0 ? correctList.join(' ; ') : fallbackAns,
+                kind: 'qcm',
+                choices: q.options.map((o) => o.text),
+                correctChoices: correctList,
+                explanation: q.explanation,
+              });
+            });
+          } else if (fenceLang === 'occlusion') {
+            const occ = parseOcclusionBlock(fenceBuf.join('\n'));
+            if (occ) {
+              const seenGroups = new Set<string>();
+              occ.boxes.forEach((box, bIdx) => {
+                const grp = box.group?.trim();
+                if (grp) {
+                  if (seenGroups.has(grp)) return;
+                  seenGroups.add(grp);
+                  const grpBoxes = occ.boxes.filter((b) => b.group?.trim() === grp);
+                  const labels = Array.from(new Set(grpBoxes.map((b, i) => b.label.trim() || `Zone #${i + 1}`)));
+                  out.push({
+                    id: `${n.id}:${fenceStartLine}:occ:grp:${grp}`,
+                    noteId: n.id,
+                    noteTitle: n.title || 'Sans titre',
+                    question: `${occ.title} — Groupe [${grp}] (${grpBoxes.length} zones)${box.hint ? ` (${box.hint})` : ''}`,
+                    answer: labels.join(' / '),
+                    kind: 'occlusion',
+                    occlusion: {
+                      imageSrc: occ.image,
+                      title: occ.title,
+                      mode: occ.mode,
+                      boxes: occ.boxes,
+                      targetBoxId: box.id,
+                      targetIdx: bIdx,
+                    },
+                  });
+                  return;
+                }
+                const ans = box.label.trim() || `Zone #${bIdx + 1}`;
+                out.push({
+                  id: `${n.id}:${fenceStartLine}:occ:${box.id}`,
+                  noteId: n.id,
+                  noteTitle: n.title || 'Sans titre',
+                  question: `${occ.title} — Identifier la zone #${bIdx + 1}${box.hint ? ` (${box.hint})` : ''}`,
+                  answer: ans,
+                  kind: 'occlusion',
+                  occlusion: {
+                    imageSrc: occ.image,
+                    title: occ.title,
+                    mode: occ.mode,
+                    boxes: occ.boxes,
+                    targetBoxId: box.id,
+                    targetIdx: bIdx,
+                  },
+                });
+              });
+            }
+          } else if (fenceLang === 'dp' || fenceLang === 'dossier') {
+            const dp = parseDossierProgressifBlock(fenceBuf.join('\n'));
+            if (dp) {
+              dp.questions.forEach((q, qIdx) => {
+                const correctList = q.options.filter((o) => o.isCorrect).map((o) => o.text);
+                const fallbackAns = correctList[0] ?? q.options[0]?.text ?? '';
+                out.push({
+                  id: `${n.id}:${fenceStartLine}:dp${qIdx}`,
+                  noteId: n.id,
+                  noteTitle: n.title || 'Sans titre',
+                  question: `[${dp.title}] ${q.label ?? `Q${qIdx + 1}`} — ${q.question}`,
+                  answer: correctList.length > 0 ? correctList.join(' ; ') : fallbackAns,
+                  kind: 'qcm',
+                  choices: q.options.map((o) => o.text),
+                  correctChoices: correctList,
+                  explanation: q.explanation,
+                });
+              });
+            }
+          }
+          inFence = false;
+          fenceLang = '';
+          fenceBuf = [];
+        }
         continue;
       }
-      if (inFence || !raw) continue;
+      if (inFence) {
+        fenceBuf.push(lines[i]);
+        continue;
+      }
+      if (!raw) continue;
 
       // Syntax 1: Single line `Question :: Réponse`
-      const sepIdx = raw.indexOf('::');
-      if (sepIdx > 0) {
-        const left = raw.slice(0, sepIdx).trim();
-        const right = raw.slice(sepIdx + 2).trim();
-        if (left && right && !META_PROP_KEYS.has(left.toLowerCase()) && !raw.includes('http://') && !raw.includes('https://')) {
-          out.push({
-            id: `${n.id}:${i}`,
-            noteId: n.id,
-            noteTitle: n.title || 'Sans titre',
-            question: left,
-            answer: right,
-          });
-          continue;
-        }
+      const split = splitFlashcardLine(raw);
+      if (split) {
+        out.push({
+          id: `${n.id}:${i}`,
+          noteId: n.id,
+          noteTitle: n.title || 'Sans titre',
+          question: split.question,
+          answer: split.answer,
+          kind: 'qa',
+        });
+        continue;
       }
 
       // Syntax 2: `Q: ...` followed by `R: ...` / `A: ...`
@@ -194,11 +296,117 @@ export function extractFlashcards(notes: NoteRecord[], activeNoteId?: string | n
             noteTitle: n.title || 'Sans titre',
             question: qMatch[1].trim(),
             answer: aMatch[1].trim(),
+            kind: 'qa',
           });
           i += 1;
+          continue;
         }
       }
+
+      // Syntax 3: Cloze deletion `{{réponse}}` or `{{c1::réponse}}` (supports nested `{...}` LaTeX braces)
+      const clozes = extractClozeMatchesInLine(raw);
+      if (clozes.length > 0) {
+        clozes.forEach((cm, cIdx) => {
+          const maskedRaw =
+            raw.slice(0, cm.start) + '[____]' + raw.slice(cm.end);
+          const allOtherClozes = extractClozeMatchesInLine(maskedRaw);
+          let masked = maskedRaw;
+          for (let k = allOtherClozes.length - 1; k >= 0; k -= 1) {
+            const other = allOtherClozes[k];
+            masked = masked.slice(0, other.start) + other.answer + masked.slice(other.end);
+          }
+          out.push({
+            id: `${n.id}:${i}:c${cIdx}`,
+            noteId: n.id,
+            noteTitle: n.title || 'Sans titre',
+            question: masked,
+            answer: cm.answer,
+            kind: 'cloze',
+          });
+        });
+      }
     }
+  }
+  return out;
+}
+
+export function buildFlashcardQuizOptions(
+  target: FlashcardItem,
+  allCards: FlashcardItem[],
+  count = 4,
+): string[] {
+  if (target.kind === 'qcm' && target.choices && target.choices.length >= 2) {
+    return target.choices;
+  }
+  const pool = Array.from(
+    new Set(
+      allCards
+        .filter((c) => c.id !== target.id && c.answer.trim().toLowerCase() !== target.answer.trim().toLowerCase())
+        .map((c) => c.answer.trim()),
+    ),
+  );
+  // Deterministic Fisher-Yates using seed from card id
+  let seed = 0;
+  for (let i = 0; i < target.id.length; i += 1) seed = (seed * 31 + target.id.charCodeAt(i)) >>> 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const distractors = pool.slice(0, count - 1);
+  const fallbackPool = ['Aucune des réponses', 'Non défini (∅)', 'Propriété fausse', 'Impossible à déterminer'];
+  let fIdx = 0;
+  while (distractors.length < count - 1 && fIdx < fallbackPool.length) {
+    const cand = fallbackPool[fIdx++];
+    if (cand.toLowerCase() !== target.answer.trim().toLowerCase() && !distractors.includes(cand)) {
+      distractors.push(cand);
+    }
+  }
+  const choices = [target.answer.trim(), ...distractors];
+  for (let i = choices.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [choices[i], choices[j]] = [choices[j], choices[i]];
+  }
+  return choices;
+}
+
+export function exportFlashcardsToAnkiTsv(cards: FlashcardItem[]): string {
+  const escField = (v: string) => v.replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
+  const header = ['#separator:tab', '#html:true', '#tags column:3'];
+  const rows = cards.map((c) => {
+    const tag = c.noteTitle.replace(/[^A-Za-z0-9À-ÿ_-]+/g, '_') || 'NoteBook';
+    return `${escField(c.question)}\t${escField(c.answer)}\t${tag}`;
+  });
+  return [...header, ...rows].join('\n');
+}
+
+export function parseAnkiTsvCsvToMarkdown(raw: string): Array<{ question: string; answer: string }> {
+  const out: Array<{ question: string; answer: string }> = [];
+  let explicitSep: string | null = null;
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    const tr = line.trim();
+    if (!tr) continue;
+    if (tr.startsWith('#separator:')) {
+      const val = tr.slice('#separator:'.length).trim().toLowerCase();
+      explicitSep = val === 'comma' ? ',' : val === 'semicolon' ? ';' : '\t';
+      continue;
+    }
+    if (tr.startsWith('#')) continue;
+    const cols = explicitSep && tr.includes(explicitSep)
+      ? tr.split(explicitSep)
+      : tr.includes('\t')
+        ? tr.split('\t')
+        : tr.includes(';')
+          ? tr.split(';')
+          : tr.split(',');
+    if (cols.length < 2) continue;
+    const q = cols[0].replace(/^"|"$/g, '').replace(/<br\s*\/?>/gi, ' ').trim();
+    const a = cols[1].replace(/^"|"$/g, '').replace(/<br\s*\/?>/gi, ' ').trim();
+    if (q && a) out.push({ question: q, answer: a });
   }
   return out;
 }
@@ -248,6 +456,20 @@ export interface SlideItem {
   index: number;
   title: string;
   markdown: string;
+  speakerNotes?: string;
+}
+
+function stripAndExtractSpeakerNotes(rawMd: string): { cleanMd: string; speakerNotes: string } {
+  const collected: string[] = [];
+  const cleanMd = rawMd
+    .replace(/<!--\s*notes?\s*:([\s\S]*?)-->/gi, (_m, body: string) => {
+      const tr = body.trim();
+      if (tr) collected.push(tr);
+      return '';
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { cleanMd, speakerNotes: collected.join('\n\n') };
 }
 
 export function splitNoteIntoSlides(markdown: string, noteTitle: string): SlideItem[] {
@@ -273,11 +495,13 @@ export function splitNoteIntoSlides(markdown: string, noteTitle: string): SlideI
 
   if (nonEmptyHr.length > 1) {
     return nonEmptyHr.map((md, idx) => {
-      const hm = md.match(/^#{1,3}\s+(.+)$/m);
+      const { cleanMd, speakerNotes } = stripAndExtractSpeakerNotes(md);
+      const hm = cleanMd.match(/^#{1,3}\s+(.+)$/m);
       return {
         index: idx,
         title: hm ? hm[1].trim() : idx === 0 ? noteTitle : `Slide ${idx + 1}`,
-        markdown: md,
+        markdown: cleanMd || md,
+        speakerNotes: speakerNotes || undefined,
       };
     });
   }
@@ -301,15 +525,19 @@ export function splitNoteIntoSlides(markdown: string, noteTitle: string): SlideI
     .map((c) => c.join('\n').trim())
     .filter(Boolean)
     .map((md, idx) => {
-      const hm = md.match(/^#{1,3}\s+(.+)$/m);
+      const { cleanMd, speakerNotes } = stripAndExtractSpeakerNotes(md);
+      const hm = cleanMd.match(/^#{1,3}\s+(.+)$/m);
       return {
         index: idx,
         title: hm ? hm[1].trim() : noteTitle,
-        markdown: md,
+        markdown: cleanMd || md,
+        speakerNotes: speakerNotes || undefined,
       };
     });
 
-  return slides.length > 0 ? slides : [{ index: 0, title: noteTitle, markdown }];
+  if (slides.length > 0) return slides;
+  const single = stripAndExtractSpeakerNotes(markdown);
+  return [{ index: 0, title: noteTitle, markdown: single.cleanMd || markdown, speakerNotes: single.speakerNotes || undefined }];
 }
 
 // ── Boolean + Fuzzy Search & Highlighted Snippets ───────────────────────────
@@ -567,7 +795,7 @@ export interface SlashCommandItem {
   label: string;
   hint: string;
   keywords: string;
-  action: 'insert' | 'modal_math' | 'modal_code' | 'modal_table' | 'modal_sticky';
+  action: 'insert' | 'modal_math' | 'modal_code' | 'modal_table' | 'modal_sticky' | 'modal_medical' | 'modal_occlusion';
   snippet?: string;
 }
 
@@ -579,8 +807,19 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
   { id: 'math', label: 'Formule LaTeX', hint: '$$ ... $$', keywords: 'math formule latex equation sigma', action: 'modal_math' },
   { id: 'code', label: 'Bloc de code', hint: '68+ langages', keywords: 'code snippet sql python rust plsql', action: 'modal_code' },
   { id: 'mermaid', label: 'Diagramme Mermaid', hint: 'flowchart LR', keywords: 'mermaid graphe diagramme flux', action: 'insert', snippet: '\n```mermaid\nflowchart LR\n  A[Début] --> B[Action]\n```\n' },
+  { id: 'plot', label: 'Graphique mathématique', hint: 'plot: sin(x) / polaire', keywords: 'plot courbe fonction graphique math polaire parametrique', action: 'insert', snippet: '\n```plot\nxmin=-6\nxmax=6\nsin(x)\n0.2*x^2 - 1\n```\n' },
+  { id: 'plot3d', label: 'Surface 3D z=f(x,y)', hint: 'plot3d: sin(r)', keywords: 'plot3d 3d surface courbe z', action: 'insert', snippet: '\n```plot3d\nxmin=-3\nxmax=3\nymin=-3\nymax=3\nz = sin(sqrt(x^2 + y^2))\n```\n' },
+  { id: 'chart', label: 'Graphique TP / Données', hint: 'chart: bar/pie/scatter', keywords: 'chart barres camembert nuage regression tp donnees', action: 'insert', snippet: '\n```chart\ntype=scatter\ntitle=Mesures TP\nregression=true\n1, 2.1\n2, 4.3\n3, 6.2\n4, 8.5\n```\n' },
+  { id: 'variation', label: 'Tableau de variations', hint: 'x, f\'(x), f(x)', keywords: 'variation tableau derivee math etude', action: 'insert', snippet: '\n```variation\nx: -∞, 0, +∞\nf\'(x): -, 0, +\nf(x): +∞, ↘, 0, ↗, +∞\n```\n' },
+  { id: 'chimie', label: 'Équation chimique', hint: '\\ce{2H2 + O2 -> 2H2O}', keywords: 'chimie mhchem reaction molecule ce', action: 'insert', snippet: '\n$$\\ce{2H2 + O2 -> 2H2O}$$\n' },
+  { id: 'circuit', label: 'Schéma circuit / logique', hint: 'V -- R -- LED -- GND', keywords: 'circuit electronique logique and or led resistance', action: 'insert', snippet: '\n```circuit\n[V:5V] -- [R:220Ω] -- [LED] -- [GND]\n```\n' },
   { id: 'transclusion', label: 'Transclusion ![[Note]]', hint: 'Inclure une section', keywords: 'transclusion embed inclure wikilink', action: 'insert', snippet: '![[Titre de la note#Section]]' },
-  { id: 'flashcard', label: 'Flashcard Q :: R', hint: 'Révision SM-2', keywords: 'flashcard carte question reponse anki', action: 'insert', snippet: 'Question :: Réponse\n' },
+  { id: 'flashcard', label: 'Flashcard Q :: R', hint: 'Révision SM-2', keywords: 'flashcard carte question reponse sm2', action: 'insert', snippet: 'Question :: Réponse\n' },
+  { id: 'qcm', label: 'QCM interactif (A–E)', hint: 'Réponses multiples & barème discordances', keywords: 'qcm quiz choix multiples concours medecine', action: 'insert', snippet: '\n```qcm\nQ: Question du QCM ?\n- [x] Proposition A (exacte) :: Justification A\n- [ ] Proposition B (fausse) :: Justification B\n- [x] Proposition C (exacte) :: Justification C\n- [ ] Proposition D (fausse) :: Justification D\n- [ ] Proposition E (fausse) :: Justification E\nExplication: Synthèse de correction.\n```\n' },
+  { id: 'dp', label: 'Dossier Progressif (Médecine)', hint: 'Vignette clinique + Q1..Qn verrouillées', keywords: 'dp dossier progressif medecine concours cas clinique', action: 'insert', snippet: '\n```dp\ntitle=DP : Cas clinique\nvignette=Patient de ... ans consultant pour ...\n\n[Q1]\nQuestion: Quel est le diagnostic principal à évoquer ?\n- [x] Proposition A :: Justification A\n- [ ] Proposition B :: Justification B\n- [ ] Proposition C :: Justification C\n- [ ] Proposition D :: Justification D\n- [ ] Proposition E :: Justification E\nExplication: Raisonnement clinique.\n```\n' },
+  { id: 'occlusion', label: 'Image Occlusion (Anatomie / Histo)', hint: 'Masquer zones sur schéma', keywords: 'occlusion anatomie histologie schema image cacher', action: 'modal_occlusion' },
+  { id: 'clinique', label: 'Atelier Clinique & Constantes Bio', hint: 'Glasgow, DFG, Wells, Gaz du sang', keywords: 'clinique medecine glasgow cockcroft dfg biologique gds', action: 'modal_medical' },
+  { id: 'algo', label: 'Algorithme interactif (Tri / Graphe)', hint: 'algo: animation pas à pas', keywords: 'algo algorithme tri quicksort graphe dijkstra animation', action: 'insert', snippet: '\n```algo\n{"kind":"sort","algo":"quicksort","values":[38,27,43,3,9,82,10,55]}\n```\n' },
   { id: 'slide', label: 'Séparateur Diapo (---)', hint: 'Nouvelle slide', keywords: 'slide diapo presentation separateur hr', action: 'insert', snippet: '\n---\n\n## Titre de la diapositive\n' },
   { id: 'meta', label: 'Propriété Base/Kanban', hint: 'statut:: En cours', keywords: 'statut priorite yaml propriete base kanban', action: 'insert', snippet: 'statut:: En cours\npriorite:: Normale\n' },
   { id: 'sticky', label: 'Post-it visuel', hint: 'Note adhésive', keywords: 'post-it sticky couleur memo', action: 'modal_sticky' },
@@ -589,6 +828,154 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
   { id: 'actionbtn', label: 'Bouton d’automatisation', hint: 'Action cliquable', keywords: 'bouton action automatisation journal tache', action: 'insert', snippet: '[action-btn:+ Ajouter une tâche|add_task|- [ ] Nouvelle action]\n' },
   { id: 'remind', label: 'Rappel programmé @remind', hint: 'Notification desktop', keywords: 'rappel remind alarme notification heure', action: 'insert', snippet: `@remind(${new Date(Date.now() + 3600_000).toISOString().slice(0, 16).replace('T', ' ')}) ` },
 ];
+
+export interface AutoExtractedFlashcard {
+  kind: 'qa' | 'cloze';
+  markdown: string;
+  previewQ: string;
+  previewA: string;
+}
+
+/**
+ * Repère automatiquement définitions, propriétés, formules encadrées et mots-clés en gras
+ * dans une note de cours pour générer des flashcards ou textes à trous prêts à insérer.
+ */
+export function autoExtractFlashcardsFromCourse(content: string): AutoExtractedFlashcard[] {
+  const lines = content.split(/\r?\n/);
+  const existingLow = content.toLowerCase();
+  const out: AutoExtractedFlashcard[] = [];
+  const seen = new Set<string>();
+  let inFence = false;
+  let lastHeading = '';
+
+  const pushCandidate = (cand: AutoExtractedFlashcard) => {
+    const key = cand.markdown.trim().toLowerCase();
+    if (!cand.previewQ.trim() || !cand.previewA.trim() || seen.has(key)) return;
+    if (existingLow.includes(key)) return;
+    seen.add(key);
+    out.push(cand);
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i].trim();
+    if (raw.startsWith('```') || raw.startsWith('~~~')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !raw) continue;
+
+    const hMatch = raw.match(/^#{1,4}\s+(.+)$/);
+    if (hMatch) {
+      lastHeading = hMatch[1].replace(/[*`]/g, '').trim();
+      continue;
+    }
+
+    const defBullet = raw.match(/^(?:[-*+]\s+)?\*\*([^*]{2,90})\*\*\s*[:—–-]\s*(.{8,240})$/);
+    if (defBullet && !raw.includes('::')) {
+      const term = defBullet[1].trim();
+      const body = defBullet[2].trim();
+      const q = /^(définition|théorème|propriété|formule|règle|remarque|astuce)/i.test(term) && lastHeading
+        ? `${term} (${lastHeading}) ?`
+        : `${term} — Définition / Propriété ?`;
+      pushCandidate({
+        kind: 'qa',
+        markdown: `${q} :: ${body}`,
+        previewQ: q,
+        previewA: body,
+      });
+      continue;
+    }
+
+    const mathMatch = raw.match(/^\$\$(.+)\$\$$/);
+    if (mathMatch) {
+      const tex = mathMatch[1].replace(/\\boxed\{([^}]*)\}/g, '$1').trim();
+      const eqParts = tex.split(/\s*(?:=|\\iff|\\implies)\s*/);
+      if (eqParts.length >= 2 && eqParts[0].trim().length >= 2 && eqParts[1].trim().length >= 1) {
+        const lhs = eqParts[0].trim();
+        const rhs = eqParts.slice(1).join(' = ').trim();
+        const q = lastHeading
+          ? `Formule (${lastHeading}) — Compléter $${lhs} = \\dots$`
+          : `Compléter la formule : $${lhs} = \\dots$`;
+        pushCandidate({
+          kind: 'qa',
+          markdown: `${q} :: $${rhs}$`,
+          previewQ: q,
+          previewA: `$${rhs}$`,
+        });
+      }
+      continue;
+    }
+
+    const boldWord = raw.match(/^([^*\n]{10,120})\*\*([^*]{2,45})\*\*([^*\n]{4,120})$/);
+    if (boldWord && !raw.includes('::') && !raw.includes('{{')) {
+      const missing = boldWord[2].trim();
+      const sentence = `${boldWord[1]}{{${missing}}}${boldWord[3]}`.replace(/^[-*+]\s+/, '').trim();
+      pushCandidate({
+        kind: 'cloze',
+        markdown: sentence,
+        previewQ: sentence.replace(`{{${missing}}}`, '[____]'),
+        previewA: missing,
+      });
+    }
+  }
+  return out.slice(0, 25);
+}
+
+/**
+ * Remplace les variables dynamiques des modèles ({{date}}, {{date_fr}}, {{heure}}, {{dossier}}, {{titre}}).
+ */
+export function applyTemplateVariables(
+  content: string,
+  opts?: { folderName?: string | null; title?: string | null; now?: Date },
+): string {
+  const now = opts?.now ?? new Date();
+  const yyyy = String(now.getFullYear());
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const dateIso = `${yyyy}-${mm}-${dd}`;
+  const dateFr = `${dd}/${mm}/${yyyy}`;
+  const heure = `${hh}:${min}`;
+  const dossier = opts?.folderName?.trim() || 'Racine';
+  const titre = opts?.title?.trim() || 'Sans titre';
+
+  return content
+    .replace(/\{\{\s*date\s*\}\}/gi, dateIso)
+    .replace(/\{\{\s*date_fr\s*\}\}/gi, dateFr)
+    .replace(/\{\{\s*(?:heure|time)\s*\}\}/gi, heure)
+    .replace(/\{\{\s*(?:dossier|folder)\s*\}\}/gi, dossier)
+    .replace(/\{\{\s*(?:titre|title)\s*\}\}/gi, titre);
+}
+
+/**
+ * Extrait les tâches `- [ ] ...` non cochées de la dernière note Journal précédente pour les reporter aujourd'hui.
+ */
+export function extractUncheckedTasksForCarryover(
+  notes: NoteRecord[],
+  todayYmd: string,
+): { prevDate: string | null; tasks: string[] } {
+  const prevJournals = notes
+    .filter((n) => n.is_journal && !n.is_trashed && n.journal_date && n.journal_date < todayYmd)
+    .sort((a, b) => (b.journal_date || '').localeCompare(a.journal_date || ''));
+  const latest = prevJournals[0];
+  if (!latest) return { prevDate: null, tasks: [] };
+
+  const seen = new Set<string>();
+  const tasks: string[] = [];
+  for (const line of latest.content.split(/\r?\n/)) {
+    const m = line.trim().match(/^[-*]\s+\[\s\]\s+(.+)$/);
+    if (m && m[1].trim()) {
+      const normalized = `- [ ] ${m[1].trim()}`;
+      const key = normalized.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        tasks.push(normalized);
+      }
+    }
+  }
+  return { prevDate: latest.journal_date ?? null, tasks };
+}
 
 export function filterSlashCommands(query: string): SlashCommandItem[] {
   const q = query.trim().toLowerCase();

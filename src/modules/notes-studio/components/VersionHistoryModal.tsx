@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Camera, History, RotateCcw, X } from 'lucide-react';
+import { Camera, Columns, History, RotateCcw, X } from 'lucide-react';
 import type { NoteRecord, NoteRevision } from '../types';
+import { computeLcsDiff } from '../utils/editorHelpers';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
 interface VersionHistoryModalProps {
@@ -10,35 +11,6 @@ interface VersionHistoryModalProps {
   onCreateSnapshot: () => Promise<void>;
   onRestoreRevision: (revisionId: string) => Promise<void>;
   onClose: () => void;
-}
-
-interface DiffLine {
-  kind: 'same' | 'added' | 'removed';
-  text: string;
-}
-
-function computeLineDiff(oldText: string, newText: string): DiffLine[] {
-  const a = oldText.split(/\r?\n/);
-  const b = newText.split(/\r?\n/);
-  const out: DiffLine[] = [];
-  const maxLen = Math.max(a.length, b.length);
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      out.push({ kind: 'same', text: a[i] });
-      i += 1;
-      j += 1;
-    } else if (j < b.length && (i >= a.length || !a.slice(i, i + 4).includes(b[j]))) {
-      out.push({ kind: 'added', text: b[j] });
-      j += 1;
-    } else if (i < a.length) {
-      out.push({ kind: 'removed', text: a[i] });
-      i += 1;
-    }
-    if (out.length > maxLen * 2 + 50) break;
-  }
-  return out;
 }
 
 export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
@@ -51,6 +23,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
 }) => {
   const revisions: NoteRevision[] = note.snapshots ?? [];
   const [selectedId, setSelectedId] = useState<string>(revisions[0]?.id ?? '');
+  const [diffMode, setDiffMode] = useState<'side_by_side' | 'unified'>('side_by_side');
   const [busy, setBusy] = useState(false);
 
   const selected = useMemo(
@@ -58,8 +31,8 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
     [revisions, selectedId],
   );
 
-  const diffLines = useMemo(
-    () => (selected ? computeLineDiff(selected.content, currentContent) : []),
+  const diffData = useMemo(
+    () => (selected ? computeLcsDiff(selected.content, currentContent) : null),
     [selected, currentContent],
   );
 
@@ -138,16 +111,42 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
               })}
             </div>
 
-            {selected && (
+            {selected && diffData && (
               <div className="flex-1 min-w-0 flex flex-col" style={{ background: theme.editorBg }}>
                 <div
-                  className="px-4 py-2 border-b flex items-center justify-between"
+                  className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2"
                   style={{ borderColor: theme.border, background: theme.cardBg }}
                 >
-                  <span>
-                    Comparaison : <strong style={{ color: theme.accent }}>Version archivée</strong> vs{' '}
-                    <strong style={{ color: '#10b981' }}>État actuel</strong>
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span>
+                      <strong style={{ color: '#fca5a5' }}>−{diffData.removedCount}</strong> /{' '}
+                      <strong style={{ color: '#6ee7b7' }}>+{diffData.addedCount}</strong> lignes
+                    </span>
+                    <div className="inline-flex rounded-lg border overflow-hidden text-[10px]" style={{ borderColor: theme.border }}>
+                      <button
+                        type="button"
+                        onClick={() => setDiffMode('side_by_side')}
+                        className="px-2 py-0.5 cursor-pointer inline-flex items-center gap-1"
+                        style={{
+                          background: diffMode === 'side_by_side' ? theme.accentSoft : 'transparent',
+                          color: diffMode === 'side_by_side' ? theme.accent : theme.muted,
+                        }}
+                      >
+                        <Columns className="w-3 h-3" /> Côte-à-côte
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDiffMode('unified')}
+                        className="px-2 py-0.5 cursor-pointer"
+                        style={{
+                          background: diffMode === 'unified' ? theme.accentSoft : 'transparent',
+                          color: diffMode === 'unified' ? theme.accent : theme.muted,
+                        }}
+                      >
+                        Unifié
+                      </button>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     disabled={busy || note.is_read_only || note.is_locked}
@@ -167,33 +166,90 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   </button>
                 </div>
 
-                <div className="flex-1 min-h-0 overflow-y-auto p-3 font-mono text-xs space-y-0.5">
-                  {diffLines.map((d, idx) => (
-                    <div
-                      key={idx}
-                      className="px-2 py-0.5 rounded whitespace-pre-wrap"
-                      style={{
-                        background:
-                          d.kind === 'removed'
-                            ? 'rgba(239,68,68,0.16)'
-                            : d.kind === 'added'
-                              ? 'rgba(16,185,129,0.16)'
-                              : 'transparent',
-                        color:
-                          d.kind === 'removed'
-                            ? '#fca5a5'
-                            : d.kind === 'added'
-                              ? '#6ee7b7'
-                              : theme.text,
-                      }}
-                    >
-                      <span className="inline-block w-4 opacity-70 select-none">
-                        {d.kind === 'removed' ? '−' : d.kind === 'added' ? '+' : ' '}
-                      </span>
-                      {d.text || ' '}
+                {diffMode === 'side_by_side' ? (
+                  <div className="flex-1 min-h-0 overflow-auto p-3 font-mono text-[11px]">
+                    <div className="grid grid-cols-2 gap-1 font-sans text-[10px] font-bold uppercase mb-1.5 px-2" style={{ color: theme.muted }}>
+                      <div>Version archivée ({selected.label})</div>
+                      <div>État actuel</div>
                     </div>
-                  ))}
-                </div>
+                    <div className="space-y-0.5">
+                      {diffData.sideBySide.map((row, idx) => (
+                        <div key={idx} className="grid grid-cols-2 gap-1.5">
+                          <div
+                            className="flex items-start gap-2 px-2 py-0.5 rounded whitespace-pre-wrap break-words"
+                            style={{
+                              background:
+                                row.kind === 'removed' || row.kind === 'changed'
+                                  ? 'rgba(239,68,68,0.16)'
+                                  : 'transparent',
+                              color:
+                                row.kind === 'removed' || row.kind === 'changed'
+                                  ? '#fca5a5'
+                                  : theme.text,
+                            }}
+                          >
+                            <span className="w-6 shrink-0 text-right opacity-50 select-none">
+                              {row.leftNum ?? ''}
+                            </span>
+                            <span className="flex-1 min-w-0">{row.leftText ?? ' '}</span>
+                          </div>
+                          <div
+                            className="flex items-start gap-2 px-2 py-0.5 rounded whitespace-pre-wrap break-words"
+                            style={{
+                              background:
+                                row.kind === 'added' || row.kind === 'changed'
+                                  ? 'rgba(16,185,129,0.16)'
+                                  : 'transparent',
+                              color:
+                                row.kind === 'added' || row.kind === 'changed'
+                                  ? '#6ee7b7'
+                                  : theme.text,
+                            }}
+                          >
+                            <span className="w-6 shrink-0 text-right opacity-50 select-none">
+                              {row.rightNum ?? ''}
+                            </span>
+                            <span className="flex-1 min-w-0">{row.rightText ?? ' '}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 min-h-0 overflow-y-auto p-3 font-mono text-xs space-y-0.5">
+                    {diffData.unified.map((d, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-start gap-2 px-2 py-0.5 rounded whitespace-pre-wrap"
+                        style={{
+                          background:
+                            d.kind === 'removed'
+                              ? 'rgba(239,68,68,0.16)'
+                              : d.kind === 'added'
+                                ? 'rgba(16,185,129,0.16)'
+                                : 'transparent',
+                          color:
+                            d.kind === 'removed'
+                              ? '#fca5a5'
+                              : d.kind === 'added'
+                                ? '#6ee7b7'
+                                : theme.text,
+                        }}
+                      >
+                        <span className="w-7 shrink-0 text-right opacity-50 select-none">
+                          {d.oldLineNum ?? ''}
+                        </span>
+                        <span className="w-7 shrink-0 text-right opacity-50 select-none">
+                          {d.newLineNum ?? ''}
+                        </span>
+                        <span className="inline-block w-4 opacity-70 select-none">
+                          {d.kind === 'removed' ? '−' : d.kind === 'added' ? '+' : ' '}
+                        </span>
+                        <span className="flex-1 min-w-0">{d.text || ' '}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

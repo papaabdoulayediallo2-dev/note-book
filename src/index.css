@@ -973,3 +973,28 @@
   body.notes-resizing-active object {
     pointer-events: none !important;
   }
+
+  /* Clean translucent slate text selection (replaces harsh OS bright-blue box while preserving text colors) */
+  ::selection {
+    background-color: rgba(148, 163, 184, 0.30);
+    color: inherit;
+  }
+
+  ::-moz-selection {
+    background-color: rgba(148, 163, 184, 0.30);
+    color: inherit;
+  }
+
+  html[data-theme="windows-light"] ::selection,
+  html[data-theme="paper-light"] ::selection,
+  html[data-theme="sepia"] ::selection {
+    background-color: rgba(100, 116, 139, 0.22);
+    color: inherit;
+  }
+
+  html[data-theme="windows-light"] ::-moz-selection,
+  html[data-theme="paper-light"] ::-moz-selection,
+  html[data-theme="sepia"] ::-moz-selection {
+    background-color: rgba(100, 116, 139, 0.22);
+    color: inherit;
+  }

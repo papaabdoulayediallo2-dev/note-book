@@ -16,6 +16,7 @@ fn tex_macro_symbol(cmd: &str) -> Option<&'static str> {
         "\\Gamma" => "Γ", "\\Delta" => "Δ", "\\Theta" => "Θ", "\\Lambda" => "Λ",
         "\\Xi" => "Ξ", "\\Pi" => "Π", "\\Sigma" => "Σ", "\\Phi" => "Φ",
         "\\Psi" => "Ψ", "\\Omega" => "Ω",
+        "\\dots" => "…", "\\cdots" => "⋯", "\\vdots" => "⋮", "\\ddots" => "⋱",
         "\\infty" => "∞", "\\sum" => "∑", "\\prod" => "∏", "\\int" => "∫",
         "\\iint" => "∬", "\\iiint" => "∭", "\\oint" => "∮", "\\oiint" => "∯",
         "\\partial" => "∂", "\\nabla" => "∇", "\\hbar" => "ℏ", "\\ell" => "ℓ",
@@ -38,7 +39,7 @@ fn tex_macro_symbol(cmd: &str) -> Option<&'static str> {
         "\\det" => "det", "\\dim" => "dim", "\\deg" => "deg", "\\gcd" => "gcd",
         "\\mod" => "mod", "\\max" => "max", "\\min" => "min", "\\sup" => "sup", "\\inf" => "inf",
         "\\," | "\\;" | "\\:" => " ", "\\quad" => "  ", "\\qquad" => "   ",
-        "\\!" | "\\left" | "\\right" => "",
+        "\\!" | "\\left" | "\\right" | "\\displaystyle" | "\\textstyle" | "\\scriptstyle" | "\\limits" | "\\nolimits" => "",
         "\\{" => "{", "\\}" => "}", "\\|" => "‖", "\\%" => "%",
         _ => return None,
     })
@@ -184,9 +185,11 @@ fn render_tex_inner(tex: &str, depth: usize) -> String {
             }
         }
 
-        if tail.starts_with("\\frac") && !chars.get(i + 5).is_some_and(|c| c.is_ascii_alphabetic())
-        {
-            let (num, a1) = read_tex_group(&chars, i + 5);
+        let frac_cmd = ["\\dfrac", "\\tfrac", "\\cfrac", "\\frac"]
+            .into_iter()
+            .find(|c| tail.starts_with(c) && !chars.get(i + c.len()).is_some_and(|ch| ch.is_ascii_alphabetic()));
+        if let Some(fcmd) = frac_cmd {
+            let (num, a1) = read_tex_group(&chars, i + fcmd.len());
             let (den, a2) = read_tex_group(&chars, a1);
             out.push_str(&format!(
                 "<span class=\"math-frac\"><span class=\"mf-num\">{}</span><span class=\"mf-den\">{}</span></span>",
@@ -230,8 +233,9 @@ fn render_tex_inner(tex: &str, depth: usize) -> String {
             continue;
         }
 
-        // Accent commands: \bar, \overline, \hat, \vec, \tilde, \dot, \ddot
         let accent_cmd = [
+            "\\overrightarrow",
+            "\\overleftarrow",
             "\\overline",
             "\\tilde",
             "\\ddot",
@@ -252,7 +256,8 @@ fn render_tex_inner(tex: &str, depth: usize) -> String {
                 out.push_str(&format!("<span class=\"math-bar\">{inner_html}</span>"));
             } else {
                 let mark = match cmd {
-                    "\\vec" => "→",
+                    "\\vec" | "\\overrightarrow" => "→",
+                    "\\overleftarrow" => "←",
                     "\\hat" => "^",
                     "\\tilde" => "~",
                     "\\dot" => "˙",
@@ -289,9 +294,21 @@ fn render_tex_inner(tex: &str, depth: usize) -> String {
                 j += 1;
             }
             let cmd: String = chars[i..j].iter().collect();
-            if cmd == "\\text" || cmd == "\\mathrm" {
+            if (cmd == "\\left" || cmd == "\\right") && chars.get(j) == Some(&'.') {
+                i = j + 1;
+                continue;
+            }
+            if matches!(
+                cmd.as_str(),
+                "\\text" | "\\mathrm" | "\\operatorname" | "\\mathsf" | "\\textbf" | "\\mathbf" | "\\boldsymbol"
+            ) {
                 let (txt, a1) = read_tex_group(&chars, j);
-                out.push_str(&format!("<span class=\"math-txt\">{}</span>", xml_escape(&txt)));
+                let style = if matches!(cmd.as_str(), "\\textbf" | "\\mathbf" | "\\boldsymbol") {
+                    " font-weight:700"
+                } else {
+                    ""
+                };
+                out.push_str(&format!("<span class=\"math-txt\" style=\"{style}\">{}</span>", xml_escape(&txt)));
                 i = a1;
                 continue;
             }
@@ -309,6 +326,38 @@ fn render_tex_inner(tex: &str, depth: usize) -> String {
                 out.push_str(&format!(
                     "<span class=\"math-cal\">{}</span>",
                     xml_escape(calligraphic_symbol(&sym))
+                ));
+                i = a1;
+                continue;
+            }
+            if cmd == "\\boxed" {
+                let (inner, a1) = read_tex_group(&chars, j);
+                out.push_str(&format!(
+                    "<span style=\"border:1px solid currentColor;padding:1px 5px;border-radius:3px;\">{}</span>",
+                    render_tex_inner(&inner, depth + 1)
+                ));
+                i = a1;
+                continue;
+            }
+            if cmd == "\\xrightarrow" || cmd == "\\xleftarrow" {
+                let mut cursor = j;
+                let mut sub_html = String::new();
+                if chars.get(cursor) == Some(&'[')
+                    && let Some(rel_close) = chars[cursor + 1..].iter().position(|&c| c == ']')
+                {
+                    let sub_txt: String = chars[cursor + 1..cursor + 1 + rel_close].iter().collect();
+                    sub_html = format!("<span class=\"math-op-lim\">{}</span>", render_tex_inner(&sub_txt, depth + 1));
+                    cursor = cursor + 1 + rel_close + 1;
+                }
+                let (sup_txt, a1) = read_tex_group(&chars, cursor);
+                let sup_html = if sup_txt.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("<span class=\"math-op-lim\">{}</span>", render_tex_inner(&sup_txt, depth + 1))
+                };
+                let arr = if cmd == "\\xleftarrow" { "⟵" } else { "⟶" };
+                out.push_str(&format!(
+                    "<span class=\"math-op\">{sup_html}<span>{arr}</span>{sub_html}</span>"
                 ));
                 i = a1;
                 continue;

@@ -148,11 +148,19 @@ export interface NotesStudioConfig {
   auto_lock_minutes?: number;
   git_sync_mirror?: boolean;
   bear_smart_hide?: boolean;
+  show_line_numbers?: boolean;
+  word_autocomplete?: boolean;
+  auto_pairs_enabled?: boolean;
+  show_column_guide?: boolean;
+  highlight_active_line?: boolean;
+  typewriter_mode?: boolean;
+  split_scroll_sync?: boolean;
 }
 
 export interface NotesWorkspaceSnapshot {
   notes: NoteRecord[];
   folders?: NoteFolder[];
+  folder_files?: FolderPcFile[];
   tag_metas: Record<string, TagMeta>;
   templates?: NoteTemplate[];
   config: NotesStudioConfig;
@@ -236,6 +244,17 @@ export interface MountedFileItem {
   ext: string;
   kind: ExternalFileKind | string;
   size_bytes: number;
+}
+
+export interface FolderPcFile {
+  id: string;
+  folder_id?: string | null;
+  name: string;
+  path: string;
+  ext: string;
+  kind: ExternalFileKind | string;
+  size_bytes: number;
+  added_at: string;
 }
 
 export interface MountedDirNode {
@@ -324,6 +343,15 @@ export interface ExternalDocContent {
 export type WorkspaceTab =
   | { kind: 'note'; id: string; noteId: string }
   | { kind: 'doc'; id: string; path: string; name: string; ext: string; docKind: string };
+
+export interface ExternalDocSearchHit {
+  path: string;
+  name: string;
+  ext: string;
+  kind: string;
+  page_or_section: number;
+  snippet: string;
+}
 
 export interface BacklinkHit {
   source_id: string;

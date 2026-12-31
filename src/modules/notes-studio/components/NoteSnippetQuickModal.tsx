@@ -1,10 +1,32 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Edit3, Plus, Search, Trash2, X, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Edit3,
+  FileText,
+  GripHorizontal,
+  Plus,
+  Search,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
 import type { Snippet, SnippetFormField, TextExpanderConfig } from '../../../types';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { formatSnippetLivePreview } from '../utils/snippetExpand';
 
 const QUICK_PREFIXES = ['\\', ';', '/', '!'];
-const QUICK_VARS = ['{{date}}', '{{heure}}', '{{clipboard}}', '{{uuid}}', '{{username}}'];
+const QUICK_VARS = [
+  '{{Nom}}',
+  '{{Champ|défaut}}',
+  '{{Notes:multi}}',
+  '{{iso_date}}',
+  '{{date}}',
+  '{{heure}}',
+  '{{clipboard}}',
+  '{{uuid_short}}',
+  '{{pin:6}}',
+  '{{username}}',
+];
 const CATEGORIES = ['Contact', 'Email', 'Identité', 'Liens', 'Travail', 'Dev', 'Productivité', 'Général'];
 
 interface NoteSnippetQuickModalProps {
@@ -359,6 +381,8 @@ export const NoteSnippetQuickModal: React.FC<NoteSnippetQuickModalProps> = ({
 interface NoteSnippetFormPromptModalProps {
   theme: NotesThemePreset;
   snippetName: string;
+  snippetKeyword?: string;
+  rawContent?: string;
   fields: SnippetFormField[];
   onSubmit: (values: Record<string, string>) => Promise<void>;
   onClose: () => void;
@@ -367,11 +391,26 @@ interface NoteSnippetFormPromptModalProps {
 export const NoteSnippetFormPromptModal: React.FC<NoteSnippetFormPromptModalProps> = ({
   theme,
   snippetName,
+  snippetKeyword,
+  rawContent,
   fields,
   onSubmit,
   onClose,
 }) => {
   const [values, setValues] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
+    x: typeof window !== 'undefined' ? Math.max(16, Math.round((window.innerWidth - 460) / 2)) : 120,
+    y: typeof window !== 'undefined' ? Math.max(24, Math.round((window.innerHeight - 380) / 2)) : 120,
+  }));
+
+  const windowDragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
+    active: false,
+    sx: 0,
+    sy: 0,
+    ox: 0,
+    oy: 0,
+  });
 
   useEffect(() => {
     const init: Record<string, string> = {};
@@ -381,63 +420,194 @@ export const NoteSnippetFormPromptModal: React.FC<NoteSnippetFormPromptModalProp
     setValues(init);
   }, [fields]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await onSubmit(values);
-    onClose();
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!windowDragRef.current.active) return;
+      const nx = Math.max(8, Math.min(window.innerWidth - 360, windowDragRef.current.ox + (e.clientX - windowDragRef.current.sx)));
+      const ny = Math.max(8, Math.min(window.innerHeight - 200, windowDragRef.current.oy + (e.clientY - windowDragRef.current.sy)));
+      setPos({ x: nx, y: ny });
+    };
+    const onUp = () => {
+      windowDragRef.current.active = false;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
+
+  const livePreview = useMemo(() => {
+    if (!rawContent) {
+      return fields.map((f) => values[f.key] || f.default_value || `[${f.label}]`).join(' · ');
+    }
+    return formatSnippetLivePreview(rawContent, values);
+  }, [rawContent, fields, values]);
+
+  const submitForm = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onSubmit(values);
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-md rounded-2xl border p-4 space-y-3 text-xs"
-        style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-      >
-        <div className="flex items-center justify-between font-bold text-sm" style={{ color: theme.heading }}>
-          <span className="inline-flex items-center gap-2">
-            <Zap className="w-4 h-4" style={{ color: theme.accent }} />
-            Compléter « {snippetName} »
-          </span>
-          <button type="button" onClick={onClose} className="p-1 cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  const innerBg = theme.appBg;
+  const showKeywordBadge = Boolean(
+    snippetKeyword && snippetKeyword.trim() !== snippetName.trim(),
+  );
 
-        <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
+  return (
+    <div
+      data-snippet-form-hud="1"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+      style={{
+        position: 'fixed',
+        left: pos.x,
+        top: pos.y,
+        zIndex: 9999,
+        width: 'min(460px, calc(100vw - 24px))',
+        maxHeight: '80vh',
+        background: theme.cardBg,
+        borderColor: theme.border,
+        color: theme.text,
+      }}
+      className="rounded-2xl border shadow-2xl overflow-hidden flex flex-col text-xs"
+    >
+      {/* Draggable HUD Header */}
+      <div
+        onPointerDown={(e) => {
+          if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+          windowDragRef.current = { active: true, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y };
+        }}
+        className="px-3 py-2 border-b flex items-center justify-between gap-2 cursor-move select-none shrink-0"
+        style={{ borderColor: theme.border, background: innerBg }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <GripHorizontal className="w-3.5 h-3.5 shrink-0 opacity-60" />
+          <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+          <span className="font-bold truncate" style={{ color: theme.heading }}>
+            {snippetName}
+          </span>
+          {showKeywordBadge && (
+            <span
+              className="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold shrink-0"
+              style={{ background: theme.accentSoft, color: theme.accent, border: `1px solid ${theme.accent}44` }}
+            >
+              {snippetKeyword}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 rounded hover:bg-white/10 cursor-pointer shrink-0"
+          title="Fermer (Échap)"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Form Fields + Live Preview */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submitForm();
+        }}
+        className="flex-1 min-h-0 flex flex-col"
+      >
+        <div className="flex-1 overflow-y-auto px-3.5 py-2.5 space-y-2.5">
           {fields.map((f, idx) => (
             <label key={f.key} className="block space-y-1">
-              <span className="font-semibold" style={{ color: theme.muted }}>{f.label}</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[11px]" style={{ color: theme.heading }}>{f.label}</span>
+                {f.multiline && (
+                  <span className="text-[9.5px] font-mono" style={{ color: theme.muted }}>
+                    Ctrl+↵ Insérer
+                  </span>
+                )}
+              </div>
               {f.multiline ? (
                 <textarea
                   autoFocus={idx === 0}
                   rows={3}
                   value={values[f.key] ?? ''}
+                  placeholder={f.default_value || `Tapez ${f.label.toLowerCase()}…`}
                   onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                  className="w-full px-2.5 py-1.5 rounded-lg border bg-transparent outline-none"
-                  style={{ borderColor: theme.border }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      void submitForm();
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border outline-none text-xs"
+                  style={{ borderColor: theme.accent, background: innerBg, color: theme.heading }}
                 />
               ) : (
                 <input
                   autoFocus={idx === 0}
                   type="text"
                   value={values[f.key] ?? ''}
+                  placeholder={f.default_value || `Tapez ${f.label.toLowerCase()}…`}
                   onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                  className="w-full px-2.5 py-1.5 rounded-lg border bg-transparent outline-none"
-                  style={{ borderColor: theme.border }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border outline-none text-xs focus:ring-1"
+                  style={{ borderColor: theme.accent, background: innerBg, color: theme.heading }}
                 />
               )}
             </label>
           ))}
+
+          {/* Live Formatted Preview */}
+          <div className="pt-0.5 space-y-1">
+            <div className="text-[10px] font-medium" style={{ color: theme.muted }}>
+              Aperçu formaté
+            </div>
+            <div
+              data-snippet-live-preview="1"
+              className="px-2.5 py-1.5 rounded-lg border font-mono text-[10.5px] whitespace-pre-wrap max-h-24 overflow-y-auto"
+              style={{ borderColor: theme.border, background: innerBg, color: theme.text }}
+            >
+              {livePreview}
+            </div>
+          </div>
         </div>
 
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg border cursor-pointer" style={{ borderColor: theme.border }}>
-            Annuler
-          </button>
-          <button type="submit" className="px-4 py-1.5 rounded-lg text-white font-semibold cursor-pointer" style={{ background: theme.accent }}>
-            Insérer
-          </button>
+        {/* Footer */}
+        <div
+          className="px-3.5 py-2 border-t flex items-center justify-between gap-2 shrink-0"
+          style={{ borderColor: theme.border, background: innerBg }}
+        >
+          <span className="text-[9.5px] font-mono" style={{ color: theme.muted }}>
+            Tab Suiv. · Entrée / Ctrl+↵ Insérer · Échap
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-2.5 py-1 rounded-lg border font-medium cursor-pointer hover:opacity-85"
+              style={{ borderColor: theme.border, color: theme.text }}
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-white font-semibold cursor-pointer disabled:opacity-50"
+              style={{ background: theme.accent }}
+            >
+              <Check className="w-3.5 h-3.5" />
+              Insérer
+            </button>
+          </div>
         </div>
       </form>
     </div>

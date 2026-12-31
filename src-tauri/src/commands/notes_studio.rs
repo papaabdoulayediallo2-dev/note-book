@@ -2,8 +2,9 @@
 
 use crate::notes_studio::{
     global_store, media_ocr::fetch_web_link_preview, BacklinkHit, CreateNoteInput,
-    NoteAttachment, NoteFolder, NoteRecord, NoteTemplate, NotesSearchQuery, NotesStudioConfig,
-    NotesWorkspaceSnapshot, PageMetaInput, SaveNoteInput, SyncedBlockRecord, TagMeta,
+    FolderPcFile, NoteAttachment, NoteFolder, NoteRecord, NoteTemplate, NotesSearchQuery,
+    NotesStudioConfig, NotesWorkspaceSnapshot, PageMetaInput, SaveNoteInput, SyncedBlockRecord,
+    TagMeta,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -259,6 +260,52 @@ pub async fn notes_export_wiki_book(
         global_store().export_wiki_book(
             tag_filter.as_deref(),
             &format,
+            &out,
+            mermaid_svgs.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_export_folder_booklet(
+    title: String,
+    markdown: String,
+    format: String,
+    output_path: Option<String>,
+    mermaid_svgs: Option<std::collections::HashMap<String, String>>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let fmt_lc = format.trim().to_ascii_lowercase();
+        let ext = match fmt_lc.as_str() {
+            "docx" => "docx",
+            "html" => "html",
+            _ => "pdf",
+        };
+        let out = if let Some(p) = output_path.filter(|s| !s.trim().is_empty()) {
+            PathBuf::from(p)
+        } else {
+            let safe_stem: String = title
+                .chars()
+                .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' })
+                .collect();
+            let fname = format!(
+                "{}_{}.{}",
+                safe_stem.trim().replace(' ', "_"),
+                chrono::Local::now().format("%Y-%m-%d"),
+                ext
+            );
+            rfd::FileDialog::new()
+                .set_title("Exporter le livret complet du dossier")
+                .set_file_name(fname)
+                .save_file()
+                .ok_or_else(|| "Export annulé".to_string())?
+        };
+        crate::notes_studio::export_import::export_folder_booklet_from_markdown(
+            &title,
+            &markdown,
+            &fmt_lc,
             &out,
             mermaid_svgs.as_ref(),
         )
@@ -695,7 +742,7 @@ pub async fn notes_open_vault_folder(
             PathBuf::from(p)
         } else {
             rfd::FileDialog::new()
-                .set_title("Ouvrir un dossier local de notes (.md façon Obsidian)")
+                .set_title("Ouvrir un dossier local de notes (.md)")
                 .pick_folder()
                 .ok_or_else(|| "Sélection de dossier annulée".to_string())?
         };
@@ -740,7 +787,7 @@ pub async fn notes_import_vault_bulk(
             PathBuf::from(p)
         } else if is_zip {
             rfd::FileDialog::new()
-                .set_title("Importer un coffre ZIP (Notion, Obsidian ou Note-Book)")
+                .set_title("Importer un coffre ZIP (.md / Note-Book)")
                 .add_filter("Archives ZIP", &["zip"])
                 .pick_file()
                 .ok_or_else(|| "Import ZIP annulé".to_string())?
@@ -882,6 +929,15 @@ pub fn notes_list_mounted_files() -> Vec<crate::notes_studio::docs_viewer::Mount
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn notes_search_external_docs(
+    query: String,
+) -> Result<Vec<crate::notes_studio::docs_viewer::ExternalDocSearchHit>, String> {
+    tokio::task::spawn_blocking(move || global_store().search_external_documents(&query))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn notes_mount_external_files(
     app: AppHandle,
     file_paths: Option<Vec<String>>,
@@ -909,6 +965,66 @@ pub fn notes_unmount_external_file(
     path: String,
 ) -> Result<Vec<crate::notes_studio::docs_viewer::MountedFileItem>, String> {
     let list = global_store().unmount_external_file(&path)?;
+    emit_notes_updated(&app);
+    Ok(list)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_add_pc_files_to_folder(
+    app: AppHandle,
+    folder_id: Option<String>,
+    file_paths: Option<Vec<String>>,
+) -> Result<Vec<FolderPcFile>, String> {
+    tokio::task::spawn_blocking(move || {
+        let chosen: Vec<PathBuf> = if let Some(paths) = file_paths.filter(|v| !v.is_empty()) {
+            paths.into_iter().map(PathBuf::from).collect()
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Ajouter des fichiers du PC dans ce dossier")
+                .pick_files()
+                .ok_or_else(|| "Sélection de fichier annulée".to_string())?
+        };
+        let list = global_store().add_pc_files_to_folder(folder_id, &chosen)?;
+        emit_notes_updated(&app);
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_add_pc_file_data_url_to_folder(
+    app: AppHandle,
+    folder_id: Option<String>,
+    filename: String,
+    data_url: String,
+) -> Result<Vec<FolderPcFile>, String> {
+    tokio::task::spawn_blocking(move || {
+        let list = global_store().add_pc_file_data_url_to_folder(folder_id, filename, data_url)?;
+        emit_notes_updated(&app);
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_move_pc_file_to_folder(
+    app: AppHandle,
+    file_id: String,
+    folder_id: Option<String>,
+) -> Result<Vec<FolderPcFile>, String> {
+    let list = global_store().move_pc_file_to_folder(file_id, folder_id)?;
+    emit_notes_updated(&app);
+    Ok(list)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_remove_pc_file_from_folder(
+    app: AppHandle,
+    file_id: String,
+) -> Result<Vec<FolderPcFile>, String> {
+    let list = global_store().remove_pc_file_from_folder(file_id)?;
     emit_notes_updated(&app);
     Ok(list)
 }
@@ -1211,4 +1327,16 @@ pub async fn notes_install_office_engine(
 #[tauri::command(rename_all = "snake_case")]
 pub fn notes_remove_office_engine() -> Result<crate::notes_studio::office_engine::OfficeEngineStatus, String> {
     crate::notes_studio::office_engine::remove_managed_office_engine()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_parse_spreadsheet_bytes(
+    filename: String,
+    base64_data: String,
+) -> Result<Vec<crate::notes_studio::docs_viewer::SheetData>, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::notes_studio::docs_viewer::parse_spreadsheet_bytes_base64(&filename, &base64_data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

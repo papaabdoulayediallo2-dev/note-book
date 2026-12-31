@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Archive,
+  BookOpen,
   CalendarDays,
   CheckSquare,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   FolderOpen,
   FolderPlus,
   Layers,
+  Network,
   Pencil,
   Pin,
   Plus,
@@ -22,9 +24,11 @@ import {
   Settings,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
+  FolderPcFile,
   MountedDirNode,
   MountedFileItem,
   MountedFolderTree,
@@ -41,6 +45,8 @@ interface NotesSidebarProps {
   notes: NoteRecord[];
   visibleNotes?: NoteRecord[];
   folders?: NoteFolder[];
+  folderFiles?: FolderPcFile[];
+  externalDragOverFolderId?: string | null;
   tagTree: TagTreeNode[];
   tagMetas: Record<string, TagMeta>;
   section: NotesSidebarSection;
@@ -56,8 +62,14 @@ interface NotesSidebarProps {
   onCreateFolder?: (name: string, parentId?: string | null) => Promise<NoteFolder | void>;
   onRenameFolder?: (id: string, name: string) => Promise<void>;
   onDeleteFolder?: (id: string) => Promise<void>;
+  onExportFolderBooklet?: (folder: NoteFolder, format: 'pdf' | 'docx') => void | Promise<void>;
   onMoveNotesToFolder?: (noteIds: string[], folderId: string | null) => Promise<void>;
   onCreateNoteInFolder?: (folderId: string | null) => Promise<void>;
+  onAddPcFilesToFolder?: (folderId: string | null) => Promise<void>;
+  onDropHtmlFilesToFolder?: (files: FileList, folderId: string | null) => Promise<void>;
+  onMovePcFileToFolder?: (fileId: string, folderId: string | null) => Promise<void>;
+  onRemovePcFile?: (fileId: string) => Promise<void>;
+  onRevealPcFile?: (path: string) => void;
   onSelectNote?: (note: NoteRecord) => void;
   onCreateSubpage?: (parentId: string) => void;
   onTogglePinNote?: (note: NoteRecord) => Promise<void>;
@@ -72,6 +84,7 @@ interface NotesSidebarProps {
   onCustomizeTag: (tagPath: string) => void;
   onOpenSettings: () => void;
   onOpenJournalToday: () => void;
+  onOpenLessons?: () => void;
   onEmptyTrash: () => void;
   mountedFolders?: MountedFolderTree[];
   mountedFiles?: MountedFileItem[];
@@ -103,6 +116,8 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   notes,
   visibleNotes,
   folders = [],
+  folderFiles = [],
+  externalDragOverFolderId = null,
   tagTree,
   tagMetas,
   section,
@@ -118,8 +133,14 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  onExportFolderBooklet,
   onMoveNotesToFolder,
   onCreateNoteInFolder,
+  onAddPcFilesToFolder,
+  onDropHtmlFilesToFolder,
+  onMovePcFileToFolder,
+  onRemovePcFile,
+  onRevealPcFile,
   onSelectNote,
   onCreateSubpage,
   onTogglePinNote,
@@ -134,6 +155,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onCustomizeTag,
   onOpenSettings,
   onOpenJournalToday,
+  onOpenLessons,
   onEmptyTrash,
   mountedFolders = [],
   mountedFiles = [],
@@ -203,6 +225,19 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
       directFolderCount.set(n.folder_id, (directFolderCount.get(n.folder_id) ?? 0) + 1);
     }
   }
+  const pcFilesInFolder = new Map<string, FolderPcFile[]>();
+  const rootPcFiles: FolderPcFile[] = [];
+  for (const pf of folderFiles) {
+    if (!pf.folder_id || !folderIdSet.has(pf.folder_id)) {
+      rootPcFiles.push(pf);
+      unfiledCount += 1;
+    } else {
+      const arr = pcFilesInFolder.get(pf.folder_id) ?? [];
+      arr.push(pf);
+      pcFilesInFolder.set(pf.folder_id, arr);
+      directFolderCount.set(pf.folder_id, (directFolderCount.get(pf.folder_id) ?? 0) + 1);
+    }
+  }
   const countFolderRecursive = (fid: string, seen = new Set<string>()): number => {
     if (seen.has(fid)) return 0;
     seen.add(fid);
@@ -216,6 +251,15 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   const handleDropNoteToFolder = async (e: React.DragEvent, targetFolderId: string | null) => {
     e.preventDefault();
     setDragTargetFolder(null);
+    const pcFileId = e.dataTransfer.getData('text/notebook-pc-file-id');
+    if (pcFileId && onMovePcFileToFolder) {
+      await onMovePcFileToFolder(pcFileId, targetFolderId);
+      return;
+    }
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && onDropHtmlFilesToFolder) {
+      await onDropHtmlFilesToFolder(e.dataTransfer.files, targetFolderId);
+      return;
+    }
     if (!onMoveNotesToFolder) return;
     const noteId = e.dataTransfer.getData('text/notebook-note-id') || e.dataTransfer.getData('text/plain');
     if (noteId) {
@@ -320,14 +364,16 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
     return list.map((f) => {
       const kids = foldersByParent.get(f.id) ?? [];
       const folderNotes = notesInFolder.get(f.id) ?? [];
+      const folderPc = pcFilesInFolder.get(f.id) ?? [];
       const isOpen = expanded[`fld_${f.id}`] ?? true;
       const isSelected = activeFolderId === f.id;
-      const isDragOver = dragTargetFolder === f.id;
+      const isDragOver = dragTargetFolder === f.id || externalDragOverFolderId === f.id;
       const cnt = countFolderRecursive(f.id);
 
       return (
         <div key={f.id}>
           <div
+            data-folder-drop-id={f.id}
             onDragOver={(e) => {
               e.preventDefault();
               setDragTargetFolder(f.id);
@@ -411,6 +457,22 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                     <Plus className="w-3 h-3" />
                   </button>
                 )}
+                {onAddPcFilesToFolder && (
+                  <button
+                    type="button"
+                    data-folder-upload-btn={f.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpanded((p) => ({ ...p, [`fld_${f.id}`]: true }));
+                      void onAddPcFilesToFolder(f.id);
+                    }}
+                    title="Ajouter des fichiers du PC dans ce dossier (PDF, Word, PPTX, Excel, Code...)"
+                    className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                    style={{ color: theme.accent }}
+                  >
+                    <Upload className="w-3 h-3" />
+                  </button>
+                )}
                 {onCreateFolder && (
                   <button
                     type="button"
@@ -485,7 +547,8 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             <div>
               {kids.length > 0 && renderFolderTree(f.id, depth + 1)}
               {folderNotes.map((n) => renderNoteItemRow(n, depth + 1))}
-              {kids.length === 0 && folderNotes.length === 0 && (
+              {folderPc.map((pf) => renderFolderPcFileRow(pf, 22 + depth * 12))}
+              {kids.length === 0 && folderNotes.length === 0 && folderPc.length === 0 && (
                 <div className="text-[10px] opacity-45 py-0.5" style={{ paddingLeft: `${22 + depth * 12}px` }}>
                   Dossier vide
                 </div>
@@ -513,6 +576,68 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
       default:
         return <FileText className="w-3.5 h-3.5 opacity-70 shrink-0" />;
     }
+  };
+
+  const renderFolderPcFileRow = (pf: FolderPcFile, paddingLeft: number): React.ReactNode => {
+    const isSelected = activeDocPath === pf.path;
+    return (
+      <div
+        key={pf.id}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/notebook-pc-file-id', pf.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu({ kind: 'pc_file', x: e.clientX, y: e.clientY, file: pf });
+        }}
+        className="group flex items-center gap-1 pr-1 py-1 rounded-lg text-xs cursor-pointer hover:bg-white/5"
+        style={{
+          paddingLeft: `${paddingLeft}px`,
+          background: isSelected ? theme.accentSoft : 'transparent',
+          color: isSelected ? theme.accent : theme.text,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => onOpenExternalDoc?.(pf, false)}
+          className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+          title={`${pf.name} (${pf.path}) — Cliquer pour ouvrir`}
+        >
+          {renderExternalFileIcon(pf.kind)}
+          <span className="truncate">{pf.name}</span>
+        </button>
+        {onOpenExternalDoc && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenExternalDoc(pf, true);
+            }}
+            title="Ouvrir à côté en Split"
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+            style={{ color: theme.accent }}
+          >
+            <Columns className="w-3 h-3" />
+          </button>
+        )}
+        {onRemovePcFile && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void onRemovePcFile(pf.id);
+            }}
+            title="Retirer du dossier"
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-rose-500/15 text-rose-400 cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+    );
   };
 
   const renderExternalFileRow = (f: MountedFileItem, paddingLeft: number, onRemove?: () => void): React.ReactNode => {
@@ -740,19 +865,53 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenJournalToday}
-          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85"
-          style={{
-            background: theme.cardBg,
-            borderColor: theme.border,
-            color: theme.accent,
-          }}
-        >
-          <CalendarDays className="w-3.5 h-3.5" />
-          Note Journal du jour
-        </button>
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={onOpenJournalToday}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85"
+            style={{
+              background: theme.cardBg,
+              borderColor: theme.border,
+              color: theme.accent,
+            }}
+          >
+            <CalendarDays className="w-3.5 h-3.5" />
+            Note Journal du jour
+          </button>
+          {onOpenLessons && (
+            <button
+              type="button"
+              data-sidebar-lessons-btn="1"
+              onClick={onOpenLessons}
+              className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85"
+              style={{
+                background: theme.accentSoft,
+                borderColor: `${theme.accent}44`,
+                color: theme.accent,
+              }}
+              title="Accéder aux 6 fiches complètes de Maths (Fonctions, ln/exp, Complexes, Suites, Équa. Diff., Primitives)"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Leçons Maths (6 PDF)
+            </button>
+          )}
+          <button
+            type="button"
+            data-sidebar-algo-btn="1"
+            onClick={() => window.dispatchEvent(new CustomEvent('notebook:open-algo-studio'))}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85"
+            style={{
+              background: theme.cardBg,
+              borderColor: theme.border,
+              color: theme.heading,
+            }}
+            title="Ouvrir le Labo Algorithmes complet (Graphes, Tris, Arbres, Structures, IA, Architecture)"
+          >
+            <Network className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+            Labo Algorithmes
+          </button>
+        </div>
 
         {/* Pinned Tags */}
         {pinnedTags.length > 0 && (
@@ -878,6 +1037,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             <div className="space-y-0.5">
               {renderFolderTree('__root__')}
               <div
+                data-folder-drop-id="__unfiled__"
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragTargetFolder('__unfiled__');
@@ -886,12 +1046,18 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                 onDrop={(e) => { void handleDropNoteToFolder(e, null); }}
               >
                 <div
-                  className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-xs cursor-pointer"
+                  className="group flex items-center gap-1 px-1.5 py-1 rounded-lg text-xs cursor-pointer"
                   style={{
                     background:
-                      dragTargetFolder === '__unfiled__' || activeFolderId === '__unfiled__'
+                      dragTargetFolder === '__unfiled__' ||
+                      externalDragOverFolderId === '__unfiled__' ||
+                      activeFolderId === '__unfiled__'
                         ? theme.accentSoft
                         : 'transparent',
+                    outline:
+                      dragTargetFolder === '__unfiled__' || externalDragOverFolderId === '__unfiled__'
+                        ? `1px dashed ${theme.accent}`
+                        : 'none',
                     color: activeFolderId === '__unfiled__' ? theme.accent : theme.muted,
                   }}
                 >
@@ -913,12 +1079,29 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                   >
                     <span className="text-xs">📂</span>
                     <span className="truncate flex-1">{folders.length > 0 ? 'Notes racine' : 'Toutes les notes'}</span>
-                    <span className="text-[10px] opacity-60">{rootNotesUnfiled.length}</span>
+                    <span className="text-[10px] opacity-60">{rootNotesUnfiled.length + rootPcFiles.length}</span>
                   </button>
+                  {onAddPcFilesToFolder && (
+                    <button
+                      type="button"
+                      data-folder-upload-btn="__unfiled__"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpanded((p) => ({ ...p, __unfiled__: true }));
+                        void onAddPcFilesToFolder(null);
+                      }}
+                      title="Ajouter des fichiers du PC dans Notes racine"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                      style={{ color: theme.accent }}
+                    >
+                      <Upload className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
                 {(expanded.__unfiled__ ?? true) && (
                   <div className="space-y-0.5">
                     {rootNotesUnfiled.map((n) => renderNoteItemRow(n, 1))}
+                    {rootPcFiles.map((pf) => renderFolderPcFileRow(pf, 22))}
                   </div>
                 )}
               </div>
@@ -1105,6 +1288,11 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           onSelectFolder?.(fid);
         }}
         onCreateNoteInFolder={onCreateNoteInFolder}
+        onAddPcFilesToFolder={onAddPcFilesToFolder}
+        onOpenPcFile={onOpenExternalDoc ? (file, split) => onOpenExternalDoc(file, Boolean(split)) : undefined}
+        onMovePcFileToFolder={onMovePcFileToFolder}
+        onRevealPcFile={onRevealPcFile}
+        onRemovePcFile={onRemovePcFile}
         onCreateSubfolder={(pid) => {
           setExpanded((p) => ({ ...p, [`fld_${pid}`]: true }));
           setCreatingFolderParentId(pid);
@@ -1115,6 +1303,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           setRenameFolderDraft(folder.name);
         }}
         onDeleteFolder={onDeleteFolder}
+        onExportFolderBooklet={onExportFolderBooklet}
         onOpenNote={onSelectNote}
         onCreateSubpage={onCreateSubpage}
         onTogglePinNote={onTogglePinNote}

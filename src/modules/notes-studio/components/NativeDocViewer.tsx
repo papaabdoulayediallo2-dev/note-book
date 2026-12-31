@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Columns,
   Download,
   ExternalLink,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  Highlighter,
+  Link2,
   Presentation,
   RefreshCw,
   Save,
   Search,
+  Send,
 } from 'lucide-react';
 import { init as initPptxPreview } from 'pptx-preview';
 import { renderAsync as renderDocxPreview } from 'docx-preview';
@@ -18,17 +23,21 @@ import { notesApi } from '../api';
 import type { ExternalDocContent, OfficeEngineStatus } from '../types';
 import { tokenizeCodeLine } from '../utils/markdownEngine';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { PdfAnnotatorCanvas } from './PdfAnnotatorCanvas';
 import { PptVisualSlideDeck } from './PptVisualSlideDeck';
 
 interface NativeDocViewerProps {
   path: string;
   name: string;
   theme: NotesThemePreset;
+  initialPage?: number | null;
   hasActiveNote?: boolean;
   isFocusedPane?: boolean;
   onFocusPane?: () => void;
   onOpenSideBySide?: () => void;
   onInsertMarkdownIntoNote?: (md: string) => void;
+  onSendCaptureToNote?: (name: string, dataUrl: string, captionMarkdown: string) => Promise<void>;
+  onSendCaptureToOcclusion?: (name: string, dataUrl: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -74,18 +83,51 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   path,
   name,
   theme,
-  hasActiveNote: _hasActiveNote = false,
+  initialPage = null,
+  hasActiveNote = false,
   isFocusedPane = false,
   onFocusPane,
   onOpenSideBySide,
-  onInsertMarkdownIntoNote: _onInsertMarkdownIntoNote,
+  onInsertMarkdownIntoNote,
+  onSendCaptureToNote,
+  onSendCaptureToOcclusion,
   onNotify,
 }) => {
   const [doc, setDoc] = useState<ExternalDocContent | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [pdfMode, setPdfMode] = useState<'embed' | 'text'>('embed');
+  const [pdfMode, setPdfMode] = useState<'embed' | 'annotate' | 'text'>('embed');
+  const [textHighlights, setTextHighlights] = useState<Array<{ id: string; page: number; quote: string }>>(() => {
+    try {
+      const raw = localStorage.getItem(`notebook_pdf_txthl_v1::${path}`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`notebook_pdf_txthl_v1::${path}`);
+      setTextHighlights(raw ? JSON.parse(raw) : []);
+    } catch {
+      setTextHighlights([]);
+    }
+  }, [path]);
+  const saveTextHighlight = (pageNum: number, quote: string) => {
+    const clean = quote.trim();
+    if (!clean) return;
+    setTextHighlights((prev) => {
+      const next = [...prev, { id: `thl_${Date.now().toString(36)}`, page: pageNum, quote: clean }];
+      try {
+        localStorage.setItem(`notebook_pdf_txthl_v1::${path}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+  const [currentPage, setCurrentPage] = useState<number>(initialPage && initialPage > 0 ? initialPage : 1);
   const [pptIncludeNotes, setPptIncludeNotes] = useState<boolean>(true);
   const [officePdfUrls, setOfficePdfUrls] = useState<{ slides: string | null; notes: string | null }>({
     slides: null,
@@ -334,6 +376,18 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
     void loadDoc();
   }, [path]);
 
+  useEffect(() => {
+    if (initialPage && initialPage > 0) {
+      setCurrentPage(initialPage);
+      if (doc?.kind === 'excel' && doc.sheets && initialPage <= doc.sheets.length) {
+        setSheetIdx(initialPage - 1);
+      }
+      if (doc?.kind === 'pdf' && pdfMode === 'text') {
+        document.getElementById(`ext-pdf-page-${initialPage}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [initialPage, path, doc?.kind, pdfMode]);
+
   // Built-in OOXML renderer fallback while official Office PDF generates or when Office is absent
   useEffect(() => {
     const host = pptxPreviewHostRef.current;
@@ -496,6 +550,18 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setPdfMode('annotate')}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap"
+                style={{
+                  background: pdfMode === 'annotate' ? theme.accentSoft : 'transparent',
+                  color: pdfMode === 'annotate' ? theme.accent : theme.muted,
+                }}
+                title="Surligner ou encadrer une figure/formule et l'envoyer dans la note"
+              >
+                <Highlighter className="w-3 h-3" /> Annoter / Capturer
+              </button>
+              <button
+                type="button"
                 onClick={() => setPdfMode('text')}
                 className="px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap"
                 style={{
@@ -529,6 +595,68 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                 Éditer
               </button>
             )
+          )}
+
+          {doc && ['pdf', 'ppt', 'word', 'excel'].includes(doc.kind) && (
+            <div
+              data-doc-cite-controls="1"
+              className="inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] shrink-0"
+              style={{ borderColor: theme.border, background: theme.appBg }}
+            >
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                title="Page / slide précédente"
+                className="p-0.5 hover:opacity-80 cursor-pointer"
+              >
+                <ChevronLeft className="w-3 h-3" />
+              </button>
+              <span className="font-mono">
+                {doc.kind === 'ppt' ? 'Slide' : doc.kind === 'excel' ? 'Feuille' : 'p.'}
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={doc.kind === 'excel' ? sheetIdx + 1 : currentPage}
+                onChange={(e) => {
+                  const val = Math.max(1, parseInt(e.target.value || '1', 10) || 1);
+                  setCurrentPage(val);
+                  if (doc.kind === 'excel' && doc.sheets && val <= doc.sheets.length) {
+                    setSheetIdx(val - 1);
+                  }
+                }}
+                className="w-10 text-center bg-transparent outline-none font-mono"
+                title="Numéro de page / diapositive"
+              />
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => p + 1)}
+                title="Page / slide suivante"
+                className="p-0.5 hover:opacity-80 cursor-pointer"
+              >
+                <ChevronRight className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                data-cite-doc-page-btn="1"
+                onClick={() => {
+                  const pg = doc.kind === 'excel' ? sheetIdx + 1 : currentPage;
+                  const refWiki = `[[${name}#page=${pg}]]`;
+                  if (onInsertMarkdownIntoNote && hasActiveNote) {
+                    onInsertMarkdownIntoNote(` ${refWiki} `);
+                    onNotify(`Lien ajouté dans la note : ${refWiki}`);
+                  } else {
+                    void notesApi.copyText(refWiki).catch(() => {});
+                    onNotify(`Lien copié : ${refWiki}`);
+                  }
+                }}
+                title="Insérer un lien cliquable vers cette page dans la note active"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold cursor-pointer hover:opacity-90"
+                style={{ background: theme.accentSoft, color: theme.accent }}
+              >
+                <Link2 className="w-3 h-3" /> Citer cette page
+              </button>
+            </div>
           )}
 
           {onOpenSideBySide && (
@@ -602,44 +730,124 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
             )}
           </div>
         ) : doc?.kind === 'pdf' ? (
-          pdfMode === 'embed' && pdfBlobUrl ? (
+          pdfMode === 'annotate' && doc.data_url ? (
+            <PdfAnnotatorCanvas
+              docKey={path}
+              docName={name}
+              pdfDataUrl={doc.data_url}
+              currentPage={currentPage}
+              onChangePage={setCurrentPage}
+              hasActiveNote={hasActiveNote}
+              onSendCaptureToNote={onSendCaptureToNote}
+              onSendCaptureToOcclusion={onSendCaptureToOcclusion}
+              onInsertMarkdownIntoNote={onInsertMarkdownIntoNote}
+              onNotify={onNotify}
+              theme={theme}
+            />
+          ) : pdfMode === 'embed' && pdfBlobUrl ? (
             <iframe
-              src={`${pdfBlobUrl}#view=FitH&navpanes=0`}
+              key={`${pdfBlobUrl}-${currentPage}`}
+              src={`${pdfBlobUrl}#page=${currentPage}&view=FitH&navpanes=0`}
               title={doc.name}
               className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
             />
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border max-w-sm" style={{ borderColor: theme.border, background: theme.cardBg }}>
-                <Search className="w-3.5 h-3.5 opacity-60" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Filtrer les pages PDF..."
-                  className="bg-transparent outline-none text-xs w-full"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border flex-1 max-w-sm" style={{ borderColor: theme.border, background: theme.cardBg }}>
+                  <Search className="w-3.5 h-3.5 opacity-60" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Filtrer les pages PDF..."
+                    className="bg-transparent outline-none text-xs w-full"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sel = window.getSelection()?.toString().trim() ?? '';
+                      if (!sel) {
+                        onNotify('Sélectionnez d’abord un passage de texte dans la page.');
+                        return;
+                      }
+                      saveTextHighlight(currentPage, sel);
+                      onNotify(`Passage surligné (page ${currentPage}) ✓`);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer"
+                    style={{ borderColor: '#eab308', color: '#eab308', background: 'rgba(234,179,8,0.12)' }}
+                  >
+                    <Highlighter className="w-3 h-3" /> Surligner sélection
+                  </button>
+                  {hasActiveNote && onInsertMarkdownIntoNote && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sel = window.getSelection()?.toString().trim() ?? '';
+                        if (!sel) {
+                          onNotify('Sélectionnez d’abord un extrait de texte à envoyer.');
+                          return;
+                        }
+                        saveTextHighlight(currentPage, sel);
+                        const quoted = sel.split(/\r?\n/).map((l) => `> ${l}`).join('\n');
+                        onInsertMarkdownIntoNote(`\n${quoted}\n> — [[${name}#page=${currentPage}]]\n`);
+                        onNotify('Passage surligné et cité dans la note ✓');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-white font-semibold cursor-pointer"
+                      style={{ background: theme.accent }}
+                    >
+                      <Send className="w-3 h-3" /> Envoyer sélection → Note
+                    </button>
+                  )}
+                </div>
               </div>
               {(doc.pdf_pages ?? [])
                 .filter(([, t]) => !searchTerm.trim() || t.toLowerCase().includes(searchTerm.toLowerCase()))
-                .map(([pageNum, text]) => (
-                  <div key={pageNum} className="p-4 rounded-xl border space-y-1.5" style={{ background: theme.cardBg, borderColor: theme.border }}>
-                    <div className="text-[11px] font-bold" style={{ color: theme.accent }}>
-                      Page {pageNum}
+                .map(([pageNum, text]) => {
+                  const pageHls = textHighlights.filter((h) => h.page === pageNum);
+                  return (
+                    <div
+                      key={pageNum}
+                      id={`ext-pdf-page-${pageNum}`}
+                      onMouseDown={() => setCurrentPage(pageNum)}
+                      className="p-4 rounded-xl border space-y-2"
+                      style={{ background: theme.cardBg, borderColor: currentPage === pageNum ? theme.accent : theme.border }}
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-bold" style={{ color: theme.accent }}>
+                        <span>Page {pageNum}</span>
+                        {pageHls.length > 0 && (
+                          <span className="text-[10px] text-amber-400">{pageHls.length} surlignage(s)</span>
+                        )}
+                      </div>
+                      {pageHls.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {pageHls.map((h) => (
+                            <span
+                              key={h.id}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-slate-900 font-medium"
+                              style={{ background: '#fde047' }}
+                            >
+                              « {h.quote.slice(0, 80)}{h.quote.length > 80 ? '…' : ''} »
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed opacity-90 select-text">
+                        {text || '(Page sans texte extractible — passez en mode Annoter / Capturer ou Aperçu PDF)'}
+                      </pre>
                     </div>
-                    <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed opacity-90">
-                      {text || '(Page sans texte extractible — passez en mode Aperçu PDF)'}
-                    </pre>
-                  </div>
-                ))}
+                  );
+                })}
             </div>
           )
         ) : doc?.kind === 'ppt' && doc.pptx_slides ? (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {officePdfUrl ? (
               <iframe
-                key={officePdfUrl}
-                src={`${officePdfUrl}#view=FitH&navpanes=0`}
+                key={`${officePdfUrl}-${currentPage}`}
+                src={`${officePdfUrl}#page=${currentPage}&view=FitH&navpanes=0`}
                 title={`${doc.name} (Rendu officiel PowerPoint)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
               />
@@ -677,6 +885,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
                   slides={doc.pptx_slides}
                   includeNotes={pptIncludeNotes}
                   theme={theme}
+                  jumpSlide={currentPage}
                   notice={
                     !renderingOfficePdf && officePdfError
                       ? `Mode visuel autonome intégré (sans PowerPoint/LibreOffice)`
@@ -690,8 +899,8 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {officePdfUrl ? (
               <iframe
-                key={officePdfUrl}
-                src={`${officePdfUrl}#view=FitH&navpanes=0`}
+                key={`${officePdfUrl}-${currentPage}`}
+                src={`${officePdfUrl}#page=${currentPage}&view=FitH&navpanes=0`}
                 title={`${doc.name} (Rendu officiel Word)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
               />

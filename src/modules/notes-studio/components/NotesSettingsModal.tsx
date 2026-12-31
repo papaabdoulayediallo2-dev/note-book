@@ -288,7 +288,70 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
                 onChange={(e) => setDraft((d) => ({ ...d, bear_smart_hide: e.target.checked }))}
                 className="accent-rose-500"
               />
-              <span>Masquage intelligent Bear dans l’éditeur (ligne active seule en brut)</span>
+              <span>Masquage intelligent dans l’éditeur (ligne active seule en brut)</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={draft.show_line_numbers ?? true}
+                onChange={(e) => setDraft((d) => ({ ...d, show_line_numbers: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Afficher les numéros de ligne dans l’éditeur</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={draft.word_autocomplete ?? true}
+                onChange={(e) => setDraft((d) => ({ ...d, word_autocomplete: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Suggestions des mots déjà écrits &amp; raccourcis (Ctrl+Espace)</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={draft.auto_pairs_enabled ?? true}
+                onChange={(e) => setDraft((d) => ({ ...d, auto_pairs_enabled: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Fermeture automatique (), [], {"{}"}, &quot;&quot;</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={Boolean(draft.highlight_active_line)}
+                onChange={(e) => setDraft((d) => ({ ...d, highlight_active_line: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Surligner la ligne active dans l’éditeur</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={Boolean(draft.show_column_guide)}
+                onChange={(e) => setDraft((d) => ({ ...d, show_column_guide: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Afficher le guide visuel colonne 80</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={Boolean(draft.typewriter_mode)}
+                onChange={(e) => setDraft((d) => ({ ...d, typewriter_mode: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Mode focus actif (ligne centrée)</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer" style={{ borderColor: theme.border }}>
+              <input
+                type="checkbox"
+                checked={draft.split_scroll_sync ?? true}
+                onChange={(e) => setDraft((d) => ({ ...d, split_scroll_sync: e.target.checked }))}
+                className="accent-rose-500"
+              />
+              <span>Défilement synchronisé (Scroll Sync) en mode Split</span>
             </label>
             <label className="space-y-1">
               <span style={{ color: theme.muted }}>Tri de la liste des notes</span>
@@ -340,7 +403,7 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
                 <div className="font-semibold" style={{ color: theme.heading }}>
                   {externalMdMode ? 'Dossier .md actif · Coffre & Sync' : 'Coffre .md & Sync (Git / WebDAV / Gist)'}
                 </div>
-                <div className="text-[11px] opacity-70">Ouvrir un vrai dossier .md, importer Obsidian/Notion ou synchroniser</div>
+                <div className="text-[11px] opacity-70">Ouvrir un vrai dossier .md local, importer un coffre ZIP ou synchroniser</div>
               </div>
               <button
                 type="button"

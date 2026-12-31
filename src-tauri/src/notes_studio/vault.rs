@@ -1,16 +1,52 @@
-//! Coffre dossier local (.md façon Obsidian) & Import massif de coffres (Dossier / ZIP Notion / ZIP Obsidian).
+//! Coffre dossier local (.md) & Import massif de coffres (Dossier / ZIP).
 
 use super::{
     CreateNoteInput, NoteAttachmentKind, NoteFolder, NoteRecord, NotesStoreData,
     NotesStudioStore, compute_note_stats, infer_title_from_content, normalize_tag, now_iso,
 };
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::UNIX_EPOCH;
 use uuid::Uuid;
 use zip::ZipArchive;
+
+static DISK_STATE_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u128, String)>>> = OnceLock::new();
+
+fn disk_cache() -> &'static Mutex<HashMap<PathBuf, (u128, String)>> {
+    DISK_STATE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn file_mtime_ms(path: &Path) -> Option<u128> {
+    fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+}
+
+pub fn is_external_disk_conflict(
+    known_mtime_ms: Option<u128>,
+    current_mtime_ms: Option<u128>,
+    disk_content: &str,
+    last_written_content: Option<&str>,
+    next_content: &str,
+) -> bool {
+    if disk_content == next_content {
+        return false;
+    }
+    let (Some(known), Some(cur)) = (known_mtime_ms, current_mtime_ms) else {
+        return false;
+    };
+    if cur <= known + 500 {
+        return false;
+    }
+    !matches!(last_written_content, Some(lw) if lw == disk_content)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VaultRegistry {
@@ -272,11 +308,37 @@ pub fn sync_external_vault_to_disk_locked(vault_dir: &Path, guard: &NotesStoreDa
             let _ = fs::create_dir_all(parent);
         }
 
-        let same = fs::read_to_string(&target)
-            .ok()
+        let existing_on_disk = fs::read_to_string(&target).ok();
+        let same = existing_on_disk
+            .as_deref()
             .is_some_and(|existing| existing == note.content);
         if !same {
-            let _ = fs::write(&target, &note.content);
+            if let Some(ref existing) = existing_on_disk {
+                let cur_mtime = file_mtime_ms(&target);
+                let cached = disk_cache().lock().get(&target).cloned();
+                let is_conflict = is_external_disk_conflict(
+                    cached.as_ref().map(|c| c.0),
+                    cur_mtime,
+                    existing,
+                    cached.as_ref().map(|c| c.1.as_str()),
+                    &note.content,
+                );
+                if is_conflict {
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let conflict_name = format!("{base_stem} (conflit-externe-{ts}).md");
+                    let conflict_path = target
+                        .parent()
+                        .unwrap_or(vault_dir)
+                        .join(conflict_name);
+                    let _ = fs::write(&conflict_path, existing);
+                }
+            }
+            if fs::write(&target, &note.content).is_ok() {
+                let new_mtime = file_mtime_ms(&target).unwrap_or(0);
+                disk_cache().lock().insert(target.clone(), (new_mtime, note.content.clone()));
+            }
+        } else if let Some(cur_mtime) = file_mtime_ms(&target) {
+            disk_cache().lock().insert(target.clone(), (cur_mtime, note.content.clone()));
         }
     }
 
@@ -450,6 +512,9 @@ impl NotesStudioStore {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
             };
+            if let Some(mt) = file_mtime_ms(&path) {
+                disk_cache().lock().insert(path.clone(), (mt, raw.clone()));
+            }
             let rel_str = path
                 .strip_prefix(&vault_dir)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -978,3 +1043,49 @@ impl NotesStudioStore {
 
 #[allow(dead_code)]
 fn _unused_marker(_: CreateNoteInput) {}
+
+#[cfg(test)]
+mod tests {
+    use super::{file_mtime_ms, is_external_disk_conflict};
+
+    #[test]
+    fn external_disk_conflict_detects_newer_external_edits() {
+        assert!(!is_external_disk_conflict(
+            Some(1000),
+            Some(2000),
+            "same",
+            Some("same"),
+            "same"
+        ));
+        assert!(!is_external_disk_conflict(
+            Some(1000),
+            Some(1200),
+            "old",
+            Some("old"),
+            "new"
+        ));
+        assert!(is_external_disk_conflict(
+            Some(1000),
+            Some(3000),
+            "edited outside",
+            Some("initial"),
+            "edited inside"
+        ));
+        assert!(!is_external_disk_conflict(
+            Some(1000),
+            Some(3000),
+            "initial",
+            Some("initial"),
+            "edited inside"
+        ));
+    }
+
+    #[test]
+    fn file_mtime_ms_reads_existing_file_timestamp() {
+        let p = std::env::temp_dir().join("notebook_vault_mtime_test.txt");
+        std::fs::write(&p, "hello").expect("write tmp");
+        let mt = file_mtime_ms(&p);
+        assert!(mt.is_some() && mt.unwrap() > 0);
+        let _ = std::fs::remove_file(&p);
+    }
+}

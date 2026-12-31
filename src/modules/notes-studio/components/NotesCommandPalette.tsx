@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Command, FileText, Search, Sparkles, X } from 'lucide-react';
-import type { NoteRecord } from '../types';
+import { Command, FileSpreadsheet, FileText, Search, Sparkles, X } from 'lucide-react';
+import { notesApi } from '../api';
+import type { ExternalDocSearchHit, NoteRecord } from '../types';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
 export interface NotesQuickCommand {
@@ -16,6 +17,7 @@ interface NotesCommandPaletteProps {
   commands: NotesQuickCommand[];
   theme: NotesThemePreset;
   onSelectNote: (note: NoteRecord) => void;
+  onSelectExternalDoc?: (hit: ExternalDocSearchHit) => void;
   onClose: () => void;
 }
 
@@ -24,10 +26,35 @@ export const NotesCommandPalette: React.FC<NotesCommandPaletteProps> = ({
   commands,
   theme,
   onSelectNote,
+  onSelectExternalDoc,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
+  const [docHits, setDocHits] = useState<ExternalDocSearchHit[]>([]);
+
+  useEffect(() => {
+    const raw = query.trim();
+    if (!onSelectExternalDoc || raw.startsWith('>') || raw.length < 2) {
+      setDocHits([]);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      notesApi
+        .searchExternalDocs(raw)
+        .then((res) => {
+          if (!cancelled) setDocHits(res);
+        })
+        .catch(() => {
+          if (!cancelled) setDocHits([]);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [query, onSelectExternalDoc]);
 
   const items = useMemo(() => {
     const raw = query.trim();
@@ -59,7 +86,7 @@ export const NotesCommandPalette: React.FC<NotesCommandPaletteProps> = ({
               n.tags.some((t) => t.toLowerCase().includes(q)) ||
               (!n.is_locked && n.content.toLowerCase().includes(q)),
           )
-          .slice(0, 24)
+          .slice(0, 20)
           .map((n) => ({
             kind: 'note' as const,
             id: `note:${n.id}`,
@@ -72,8 +99,25 @@ export const NotesCommandPalette: React.FC<NotesCommandPaletteProps> = ({
             },
           }));
 
-    return onlyCommands || !q ? [...matchedCmds, ...matchedNotes] : [...matchedNotes, ...matchedCmds];
-  }, [query, commands, notes, onSelectNote, onClose]);
+    const matchedDocs =
+      onlyCommands || !onSelectExternalDoc
+        ? []
+        : docHits.map((hit, idx) => ({
+            kind: 'doc' as const,
+            id: `doc:${hit.path}:${hit.page_or_section}:${idx}`,
+            title: hit.name,
+            subtitle: hit.snippet,
+            shortcut: `${hit.ext.toUpperCase()} · p.${hit.page_or_section}`,
+            action: () => {
+              onSelectExternalDoc(hit);
+              onClose();
+            },
+          }));
+
+    return onlyCommands || !q
+      ? [...matchedCmds, ...matchedNotes]
+      : [...matchedNotes, ...matchedDocs, ...matchedCmds];
+  }, [query, commands, notes, docHits, onSelectNote, onSelectExternalDoc, onClose]);
 
   useEffect(() => {
     setActiveIdx(0);
@@ -136,6 +180,8 @@ export const NotesCommandPalette: React.FC<NotesCommandPaletteProps> = ({
                 <div className="flex items-center gap-2.5 min-w-0">
                   {item.kind === 'command' ? (
                     <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+                  ) : item.kind === 'doc' ? (
+                    <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" style={{ color: '#f59e0b' }} />
                   ) : (
                     <FileText className="w-3.5 h-3.5 shrink-0 opacity-75" />
                   )}

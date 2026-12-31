@@ -129,8 +129,8 @@ const ICON_GROUPS: Array<[string, Array<[string, string, string]>]> = [
       ['watch', 'Montre', '⌚'], ['glasses', 'Lecture', '👓'], ['flashlight', 'Focus', '🔦'],
       ['candle', 'Soirée', '🕯️'], ['battery-full', 'Plein', '🔋'], ['radar', 'Veille', '📡'],
       ['radioactive', 'Risque', '☢️'], ['recycle', 'Recyclage', '♻️'], ['check-box', 'Case', '☑️'],
-      ['cross', 'Annulé', '❌'], ['hash', 'Tag Bear', '#'], ['at', 'Filtre @', '@'],
-      ['star-gold', 'Étoile', '🌟'], ['sparkles-alt', 'Nouveau', '🆕'], ['bear', 'Ours Bear', '🐻'],
+      ['cross', 'Annulé', '❌'], ['hash', 'Tag', '#'], ['at', 'Filtre @', '@'],
+      ['star-gold', 'Étoile', '🌟'], ['sparkles-alt', 'Nouveau', '🆕'], ['bear', 'Ours', '🐻'],
       ['owl', 'Sagesse', '🦉'], ['fox', 'Astuce', '🦊'], ['wolf', 'Focus', '🐺'],
     ],
   ],
@@ -182,7 +182,7 @@ export interface NotesThemePreset {
 export const NOTES_THEME_PRESETS: NotesThemePreset[] = [
   {
     id: 'bear_dark',
-    label: 'Bear Graphite (Sombre)',
+    label: 'Graphite Éditorial (Sombre)',
     isDark: true,
     appBg: '#16171b',
     sidebarBg: '#1b1d22',
@@ -201,7 +201,7 @@ export const NOTES_THEME_PRESETS: NotesThemePreset[] = [
   },
   {
     id: 'paper_light',
-    label: 'Papier Bear (Clair)',
+    label: 'Papier Éditorial (Clair)',
     isDark: false,
     appBg: '#f8f9fb',
     sidebarBg: '#f1f3f6',
@@ -296,7 +296,7 @@ export const CODE_FONT_OPTIONS = [
 ];
 
 export const APP_ICON_OPTIONS = [
-  { id: 'feather', label: 'Plume Bear', glyph: '🪶' },
+  { id: 'feather', label: 'Plume', glyph: '🪶' },
   { id: 'bear', label: 'Ours', glyph: '🐻' },
   { id: 'books', label: 'Wiki', glyph: '📚' },
   { id: 'sparkles', label: 'Studio', glyph: '✨' },

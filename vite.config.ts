@@ -17,15 +17,42 @@ export default defineConfig(() => ({
     },
   },
   clearScreen: false,
+  optimizeDeps: {
+    include: [
+      "pptx-preview",
+      "docx-preview",
+      "jszip",
+      "mermaid",
+      "nerdamer",
+      "pdfjs-dist",
+      "lucide-react",
+      "katex",
+    ],
+  },
+  build: {
+    chunkSizeWarningLimit: 900,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-cas', test: /node_modules[\\/]nerdamer/ },
+            { name: 'vendor-mermaid', test: /node_modules[\\/](?:mermaid|d3|cytoscape|elkjs|dagre|katex)/ },
+            { name: 'vendor-office', test: /node_modules[\\/](?:pptx-preview|docx-preview|jszip)/ },
+            { name: 'vendor-pdf', test: /node_modules[\\/]pdfjs-dist/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
-    port: 1420,
+    port: 1428,
     strictPort: false,
     host: host || false,
     hmr: host
       ? {
           protocol: "ws",
           host,
-          port: 1421,
+          port: 1429,
         }
       : undefined,
   },

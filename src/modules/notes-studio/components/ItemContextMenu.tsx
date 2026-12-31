@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
   ChevronRight,
+  Columns,
   CopyPlus,
   Download,
   ExternalLink,
@@ -17,13 +18,15 @@ import {
   PinOff,
   RotateCcw,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import type { NoteFolder, NoteRecord } from '../types';
+import type { FolderPcFile, NoteFolder, NoteRecord } from '../types';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
 export type SidebarListContextTarget =
   | { kind: 'folder'; x: number; y: number; folder: NoteFolder }
-  | { kind: 'note'; x: number; y: number; note: NoteRecord };
+  | { kind: 'note'; x: number; y: number; note: NoteRecord }
+  | { kind: 'pc_file'; x: number; y: number; file: FolderPcFile };
 
 interface ItemContextMenuProps {
   target: SidebarListContextTarget | null;
@@ -33,9 +36,16 @@ interface ItemContextMenuProps {
   // Folder callbacks
   onOpenFolder?: (folderId: string) => void;
   onCreateNoteInFolder?: (folderId: string | null) => void | Promise<void>;
+  onAddPcFilesToFolder?: (folderId: string | null) => void | Promise<void>;
   onCreateSubfolder?: (parentId: string) => void;
   onRenameFolder?: (folder: NoteFolder) => void;
   onDeleteFolder?: (folderId: string) => void | Promise<void>;
+  onExportFolderBooklet?: (folder: NoteFolder, format: 'pdf' | 'docx') => void | Promise<void>;
+  // PC file callbacks
+  onOpenPcFile?: (file: FolderPcFile, openInSplit?: boolean) => void;
+  onMovePcFileToFolder?: (fileId: string, folderId: string | null) => void | Promise<void>;
+  onRevealPcFile?: (path: string) => void;
+  onRemovePcFile?: (fileId: string) => void | Promise<void>;
   // Note callbacks
   onOpenNote?: (note: NoteRecord) => void;
   onCreateSubpage?: (parentNoteId: string) => void;
@@ -57,9 +67,15 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
   onClose,
   onOpenFolder,
   onCreateNoteInFolder,
+  onAddPcFilesToFolder,
   onCreateSubfolder,
   onRenameFolder,
   onDeleteFolder,
+  onExportFolderBooklet,
+  onOpenPcFile,
+  onMovePcFileToFolder,
+  onRevealPcFile,
+  onRemovePcFile,
   onOpenNote,
   onCreateSubpage,
   onTogglePinNote,
@@ -74,9 +90,11 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
 
   useEffect(() => {
     setShowFolderPicker(false);
+    setCoords(null);
   }, [target]);
 
   useEffect(() => {
@@ -104,12 +122,33 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
     [folders],
   );
 
+  useLayoutEffect(() => {
+    if (!target || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const pad = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let nextLeft = target.x;
+    if (nextLeft + rect.width + pad > vw) {
+      nextLeft = Math.max(pad, Math.min(target.x - rect.width, vw - rect.width - pad));
+    }
+    nextLeft = Math.max(pad, Math.min(nextLeft, vw - rect.width - pad));
+
+    let nextTop = target.y;
+    if (nextTop + rect.height + pad > vh) {
+      const flipped = target.y - rect.height;
+      nextTop = flipped >= pad ? flipped : Math.max(pad, vh - rect.height - pad);
+    }
+    nextTop = Math.max(pad, Math.min(nextTop, vh - rect.height - pad));
+    setCoords({ left: Math.round(nextLeft), top: Math.round(nextTop) });
+  }, [target, showFolderPicker, sortedFolders.length]);
+
   if (!target) return null;
 
   const menuW = 246;
-  const estH = target.kind === 'folder' ? 210 : showFolderPicker ? 390 : 340;
-  const left = Math.max(8, Math.min(target.x, window.innerWidth - menuW - 8));
-  const top = Math.max(8, Math.min(target.y, window.innerHeight - estH - 8));
+  const estH = target.kind === 'folder' ? 230 : showFolderPicker ? 460 : 380;
+  const left = coords?.left ?? Math.max(8, Math.min(target.x, window.innerWidth - menuW - 8));
+  const top = coords?.top ?? Math.max(8, Math.min(target.y, window.innerHeight - estH - 8));
 
   const itemCls =
     'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-left transition-colors cursor-pointer hover:bg-white/10';
@@ -126,6 +165,8 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
       style={{
         left,
         top,
+        maxHeight: 'calc(100vh - 16px)',
+        overflowY: 'auto',
         background: theme.cardBg,
         borderColor: theme.border,
         color: theme.text,
@@ -165,6 +206,20 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
               <span>Nouvelle note ici</span>
             </button>
           )}
+          {onAddPcFilesToFolder && (
+            <button
+              type="button"
+              data-add-pc-files-folder="1"
+              onClick={() => {
+                void onAddPcFilesToFolder(target.folder.id);
+                onClose();
+              }}
+              className={itemCls}
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+              <span>Ajouter des fichiers du PC...</span>
+            </button>
+          )}
           {onCreateSubfolder && (
             <button
               type="button"
@@ -191,6 +246,35 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
               <span>Renommer le dossier</span>
             </button>
           )}
+          {onExportFolderBooklet && (
+            <>
+              <div className="my-1 border-t" style={{ borderColor: theme.border }} />
+              <button
+                type="button"
+                data-export-folder-booklet="pdf"
+                onClick={() => {
+                  void onExportFolderBooklet(target.folder, 'pdf');
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span>Exporter livret PDF (avec TdM)</span>
+              </button>
+              <button
+                type="button"
+                data-export-folder-booklet="docx"
+                onClick={() => {
+                  void onExportFolderBooklet(target.folder, 'docx');
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span>Exporter livret Word (.docx)</span>
+              </button>
+            </>
+          )}
           {onDeleteFolder && (
             <>
               <div className="my-1 border-t" style={{ borderColor: theme.border }} />
@@ -204,6 +288,115 @@ export const ItemContextMenu: React.FC<ItemContextMenuProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 <span>Supprimer le dossier</span>
+              </button>
+            </>
+          )}
+        </>
+      ) : target.kind === 'pc_file' ? (
+        <>
+          <div
+            className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider truncate opacity-60"
+            style={{ color: theme.heading }}
+          >
+            📎 {target.file.name}
+          </div>
+          {onOpenPcFile && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenPcFile(target.file, false);
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span>Ouvrir le fichier</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenPcFile(target.file, true);
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <Columns className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span>Ouvrir à côté en Split</span>
+              </button>
+            </>
+          )}
+          {onMovePcFileToFolder && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowFolderPicker((v) => !v)}
+                className={itemCls}
+              >
+                <FolderInput className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span className="flex-1">Déplacer vers un dossier...</span>
+                <ChevronRight className={`w-3 h-3 transition-transform ${showFolderPicker ? 'rotate-90' : ''}`} />
+              </button>
+              {showFolderPicker && (
+                <div className="pl-3 pr-1 py-1 space-y-0.5 max-h-40 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onMovePcFileToFolder(target.file.id, null);
+                      onClose();
+                    }}
+                    className={itemCls}
+                  >
+                    <span className="text-xs">📂</span>
+                    <span className="truncate">Notes racine (hors dossier)</span>
+                  </button>
+                  {sortedFolders.map((fld) => (
+                    <button
+                      key={fld.id}
+                      type="button"
+                      onClick={() => {
+                        void onMovePcFileToFolder(target.file.id, fld.id);
+                        onClose();
+                      }}
+                      className={itemCls}
+                      style={{
+                        color: target.file.folder_id === fld.id ? theme.accent : theme.text,
+                      }}
+                    >
+                      <span className="text-xs">{fld.icon || '📁'}</span>
+                      <span className="truncate">{fld.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {onRevealPcFile && !target.file.path.startsWith('web-file://') && (
+            <button
+              type="button"
+              onClick={() => {
+                onRevealPcFile(target.file.path);
+                onClose();
+              }}
+              className={itemCls}
+            >
+              <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              <span>Révéler dans l&apos;Explorateur</span>
+            </button>
+          )}
+          {onRemovePcFile && (
+            <>
+              <div className="my-1 border-t" style={{ borderColor: theme.border }} />
+              <button
+                type="button"
+                onClick={() => {
+                  void onRemovePcFile(target.file.id);
+                  onClose();
+                }}
+                className={`${itemCls} text-rose-400 hover:bg-rose-500/15`}
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Retirer du dossier</span>
               </button>
             </>
           )}

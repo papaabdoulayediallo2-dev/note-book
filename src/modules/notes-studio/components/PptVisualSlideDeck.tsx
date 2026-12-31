@@ -7,6 +7,7 @@ interface PptVisualSlideDeckProps {
   includeNotes: boolean;
   theme: NotesThemePreset;
   notice?: string | null;
+  jumpSlide?: number | null;
 }
 
 function isDarkColorCss(bgCss?: string | null): boolean {
@@ -25,9 +26,16 @@ export const PptVisualSlideDeck: React.FC<PptVisualSlideDeckProps> = ({
   includeNotes,
   theme,
   notice,
+  jumpSlide,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [deckWidthPx, setDeckWidthPx] = useState<number>(780);
+
+  useEffect(() => {
+    if (!jumpSlide || jumpSlide < 1 || !containerRef.current) return;
+    const target = containerRef.current.querySelector(`[data-ppt-slide-idx="${jumpSlide}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [jumpSlide, slides.length]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -86,6 +94,7 @@ export const PptVisualSlideDeck: React.FC<PptVisualSlideDeckProps> = ({
         return (
           <div
             key={slide.index}
+            data-ppt-slide-idx={slide.index}
             className="mx-auto space-y-2"
             style={{ width: `${deckWidthPx}px`, maxWidth: '100%' }}
           >

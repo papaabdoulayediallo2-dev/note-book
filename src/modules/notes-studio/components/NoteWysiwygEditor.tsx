@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bold,
   Brush,
@@ -16,6 +17,7 @@ import {
   List,
   ListOrdered,
   Lock,
+  Network,
   Paperclip,
   Quote,
   Redo2,
@@ -26,6 +28,8 @@ import {
   Table,
   Underline,
   Undo2,
+  Workflow,
+  X,
   Zap,
 } from 'lucide-react';
 import type { Snippet } from '../../../types';
@@ -43,15 +47,26 @@ import {
   type NoteImageWrap,
   type ResizeHandleDir,
 } from '../utils/markdownEngine';
+import { MERMAID_TEMPLATES } from '../utils/editorHelpers';
 import {
   filterSlashCommands,
   type SlashCommandItem,
 } from '../utils/wikiFeatures';
+import {
+  buildWordAutocompleteSuggestions,
+  collectVaultWordIndex,
+  collectWordIndexFromText,
+  extractWordTokenBeforeCursor,
+  type WordSuggestionItem,
+} from '../utils/wordAutocomplete';
 import type { SnippetMatchResult } from '../utils/snippetExpand';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 import { escapeHtml, markdownToWysiwygHtml } from '../utils/wysiwygConvert';
+import { AutocompletePopup, type CaretPopupAnchor } from './AutocompletePopup';
 import { CodeBlockPickerModal } from './CodeBlockPickerModal';
-import { MathFormulaBuilderModal } from './MathFormulaBuilderModal';
+const MathFormulaBuilderModal = React.lazy(() =>
+  import('./MathFormulaBuilderModal').then((m) => ({ default: m.MathFormulaBuilderModal })),
+);
 import {
   NoteSnippetFormPromptModal,
   NoteSnippetQuickModal,
@@ -306,6 +321,8 @@ interface NoteWysiwygEditorProps {
   attachments: NoteAttachment[];
   attachmentUrls?: Record<string, string>;
   hideAttachmentStrip?: boolean;
+  allNotes?: NoteRecord[];
+  onDropFiles?: (files: FileList) => void;
   onChangeTitle: (val: string) => void;
   onChangeContent: (val: string) => void;
   onFlushSave?: () => void;
@@ -333,6 +350,8 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   attachments,
   attachmentUrls = {},
   hideAttachmentStrip: _hideAttachmentStrip = false,
+  allNotes = [],
+  onDropFiles,
   onChangeTitle,
   onChangeContent,
   onFlushSave,
@@ -358,9 +377,23 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   const [showCodePicker, setShowCodePicker] = useState(false);
   const [showStickyModal, setShowStickyModal] = useState(false);
   const [showSnippetModal, setShowSnippetModal] = useState(false);
+  const [showMermaidTemplates, setShowMermaidTemplates] = useState(false);
+  const [mermaidPos, setMermaidPos] = useState<{ top: number; left: number }>({ top: 80, left: 16 });
+  const mermaidBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mermaidPortalRef = useRef<HTMLDivElement | null>(null);
+  const [dragFilesOver, setDragFilesOver] = useState(false);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const slashRangeRef = useRef<Range | null>(null);
+  const [wordItems, setWordItems] = useState<WordSuggestionItem[]>([]);
+  const [wordIndex, setWordIndex] = useState(0);
+  const [acAnchor, setAcAnchor] = useState<CaretPopupAnchor | null>(null);
+  const wordRangeRef = useRef<Range | null>(null);
+  const wordAutocompleteEnabled = config.word_autocomplete ?? true;
+  const vaultWordsIndex = useMemo(
+    () => collectVaultWordIndex(allNotes, note.id),
+    [allNotes, note.id],
+  );
   const [pendingSnippetForm, setPendingSnippetForm] = useState<PendingEditorSnippetForm | null>(null);
   const [selectedImgEl, setSelectedImgEl] = useState<HTMLElement | null>(null);
   const savedWysiwygRangeRef = useRef<Range | null>(null);
@@ -660,11 +693,37 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   };
 
   const exec = (cmd: string, val?: string) => {
-    if (note.is_read_only || note.is_locked) return;
-    editorRef.current?.focus();
+    const root = editorRef.current;
+    if (!root || note.is_read_only || note.is_locked) return;
+    root.focus();
+    const sel = window.getSelection();
+    if (sel && savedWysiwygRangeRef.current && root.contains(savedWysiwygRangeRef.current.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(savedWysiwygRangeRef.current);
+      savedWysiwygRangeRef.current = null;
+    }
     document.execCommand(cmd, false, val);
     syncFromDom();
   };
+
+  useEffect(() => {
+    if (!showMermaidTemplates) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (mermaidBtnRef.current?.contains(target) || mermaidPortalRef.current?.contains(target)) return;
+      setShowMermaidTemplates(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMermaidTemplates(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showMermaidTemplates]);
 
   const insertSnippetViaMarkdown = (snippet: string) => {
     const root = editorRef.current;
@@ -876,18 +935,121 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
 
   const slashItems = slashQuery !== null ? filterSlashCommands(slashQuery).slice(0, 9) : [];
 
-  const detectWysiwygSlash = () => {
+  const measureCaretAnchor = (): CaretPopupAnchor | null => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    const r = sel.getRangeAt(0).cloneRange();
+    r.collapse(true);
+    const rect = r.getBoundingClientRect();
+    if (rect && (rect.height > 0 || rect.top > 0 || rect.left > 0)) {
+      return { left: rect.left, top: rect.top, lineHeight: rect.height || 20 };
+    }
+    return null;
+  };
+
+  const detectWysiwygWord = (force = false) => {
+    if (!force && !wordAutocompleteEnabled) {
+      setWordItems([]);
+      wordRangeRef.current = null;
+      return;
+    }
+    const root = editorRef.current;
+    const sel = window.getSelection();
+    if (!root || !sel || !sel.isCollapsed || !sel.anchorNode || !root.contains(sel.anchorNode)) {
+      setWordItems([]);
+      wordRangeRef.current = null;
+      return;
+    }
+    if (sel.anchorNode.nodeType !== Node.TEXT_NODE) {
+      setWordItems([]);
+      wordRangeRef.current = null;
+      return;
+    }
+    const textNode = sel.anchorNode as Text;
+    const endOffset = sel.anchorOffset;
+    const before = (textNode.textContent ?? '').slice(0, endOffset);
+    const tok = extractWordTokenBeforeCursor(before, force);
+    if (!tok && !force) {
+      setWordItems([]);
+      wordRangeRef.current = null;
+      return;
+    }
+
+    const query = tok ? tok.token : '';
+    const startOffset = tok ? Math.max(0, endOffset - query.length) : endOffset;
+    const range = document.createRange();
+    range.setStart(textNode, startOffset);
+    range.setEnd(textNode, endOffset);
+
+    const noteWords = collectWordIndexFromText(root.innerText || content);
+    if (query) {
+      const own = noteWords.get(query);
+      if (own) {
+        if (own.count <= 1) noteWords.delete(query);
+        else own.count -= 1;
+      }
+    }
+
+    const items = buildWordAutocompleteSuggestions({
+      query,
+      isSnippetPrefix: tok?.isSnippetPrefix ?? false,
+      noteWords,
+      vaultWords: vaultWordsIndex,
+      snippets,
+      maxResults: force ? 12 : 10,
+    });
+
+    if (items.length === 0) {
+      setWordItems([]);
+      wordRangeRef.current = null;
+      return;
+    }
+
+    wordRangeRef.current = range;
+    setWordItems(items);
+    setWordIndex(0);
+    setAcAnchor(measureCaretAnchor());
+  };
+
+  const applyWysiwygWordSuggestion = async (item: WordSuggestionItem) => {
+    const root = editorRef.current;
+    const range = wordRangeRef.current;
+    setWordItems([]);
+    wordRangeRef.current = null;
+    if (!root || !range || !root.contains(range.commonAncestorContainer)) return;
+
+    if (item.kind === 'snippet' && item.snippet) {
+      try {
+        const res = await resolveSnippet(item.snippet.id);
+        if (res.pending_fields.length > 0) {
+          savedWysiwygRangeRef.current = range;
+          setPendingSnippetForm({
+            snippet: item.snippet,
+            fields: res.pending_fields,
+          });
+          return;
+        }
+        insertPlainTextAtRange(range, res.expanded);
+        return;
+      } catch {
+        // fall back to literal insert
+      }
+    }
+    insertPlainTextAtRange(range, item.insertText);
+  };
+
+  const detectWysiwygSlash = (): boolean => {
     const root = editorRef.current;
     const sel = window.getSelection();
     if (!root || !sel || !sel.isCollapsed || !sel.anchorNode || !root.contains(sel.anchorNode)) {
       setSlashQuery(null);
       slashRangeRef.current = null;
-      return;
+      return false;
     }
     if (sel.anchorNode.nodeType !== Node.TEXT_NODE) {
       setSlashQuery(null);
       slashRangeRef.current = null;
-      return;
+      return false;
     }
     const textNode = sel.anchorNode as Text;
     const endOffset = sel.anchorOffset;
@@ -896,7 +1058,7 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
     if (!m) {
       setSlashQuery(null);
       slashRangeRef.current = null;
-      return;
+      return false;
     }
     const range = document.createRange();
     range.setStart(textNode, Math.max(0, endOffset - m[1].length - 1));
@@ -904,6 +1066,10 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
     slashRangeRef.current = range;
     setSlashQuery(m[1]);
     setSlashIndex(0);
+    setAcAnchor(measureCaretAnchor());
+    setWordItems([]);
+    wordRangeRef.current = null;
+    return true;
   };
 
   const applyWysiwygSlash = (item: SlashCommandItem) => {
@@ -1134,6 +1300,78 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         )}
         <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowCodePicker(true)} title="Bloc de code (Oracle SQL, PL/SQL, SQL*Plus, Python...)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Code2 className="w-3.5 h-3.5" /></button>
         <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowMathBuilder(true)} title="Insérer une formule mathématique" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Sigma className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('notebook:open-algo-studio'))} title="Labo Algorithmes (Graphes, Tris, Arbres, IA, Archi)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Network className="w-3.5 h-3.5" /></button>
+        <button
+          ref={mermaidBtnRef}
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            const s = window.getSelection();
+            savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null;
+          }}
+          onClick={(e) => {
+            if (showMermaidTemplates) {
+              setShowMermaidTemplates(false);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const estW = Math.min(540, window.innerWidth - 16);
+            setMermaidPos({
+              top: Math.max(8, Math.min(window.innerHeight - 200, rect.bottom + 6)),
+              left: Math.max(8, Math.min(window.innerWidth - estW - 8, rect.left)),
+            });
+            setShowMermaidTemplates(true);
+          }}
+          title="Modèles Mermaid (Flowchart, SQL ER, Gantt...)"
+          className="p-1 rounded-md hover:opacity-80 cursor-pointer"
+        >
+          <Workflow className="w-3.5 h-3.5" />
+        </button>
+
+        {showMermaidTemplates && typeof document !== 'undefined' && createPortal(
+          <div
+            ref={mermaidPortalRef}
+            data-mermaid-templates-popover="1"
+            style={{
+              position: 'fixed',
+              top: mermaidPos.top,
+              left: mermaidPos.left,
+              zIndex: 9999,
+              width: 'min(540px, calc(100vw - 16px))',
+              maxHeight: '70vh',
+              overflowY: 'auto',
+              background: theme.cardBg,
+              borderColor: theme.border,
+              color: theme.text,
+            }}
+            className="p-3 rounded-xl border shadow-2xl space-y-2"
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold" style={{ color: theme.heading }}>
+              <span>Modèles Mermaid en 1 clic</span>
+              <button type="button" onClick={() => setShowMermaidTemplates(false)} className="p-0.5 rounded hover:bg-white/10 cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+              {MERMAID_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => {
+                    insertSnippetViaMarkdown(`\n\`\`\`mermaid\n${tpl.code}\n\`\`\`\n`);
+                    setShowMermaidTemplates(false);
+                  }}
+                  className="text-left p-2 rounded-lg border hover:opacity-85 cursor-pointer"
+                  style={{ background: theme.appBg, borderColor: theme.border }}
+                >
+                  <div className="text-[11px] font-semibold" style={{ color: theme.accent }}>{tpl.label}</div>
+                  <div className="text-[10px] opacity-70 truncate">{tpl.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>,
+          document.body,
+        )}
 
         <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
@@ -1201,8 +1439,43 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
       </div>
       )}
 
-      {/* Centered Bear Reading/Editing Canvas + Pinned Slash Menu */}
-      <div className="relative flex-1 min-h-0 flex flex-col">
+      {/* Centered Direct Reading/Editing Canvas + Pinned Slash Menu */}
+      <div
+        className="relative flex-1 min-h-0 flex flex-col"
+        onDragOver={(e) => {
+          if (!note.is_read_only && !note.is_locked && onDropFiles && e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!dragFilesOver) setDragFilesOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) {
+            setDragFilesOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          setDragFilesOver(false);
+          if (!note.is_read_only && !note.is_locked && onDropFiles && e.dataTransfer?.files?.length) {
+            e.preventDefault();
+            onDropFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+      {dragFilesOver && (
+        <div
+          data-wysiwyg-drop-overlay="1"
+          className="absolute inset-2 z-40 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center pointer-events-none backdrop-blur-xs"
+          style={{
+            borderColor: theme.accent,
+            background: theme.accentSoft,
+            color: theme.heading,
+          }}
+        >
+          <Paperclip className="w-7 h-7 mb-2" style={{ color: theme.accent }} />
+          <span className="text-xs font-bold">Déposez pour joindre &amp; insérer (Image, PDF, Office, Audio…)</span>
+        </div>
+      )}
       {!toolbarExpanded && (
         <div
           className="absolute top-2 right-3 z-10 flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border shadow-sm backdrop-blur-sm opacity-80 hover:opacity-100 transition-opacity"
@@ -1275,12 +1548,20 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
               if (!inputType || inputType.startsWith('insert')) {
                 void tryExpandWysiwygSnippet(false);
               }
-              detectWysiwygSlash();
+              if (!detectWysiwygSlash()) {
+                detectWysiwygWord(false);
+              }
+            }}
+            onBlur={() => {
+              setSlashQuery(null);
+              setWordItems([]);
             }}
             onKeyUp={refreshActiveTableCell}
             onMouseUp={refreshActiveTableCell}
             onClick={(e) => {
               refreshActiveTableCell();
+              setSlashQuery(null);
+              setWordItems([]);
               const target = e.target as HTMLElement | null;
               const imgFig = target?.closest('figure[data-note-image="1"]') as HTMLElement | null;
               setSelectedImgEl(imgFig ?? null);
@@ -1422,6 +1703,12 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
               }
             }}
             onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
+                e.preventDefault();
+                setSlashQuery(null);
+                detectWysiwygWord(true);
+                return;
+              }
               if (slashQuery !== null && slashItems.length > 0) {
                 if (e.key === 'Escape') {
                   e.preventDefault();
@@ -1438,9 +1725,38 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                   setSlashIndex((p) => (p - 1 + slashItems.length) % slashItems.length);
                   return;
                 }
-                if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                if (
+                  (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) ||
+                  (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey)
+                ) {
                   e.preventDefault();
                   applyWysiwygSlash(slashItems[Math.min(slashIndex, slashItems.length - 1)]);
+                  return;
+                }
+              }
+              if (wordItems.length > 0) {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setWordItems([]);
+                  wordRangeRef.current = null;
+                  return;
+                }
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setWordIndex((p) => (p + 1) % wordItems.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setWordIndex((p) => (p - 1 + wordItems.length) % wordItems.length);
+                  return;
+                }
+                if (
+                  (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) ||
+                  (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey)
+                ) {
+                  e.preventDefault();
+                  void applyWysiwygWordSuggestion(wordItems[Math.min(wordIndex, wordItems.length - 1)]);
                   return;
                 }
               }
@@ -1731,44 +2047,38 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         )}
 
         {slashQuery !== null && slashItems.length > 0 && (
-          <div
-            className="absolute bottom-3 left-6 w-72 max-h-56 overflow-y-auto rounded-xl border shadow-2xl z-30 p-1.5 space-y-0.5"
-            style={{ background: theme.cardBg, borderColor: theme.border }}
-          >
-            <div className="px-2 py-0.5 text-[10px] font-semibold uppercase" style={{ color: theme.muted }}>
-              Menu / Insertion rapide
-            </div>
-            {slashItems.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  applyWysiwygSlash(item);
-                }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer"
-                style={{
-                  color: theme.text,
-                  background: idx === slashIndex ? theme.accentSoft : theme.appBg,
-                  outline: idx === slashIndex ? `1px solid ${theme.accent}` : 'none',
-                }}
-              >
-                <span className="font-medium truncate">{item.label}</span>
-                <span className="text-[10px] shrink-0" style={{ color: theme.muted }}>
-                  {item.hint}
-                </span>
-              </button>
-            ))}
-          </div>
+          <AutocompletePopup
+            kind="slash"
+            theme={theme}
+            anchor={acAnchor}
+            activeIndex={slashIndex}
+            onHoverIndex={setSlashIndex}
+            slashSuggestions={slashItems}
+            onSelectSlash={applyWysiwygSlash}
+          />
+        )}
+
+        {slashQuery === null && wordItems.length > 0 && (
+          <AutocompletePopup
+            kind="word"
+            theme={theme}
+            anchor={acAnchor}
+            activeIndex={wordIndex}
+            onHoverIndex={setWordIndex}
+            wordSuggestions={wordItems}
+            onSelectWord={(item) => void applyWysiwygWordSuggestion(item)}
+          />
         )}
       </div>
 
       {showMathBuilder && (
-        <MathFormulaBuilderModal
-          theme={theme}
-          onInsert={insertSnippetViaMarkdown}
-          onClose={() => setShowMathBuilder(false)}
-        />
+        <React.Suspense fallback={null}>
+          <MathFormulaBuilderModal
+            theme={theme}
+            onInsert={insertSnippetViaMarkdown}
+            onClose={() => setShowMathBuilder(false)}
+          />
+        </React.Suspense>
       )}
 
       {showCodePicker && (
@@ -1805,6 +2115,8 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         <NoteSnippetFormPromptModal
           theme={theme}
           snippetName={pendingSnippetForm.snippet.name}
+          snippetKeyword={pendingSnippetForm.snippet.keyword}
+          rawContent={pendingSnippetForm.snippet.content}
           fields={pendingSnippetForm.fields}
           onSubmit={async (values) => {
             const res = await resolveSnippet(pendingSnippetForm.snippet.id, values);

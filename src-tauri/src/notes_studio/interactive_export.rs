@@ -401,6 +401,8 @@ pub fn build_interactive_html_with_mermaids(
             .or_insert_with(|| (att_id, disp_name, data_url.clone()));
     }
     let mut used_inline_att_ids: HashSet<String> = HashSet::new();
+    let mut med_annex_items: Vec<(String, Vec<String>)> = Vec::new();
+    let mut med_q_counter = 0usize;
 
     let mut body = String::new();
     let lines: Vec<&str> = md.lines().collect();
@@ -457,6 +459,29 @@ pub fn build_interactive_html_with_mermaids(
                         super::math_mermaid_html::render_mermaid_to_html(&block_body, for_pdf, i)
                     });
                 body.push_str(&rendered_mmd);
+            } else if matches!(lang.as_str(), "plot" | "graph" | "plot3d" | "surface3d" | "chart" | "graphique" | "variation" | "variations" | "circuit") {
+                let sci_kind = match lang.as_str() {
+                    "plot" | "graph" => ("plot", "Graphique Mathématique"),
+                    "plot3d" | "surface3d" => ("plot3d", "Surface 3D Interactive"),
+                    "chart" | "graphique" => ("chart", "Graphique de Données"),
+                    "variation" | "variations" => ("variation", "Tableau de Variations"),
+                    _ => ("circuit", "Schéma Circuit / Logique"),
+                };
+                let sci_key = format!("__sci_{}__::{}", sci_kind.0, block_body.trim());
+                if let Some(svg) = mermaid_svgs.and_then(|map| map.get(&sci_key)) {
+                    body.push_str(&format!(
+                        "<figure class=\"mermaid-wrap\" data-searchable=\"1\"><div style=\"font-size:11px;font-weight:700;opacity:0.75;margin-bottom:6px;text-transform:uppercase;\">{}</div><div class=\"mermaid-svg-box\">{}</div></figure>\n",
+                        xml_escape(sci_kind.1),
+                        svg
+                    ));
+                } else {
+                    let highlighted = highlight_code_to_html(&block_body, &lang);
+                    body.push_str(&format!(
+                        "<div class=\"code-wrap\" data-searchable=\"1\"><div class=\"code-head\"><span>{}</span></div><pre><code>{}</code></pre></div>\n",
+                        xml_escape(&lang),
+                        highlighted
+                    ));
+                }
             } else if matches!(lang.as_str(), "sticky" | "postit" | "post-it" | "note-postit") {
                 let cols: Vec<String> = rest
                     .join(",")
@@ -505,17 +530,38 @@ pub fn build_interactive_html_with_mermaids(
                     ));
                 }
                 body.push_str("</div>\n");
+            } else if matches!(lang.as_str(), "qcm" | "quiz" | "dp" | "dossier") {
+                med_q_counter += 1;
+                let (rendered_med, annex_lines, block_heading) =
+                    render_medical_qcm_dp_for_export(&lang, &block_body, med_q_counter);
+                body.push_str(&rendered_med);
+                if !annex_lines.is_empty() {
+                    med_annex_items.push((block_heading, annex_lines));
+                }
+            } else if lang == "occlusion" {
+                med_q_counter += 1;
+                let (rendered_occ, annex_lines, block_heading) = render_medical_occlusion_for_export(
+                    &block_body,
+                    med_q_counter,
+                    &img_by_key,
+                    &mut used_inline_att_ids,
+                );
+                body.push_str(&rendered_occ);
+                if !annex_lines.is_empty() {
+                    med_annex_items.push((block_heading, annex_lines));
+                }
             } else {
                 let copy_btn = if for_pdf {
                     String::new()
                 } else {
                     "<button type=\"button\" class=\"copy-btn\" onclick=\"copyCodeBlock(this)\">Copier</button>".to_string()
                 };
+                let highlighted = highlight_code_to_html(&block_body, &lang);
                 body.push_str(&format!(
                     "<div class=\"code-wrap\" data-searchable=\"1\"><div class=\"code-head\"><span>{}</span>{}</div><pre><code>{}</code></pre></div>\n",
                     xml_escape(if lang.is_empty() { "texte" } else { &lang }),
                     copy_btn,
-                    xml_escape(&block_body)
+                    highlighted
                 ));
             }
             continue;
@@ -602,7 +648,23 @@ pub fn build_interactive_html_with_mermaids(
             } else {
                 (1, "# ")
             };
-            close_all_sections(&mut body, &mut open_sections);
+            if !med_annex_items.is_empty() {
+        body.push_str("<section class=\"med-annex\" data-searchable=\"1\" style=\"margin-top:26px;padding-top:16px;border-top:2px solid #94a3b8;page-break-before:always;\">");
+        body.push_str("<h2>Annexe — Corrigés détaillés (QCM, Dossiers Progressifs &amp; Occlusions)</h2>\n");
+        for (heading, lines_corr) in &med_annex_items {
+            body.push_str(&format!(
+                "<div style=\"margin:10px 0 14px 0;padding:10px 14px;border:1px solid #cbd5e1;border-radius:8px;\"><div style=\"font-weight:700;margin-bottom:6px;\">{}</div><ul style=\"margin:0;padding-left:18px;\">",
+                xml_escape(heading)
+            ));
+            for l in lines_corr {
+                body.push_str(&format!("<li>{}</li>", inline_md_to_html(l)));
+            }
+            body.push_str("</ul></div>\n");
+        }
+        body.push_str("</section>\n");
+    }
+
+    close_all_sections(&mut body, &mut open_sections);
             let label = t[prefix.len()..].trim();
             let id = headings
                 .get(heading_cursor)
@@ -801,6 +863,22 @@ pub fn build_interactive_html_with_mermaids(
         i += 1;
     }
 
+    if !med_annex_items.is_empty() {
+        body.push_str("<section class=\"med-annex\" data-searchable=\"1\" style=\"margin-top:26px;padding-top:16px;border-top:2px solid #94a3b8;page-break-before:always;\">");
+        body.push_str("<h2>Annexe — Corrigés détaillés (QCM, Dossiers Progressifs &amp; Occlusions)</h2>\n");
+        for (heading, lines_corr) in &med_annex_items {
+            body.push_str(&format!(
+                "<div style=\"margin:10px 0 14px 0;padding:10px 14px;border:1px solid #cbd5e1;border-radius:8px;\"><div style=\"font-weight:700;margin-bottom:6px;\">{}</div><ul style=\"margin:0;padding-left:18px;\">",
+                xml_escape(heading)
+            ));
+            for l in lines_corr {
+                body.push_str(&format!("<li>{}</li>", inline_md_to_html(l)));
+            }
+            body.push_str("</ul></div>\n");
+        }
+        body.push_str("</section>\n");
+    }
+
     close_all_sections(&mut body, &mut open_sections);
 
     let remaining_images: Vec<(&str, &str)> = embedded_images
@@ -992,11 +1070,15 @@ function cycleTheme() {{
   .toc-box a {{ color: var(--text); text-decoration: none; font-size: 13px; }}
   .toc-box a:hover {{ text-decoration: underline; color: var(--accent); }}
   code {{ background: var(--card); border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px; font-family: Consolas, monospace; font-size: 0.9em; }}
-  .code-wrap {{ border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin: 12px 0; background: #0f172a; color: #e2e8f0; }}
+  .code-wrap {{ border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin: 12px 0; background: #0f172a; color: #e2e8f0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
   .code-head {{ display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; font-size: 11px; text-transform: uppercase; background: rgba(255,255,255,0.06); color: #94a3b8; }}
   .copy-btn {{ border: 1px solid rgba(148,163,184,0.35); background: transparent; color: inherit; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }}
   pre {{ margin: 0; padding: 12px 14px; overflow-x: auto; }}
   pre code {{ border: none; background: none; color: inherit; padding: 0; }}
+  .tok-kw {{ color: #f472b6; font-weight: 600; }}
+  .tok-str {{ color: #34d399; }}
+  .tok-num {{ color: #fbbf24; }}
+  .tok-cmt {{ color: #94a3b8; font-style: italic; }}
   blockquote {{ border-left: 4px solid var(--accent); margin: 12px 0; padding: 8px 14px; color: var(--muted); background: var(--card); border-radius: 0 8px 8px 0; }}
   .callout {{ border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }}
   .callout-title {{ font-weight: 700; margin-bottom: 4px; }}
@@ -1082,7 +1164,8 @@ function cycleTheme() {{
     .table-wrap {{ overflow: visible !important; }}
     table {{ width: 100% !important; table-layout: fixed; border-collapse: collapse; page-break-inside: auto; font-size: 12px; }}
     th, td {{ overflow-wrap: anywhere; word-break: break-word; }}
-    .code-wrap {{ overflow: visible !important; }}
+    .code-wrap {{ overflow: visible !important; background: #0f172a !important; color: #e2e8f0 !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
+    .code-wrap * {{ -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
     pre {{ white-space: pre-wrap !important; overflow-wrap: anywhere; word-break: break-word; overflow: visible !important; font-size: 11.5px; }}
     .mermaid-stage {{ overflow: visible !important; background: #ffffff !important; }}
     .mermaid-stage svg {{ max-width: 100% !important; max-height: 820px !important; height: auto !important; }}
@@ -1441,4 +1524,414 @@ pub fn enrich_pdf_with_interactivity(pdf_path: &Path, title: &str, md: &str) -> 
     doc.save(pdf_path)
         .map_err(|e| format!("Enregistrement PDF interactif impossible : {e}"))?;
     Ok(())
+}
+
+fn is_sql_keyword(w_lower: &str) -> bool {
+    matches!(
+        w_lower,
+        "select" | "from" | "where" | "join" | "inner" | "left" | "right" | "outer" | "full"
+            | "cross" | "on" | "group" | "by" | "order" | "having" | "limit" | "offset"
+            | "insert" | "into" | "values" | "update" | "set" | "delete" | "create" | "alter"
+            | "drop" | "table" | "view" | "index" | "as" | "and" | "or" | "not" | "null"
+            | "is" | "in" | "distinct" | "with" | "recursive" | "union" | "all" | "case"
+            | "when" | "then" | "else" | "end" | "between" | "like" | "ilike" | "exists"
+            | "over" | "partition" | "returning" | "match" | "return" | "primary" | "key"
+            | "references" | "declare" | "begin" | "exception" | "others" | "loop" | "while"
+            | "for" | "elsif" | "cursor" | "fetch" | "open" | "close" | "pragma" | "package"
+            | "body" | "trigger" | "procedure" | "function" | "raise" | "commit" | "rollback"
+            | "savepoint" | "dual" | "rownum" | "rowid" | "sysdate" | "systimestamp" | "nvl"
+            | "nvl2" | "decode" | "coalesce" | "connect" | "start" | "prior" | "level" | "merge"
+            | "matched" | "spool" | "prompt" | "serveroutput" | "linesize" | "pagesize"
+            | "define" | "accept" | "whenever" | "sqlerror" | "exec" | "execute" | "show"
+            | "errors" | "off" | "exit" | "varchar2" | "number" | "pls_integer" | "boolean"
+            | "dbms_output" | "put_line" | "replace" | "type" | "rowtype"
+    )
+}
+
+fn is_code_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "fn" | "pub" | "let" | "mut" | "const" | "static" | "struct" | "enum" | "impl"
+            | "trait" | "match" | "if" | "elif" | "else" | "for" | "while" | "loop" | "do"
+            | "return" | "yield" | "async" | "await" | "use" | "mod" | "function" | "func"
+            | "def" | "sub" | "proc" | "export" | "import" | "from" | "require" | "include"
+            | "type" | "interface" | "class" | "extends" | "implements" | "protocol" | "data"
+            | "val" | "var" | "final" | "public" | "private" | "protected" | "void" | "int"
+            | "float" | "double" | "string" | "bool" | "boolean" | "lambda" | "try" | "catch"
+            | "except" | "finally" | "raise" | "throw" | "switch" | "case" | "default"
+            | "break" | "continue" | "true" | "false" | "True" | "False" | "None" | "null"
+            | "nil" | "undefined" | "Some" | "Ok" | "Err" | "self" | "Self" | "this" | "super"
+            | "package" | "namespace" | "using" | "resource" | "module" | "entity"
+            | "contract" | "pragma" | "local" | "then" | "end" | "begin" | "echo"
+    )
+}
+
+fn highlight_code_line_html(line: &str, lang: &str) -> String {
+    let l = lang.trim().to_ascii_lowercase();
+    let is_sql = matches!(
+        l.as_str(),
+        "sql" | "oracle" | "oracle-sql" | "plsql" | "sqlplus" | "postgres" | "mysql"
+            | "sqlite" | "tsql" | "db2" | "snowflake" | "bigquery" | "hive" | "cypher"
+    );
+    let is_hash_cmt = matches!(
+        l.as_str(),
+        "python" | "py" | "ruby" | "bash" | "sh" | "zsh" | "powershell" | "ps1" | "yaml"
+            | "yml" | "toml" | "makefile" | "cmake" | "dockerfile" | "r" | "perl" | "julia"
+            | "elixir" | "nginx" | "terraform" | "hcl"
+    );
+    let is_pct_cmt = matches!(l.as_str(), "latex" | "tex" | "matlab" | "octave");
+    let is_semi_cmt = matches!(l.as_str(), "assembly" | "asm" | "ini" | "env");
+    let is_dash_cmt = is_sql || matches!(l.as_str(), "lua" | "haskell" | "vhdl" | "ada");
+
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len() + 32);
+    let mut i = 0usize;
+
+    while i < line.len() {
+        let rest = &line[i..];
+        if rest.starts_with("//")
+            || rest.starts_with("<!--")
+            || (is_hash_cmt && rest.starts_with('#'))
+            || (is_dash_cmt && rest.starts_with("--"))
+            || (is_pct_cmt && rest.starts_with('%'))
+            || (is_semi_cmt && rest.starts_with(';'))
+        {
+            out.push_str("<span class=\"tok-cmt\">");
+            out.push_str(&xml_escape(rest));
+            out.push_str("</span>");
+            break;
+        }
+
+        let b0 = bytes[i];
+        if b0 == b'"' || b0 == b'\'' || b0 == b'`' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] != b0 {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                } else {
+                    let ch_len = line[j..].chars().next().map_or(1, char::len_utf8);
+                    j += ch_len;
+                }
+            }
+            let end = if j < bytes.len() { j + 1 } else { line.len() };
+            out.push_str("<span class=\"tok-str\">");
+            out.push_str(&xml_escape(&line[i..end]));
+            out.push_str("</span>");
+            i = end;
+            continue;
+        }
+
+        let prev_is_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if !prev_is_word && b0.is_ascii_digit() {
+            let mut j = i;
+            if rest.starts_with("0x") || rest.starts_with("0X") {
+                j += 2;
+                while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+            } else {
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j + 1 < bytes.len() && bytes[j] == b'.' && bytes[j + 1].is_ascii_digit() {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                }
+            }
+            let at_word_end = j >= bytes.len()
+                || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
+            if at_word_end && j > i {
+                out.push_str("<span class=\"tok-num\">");
+                out.push_str(&xml_escape(&line[i..j]));
+                out.push_str("</span>");
+                i = j;
+                continue;
+            }
+        }
+
+        let is_prefixed_ident = (b0 == b'$' || b0 == b'@')
+            && i + 1 < bytes.len()
+            && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_');
+        if is_prefixed_ident || b0.is_ascii_alphabetic() || b0 == b'_' {
+            let mut j = if is_prefixed_ident { i + 1 } else { i };
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-')
+            {
+                j += 1;
+            }
+            let word = &line[i..j];
+            if is_prefixed_ident {
+                out.push_str("<span class=\"tok-str\">");
+                out.push_str(&xml_escape(word));
+                out.push_str("</span>");
+            } else {
+                let is_kw = if is_sql {
+                    is_sql_keyword(&word.to_ascii_lowercase())
+                } else {
+                    is_code_keyword(word)
+                };
+                if is_kw {
+                    out.push_str("<span class=\"tok-kw\">");
+                    out.push_str(&xml_escape(word));
+                    out.push_str("</span>");
+                } else {
+                    out.push_str(&xml_escape(word));
+                }
+            }
+            i = j;
+            continue;
+        }
+
+        let ch = rest.chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        out.push_str(&xml_escape(&line[i..i + ch_len]));
+        i += ch_len;
+    }
+
+    out
+}
+
+fn highlight_code_to_html(code: &str, lang: &str) -> String {
+    code.split('\n')
+        .map(|l| highlight_code_line_html(l.trim_end_matches('\r'), lang))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(crate) fn extract_medical_export_text(
+    lang: &str,
+    body: &str,
+    counter: usize,
+) -> (String, Vec<String>, Vec<String>) {
+    if lang == "occlusion" {
+        let mut title = format!("Planche Anatomique #{counter}");
+        let mut box_idx = 0usize;
+        let mut q_lines = Vec::new();
+        let mut corr_lines = Vec::new();
+        for raw in body.lines() {
+            let t = raw.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let low = t.to_ascii_lowercase();
+            if low.starts_with("title:") || low.starts_with("titre:") {
+                if let Some((_, val)) = t.split_once(':') {
+                    if !val.trim().is_empty() {
+                        title = format!("Image Occlusion #{counter} — {}", val.trim());
+                    }
+                }
+            } else if low.starts_with("box:") {
+                box_idx += 1;
+                let parts: Vec<&str> = t[4..].split('|').map(str::trim).collect();
+                let label = if parts.len() >= 3 && !parts[0].contains(',') {
+                    parts[2]
+                } else {
+                    parts.get(1).copied().unwrap_or("")
+                };
+                let hint = parts
+                    .get(if parts.len() >= 3 && !parts[0].contains(',') { 3 } else { 2 })
+                    .copied()
+                    .filter(|h| !h.is_empty() && !h.to_ascii_lowercase().starts_with("grp:"));
+                q_lines.push(match hint {
+                    Some(h) => format!("Zone #{box_idx} : ______________________ (Indice : {h})"),
+                    None => format!("Zone #{box_idx} : ______________________"),
+                });
+                if !label.is_empty() {
+                    corr_lines.push(format!("Zone #{box_idx} : {label}"));
+                }
+            }
+        }
+        return (title, q_lines, corr_lines);
+    }
+
+    let is_dp = matches!(lang, "dp" | "dossier");
+    let mut title = if is_dp {
+        format!("Dossier Progressif #{counter}")
+    } else {
+        format!("QCM #{counter}")
+    };
+    let mut q_lines = Vec::new();
+    let mut corr_lines = Vec::new();
+    let mut opt_idx = 0usize;
+    let mut q_num = 0usize;
+
+    for raw in body.lines() {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("title=") || low.starts_with("titre=") || low.starts_with("title:") || low.starts_with("titre:") {
+            let sep = if t.contains('=') { '=' } else { ':' };
+            if let Some((_, val)) = t.split_once(sep) {
+                if !val.trim().is_empty() {
+                    title = val.trim().to_string();
+                }
+            }
+            continue;
+        }
+        if low.starts_with("vignette=") || low.starts_with("vignette:") || low.starts_with("énoncé:") || low.starts_with("enonce:") {
+            let sep = if t.contains('=') { '=' } else { ':' };
+            if let Some((_, val)) = t.split_once(sep) {
+                q_lines.push(format!("Énoncé : {}", val.trim()));
+            }
+            continue;
+        }
+        if t.starts_with("[Q") && t.ends_with(']') {
+            opt_idx = 0;
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("Q:").or_else(|| t.strip_prefix("Question:")) {
+            q_num += 1;
+            opt_idx = 0;
+            q_lines.push(format!("Question {q_num} : {}", rest.trim()));
+            corr_lines.push(format!("Q{q_num} — {}", rest.trim()));
+            continue;
+        }
+        if t.starts_with("- [x] ") || t.starts_with("- [X] ") || t.starts_with("- [ ] ") {
+            let is_ok = t.starts_with("- [x] ") || t.starts_with("- [X] ");
+            let body_opt = t[6..].trim();
+            let letter = (b'A' + (opt_idx.min(25) as u8)) as char;
+            opt_idx += 1;
+            let (opt_txt, rat_opt) = body_opt
+                .split_once("::")
+                .map(|(a, b)| (a.trim(), Some(b.trim())))
+                .unwrap_or((body_opt, None));
+            q_lines.push(format!("  ☐ {letter}. {opt_txt}"));
+            let mark = if is_ok { "✓ JUSTE" } else { "✗ FAUX" };
+            corr_lines.push(match rat_opt {
+                Some(r) => format!("  {letter}. [{mark}] {opt_txt} — {r}"),
+                None => format!("  {letter}. [{mark}] {opt_txt}"),
+            });
+            continue;
+        }
+        if let Some(exp) = t
+            .strip_prefix("Explication:")
+            .or_else(|| t.strip_prefix("Explanation:"))
+            .or_else(|| t.strip_prefix("Correction:"))
+        {
+            corr_lines.push(format!("  Synthese : {}", exp.trim()));
+        }
+    }
+    (title, q_lines, corr_lines)
+}
+
+fn render_medical_qcm_dp_for_export(
+    lang: &str,
+    body: &str,
+    counter: usize,
+) -> (String, Vec<String>, String) {
+    let (heading, q_lines, corr_lines) = extract_medical_export_text(lang, body, counter);
+    let badge = if matches!(lang, "dp" | "dossier") {
+        "Dossier Progressif"
+    } else {
+        "QCM Entraînement"
+    };
+    let mut html = format!(
+        "<div class=\"callout\" data-searchable=\"1\" style=\"margin:12px 0;padding:12px 14px;border:1px solid #cbd5e1;border-left:4px solid #0284c7;border-radius:8px;\"><div style=\"font-size:11px;font-weight:700;text-transform:uppercase;color:#0284c7;margin-bottom:4px;\">{}</div><div style=\"font-weight:700;margin-bottom:6px;\">{}</div>",
+        xml_escape(badge),
+        xml_escape(&heading)
+    );
+    for l in q_lines {
+        html.push_str(&format!("<p style=\"margin:3px 0;\">{}</p>", inline_md_to_html(&l)));
+    }
+    html.push_str("<p style=\"font-size:11px;opacity:0.65;margin-top:6px;\"><em>(Corrigé détaillé en Annexe en fin de document)</em></p></div>\n");
+    (html, corr_lines, heading)
+}
+
+fn render_medical_occlusion_for_export(
+    body: &str,
+    counter: usize,
+    img_by_key: &HashMap<String, (String, String, String)>,
+    used_inline_att_ids: &mut HashSet<String>,
+) -> (String, Vec<String>, String) {
+    let (heading, q_lines, corr_lines) = extract_medical_export_text("occlusion", body, counter);
+    let mut img_ref = String::new();
+    let mut boxes: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for raw in body.lines() {
+        let t = raw.trim();
+        let low = t.to_ascii_lowercase();
+        if (low.starts_with("image:") || low.starts_with("src:")) && img_ref.is_empty() {
+            if let Some((_, v)) = t.split_once(':') {
+                img_ref = v.trim().to_string();
+            }
+        } else if low.starts_with("box:") {
+            let parts: Vec<&str> = t[4..].split('|').map(str::trim).collect();
+            let coords = if parts.len() >= 3 && !parts[0].contains(',') {
+                parts[1]
+            } else {
+                parts.first().copied().unwrap_or("")
+            };
+            let nums: Vec<f32> = coords
+                .split(',')
+                .filter_map(|s| s.trim().parse::<f32>().ok())
+                .collect();
+            if nums.len() == 4 {
+                boxes.push((nums[0], nums[1], nums[2], nums[3]));
+            }
+        }
+    }
+
+    let att_id = img_ref.strip_prefix("attachment:").unwrap_or("").trim();
+    let data_url_opt = if !att_id.is_empty() {
+        img_by_key.get(att_id).map(|(id, _, u)| {
+            used_inline_att_ids.insert(id.clone());
+            u.clone()
+        })
+    } else if img_ref.starts_with("data:image/") {
+        Some(img_ref)
+    } else {
+        None
+    };
+
+    let mut html = format!(
+        "<figure data-searchable=\"1\" style=\"margin:14px 0;padding:12px;border:1px solid #cbd5e1;border-radius:8px;page-break-inside:avoid;\"><div style=\"font-weight:700;margin-bottom:8px;\">{}</div>",
+        xml_escape(&heading)
+    );
+    if let Some(url) = data_url_opt {
+        html.push_str(&format!(
+            "<div style=\"position:relative;display:inline-block;max-width:100%;\"><img src=\"{}\" style=\"max-width:100%;max-height:190mm;display:block;border-radius:6px;\" />",
+            url
+        ));
+        for (idx, (x, y, w, h)) in boxes.iter().enumerate() {
+            html.push_str(&format!(
+                "<div style=\"position:absolute;left:{x:.1}%;top:{y:.1}%;width:{w:.1}%;height:{h:.1}%;background:#0284c7;border:2px solid #ffffff;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#ffffff;font-weight:700;font-size:11px;\">#{}</div>",
+                idx + 1
+            ));
+        }
+        html.push_str("</div>");
+    }
+    for ql in q_lines {
+        html.push_str(&format!("<p style=\"margin:4px 0;font-size:12px;\">{}</p>", xml_escape(&ql)));
+    }
+    html.push_str("</figure>\n");
+    (html, corr_lines, heading)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_interactive_html;
+
+    #[test]
+    fn html_and_pdf_export_syntax_highlights_code_blocks() {
+        let md = "```sql\nSELECT loc, 42 FROM dept WHERE loc = 'PARIS'; -- filtre\n```";
+        let html = build_interactive_html("SQL Test", md, false, &[], true);
+        assert!(html.contains(r#"<span class="tok-kw">SELECT</span>"#));
+        assert!(html.contains(r#"<span class="tok-num">42</span>"#));
+        assert!(html.contains(r#"<span class="tok-str">&apos;PARIS&apos;</span>"#));
+        assert!(html.contains(r#"<span class="tok-cmt">-- filtre</span>"#));
+        assert!(html.contains("print-color-adjust: exact"));
+    }
+
+    #[test]
+    fn pdf_export_renders_medical_blocks_with_annex_corrections() {
+        let md = "```dp\ntitle=DP Cardio\nvignette=Patient 60 ans\n[Q1]\nQuestion: Signe ?\n- [x] Orthopnée :: Dyspnée décubitus\n- [ ] Bradycardie :: Rare\nExplication: Pensez OAP.\n```";
+        let html = build_interactive_html("Cardio Test", md, false, &[], true);
+        assert!(html.contains("DP Cardio"));
+        assert!(html.contains("Annexe — Corrigés détaillés"));
+        assert!(html.contains("Dyspnée décubitus"));
+        assert!(html.contains("Pensez OAP."));
+    }
 }

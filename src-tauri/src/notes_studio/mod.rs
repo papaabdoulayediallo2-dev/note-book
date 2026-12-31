@@ -259,6 +259,20 @@ pub struct NotesStudioConfig {
     pub git_sync_mirror: bool,
     #[serde(default)]
     pub bear_smart_hide: bool,
+    #[serde(default = "default_true")]
+    pub show_line_numbers: bool,
+    #[serde(default = "default_true")]
+    pub word_autocomplete: bool,
+    #[serde(default = "default_true")]
+    pub auto_pairs_enabled: bool,
+    #[serde(default)]
+    pub show_column_guide: bool,
+    #[serde(default)]
+    pub highlight_active_line: bool,
+    #[serde(default)]
+    pub typewriter_mode: bool,
+    #[serde(default = "default_true")]
+    pub split_scroll_sync: bool,
 }
 
 impl Default for NotesStudioConfig {
@@ -279,6 +293,13 @@ impl Default for NotesStudioConfig {
             auto_lock_minutes: 0,
             git_sync_mirror: false,
             bear_smart_hide: false,
+            show_line_numbers: true,
+            word_autocomplete: true,
+            auto_pairs_enabled: true,
+            show_column_guide: false,
+            highlight_active_line: false,
+            typewriter_mode: false,
+            split_scroll_sync: true,
         }
     }
 }
@@ -295,12 +316,28 @@ pub struct MountedDocFolder {
     pub added_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderPcFile {
+    pub id: String,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    pub name: String,
+    pub path: String,
+    pub ext: String,
+    pub kind: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    pub added_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct NotesStoreData {
     #[serde(default)]
     pub notes: Vec<NoteRecord>,
     #[serde(default)]
     pub folders: Vec<NoteFolder>,
+    #[serde(default)]
+    pub folder_files: Vec<FolderPcFile>,
     #[serde(default)]
     pub mounted_folders: Vec<MountedDocFolder>,
     #[serde(default)]
@@ -325,6 +362,8 @@ pub struct NotesStoreData {
 pub struct NotesWorkspaceSnapshot {
     pub notes: Vec<NoteRecord>,
     pub folders: Vec<NoteFolder>,
+    #[serde(default)]
+    pub folder_files: Vec<FolderPcFile>,
     pub tag_metas: HashMap<String, TagMeta>,
     pub templates: Vec<NoteTemplate>,
     pub config: NotesStudioConfig,
@@ -1197,6 +1236,7 @@ impl NotesStudioStore {
         NotesWorkspaceSnapshot {
             notes,
             folders: guard.folders.clone(),
+            folder_files: guard.folder_files.clone(),
             tag_metas: guard.tag_metas.clone(),
             templates,
             config: guard.config.clone(),
@@ -1326,8 +1366,119 @@ impl NotesStudioStore {
                 rehomed += 1;
             }
         }
+        for pf in &mut guard.folder_files {
+            if pf.folder_id.as_deref() == Some(&id) {
+                pf.folder_id = parent_of_deleted.clone();
+                rehomed += 1;
+            }
+        }
         self.persist_locked(&guard)?;
         Ok(rehomed)
+    }
+
+    pub fn add_pc_files_to_folder(
+        &self,
+        folder_id: Option<String>,
+        paths: &[PathBuf],
+    ) -> Result<Vec<FolderPcFile>, String> {
+        let mut guard = self.state.write();
+        let target_folder = folder_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "__unfiled__")
+            .map(|s| s.to_string());
+        if let Some(fid) = &target_folder {
+            if !guard.folders.iter().any(|f| &f.id == fid) {
+                return Err("Dossier cible introuvable.".to_string());
+            }
+        }
+        let mut changed = false;
+        for p in paths {
+            let Some(item) = docs_viewer::file_item_from_path(p) else {
+                continue;
+            };
+            let canonical = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+            let path_str = canonical.to_string_lossy().to_string();
+            let already = guard.folder_files.iter().any(|existing| {
+                existing.folder_id == target_folder
+                    && existing.path.eq_ignore_ascii_case(&path_str)
+            });
+            if already {
+                continue;
+            }
+            guard.folder_files.push(FolderPcFile {
+                id: Uuid::new_v4().to_string(),
+                folder_id: target_folder.clone(),
+                name: item.name,
+                path: path_str,
+                ext: item.ext,
+                kind: item.kind,
+                size_bytes: item.size_bytes,
+                added_at: now_iso(),
+            });
+            changed = true;
+        }
+        if changed {
+            self.persist_locked(&guard)?;
+        }
+        Ok(guard.folder_files.clone())
+    }
+
+    pub fn add_pc_file_data_url_to_folder(
+        &self,
+        folder_id: Option<String>,
+        filename: String,
+        data_url: String,
+    ) -> Result<Vec<FolderPcFile>, String> {
+        let b64_part = data_url.split(',').nth(1).unwrap_or(&data_url);
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64_part.trim())
+            .map_err(|e| format!("Décodage fichier impossible : {e}"))?;
+        let dir = self.root_dir().join("folder_files");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Création dossier folder_files impossible : {e}"))?;
+        let clean_name: String = filename
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ') { c } else { '_' })
+            .collect();
+        let file_id = Uuid::new_v4().to_string();
+        let stored_name = format!("{}_{}", &file_id[..8], clean_name);
+        let dest = dir.join(&stored_name);
+        std::fs::write(&dest, &bytes).map_err(|e| format!("Écriture fichier impossible : {e}"))?;
+        self.add_pc_files_to_folder(folder_id, &[dest])
+    }
+
+    pub fn move_pc_file_to_folder(
+        &self,
+        file_id: String,
+        folder_id: Option<String>,
+    ) -> Result<Vec<FolderPcFile>, String> {
+        let mut guard = self.state.write();
+        let target_folder = folder_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "__unfiled__")
+            .map(|s| s.to_string());
+        if let Some(fid) = &target_folder {
+            if !guard.folders.iter().any(|f| &f.id == fid) {
+                return Err("Dossier cible introuvable.".to_string());
+            }
+        }
+        let pos = guard
+            .folder_files
+            .iter()
+            .position(|pf| pf.id == file_id)
+            .ok_or_else(|| "Fichier introuvable dans le dossier.".to_string())?;
+        guard.folder_files[pos].folder_id = target_folder;
+        self.persist_locked(&guard)?;
+        Ok(guard.folder_files.clone())
+    }
+
+    pub fn remove_pc_file_from_folder(&self, file_id: String) -> Result<Vec<FolderPcFile>, String> {
+        let mut guard = self.state.write();
+        guard.folder_files.retain(|pf| pf.id != file_id);
+        self.persist_locked(&guard)?;
+        Ok(guard.folder_files.clone())
     }
 
     pub fn move_notes_to_folder(
@@ -1421,6 +1572,7 @@ impl NotesStudioStore {
 
     pub fn get_or_create_journal_today(&self) -> Result<NoteRecord, String> {
         let today = today_ymd();
+        let mut carried_section = String::new();
         {
             let guard = self.state.read();
             if let Some(existing) = guard
@@ -1430,10 +1582,43 @@ impl NotesStudioStore {
             {
                 return Ok(existing.clone());
             }
+            if let Some(prev_journal) = guard
+                .notes
+                .iter()
+                .filter(|n| {
+                    n.is_journal
+                        && !n.is_trashed
+                        && n.journal_date.as_deref().map(|d| d < today.as_str()).unwrap_or(false)
+                })
+                .max_by(|a, b| a.journal_date.cmp(&b.journal_date))
+            {
+                let mut seen = std::collections::HashSet::new();
+                let mut tasks = Vec::new();
+                for line in prev_journal.content.lines() {
+                    let tr = line.trim();
+                    let rest = tr
+                        .strip_prefix("- [ ] ")
+                        .or_else(|| tr.strip_prefix("* [ ] "));
+                    if let Some(txt) = rest {
+                        let clean = txt.trim();
+                        if !clean.is_empty() && seen.insert(clean.to_lowercase()) {
+                            tasks.push(format!("- [ ] {}", clean));
+                        }
+                    }
+                }
+                if !tasks.is_empty() {
+                    let prev_date = prev_journal.journal_date.as_deref().unwrap_or("veille");
+                    carried_section = format!(
+                        "## Tâches reportées de la veille ({})\n{}\n\n",
+                        prev_date,
+                        tasks.join("\n")
+                    );
+                }
+            }
         }
         let body = format!(
-            "# Journal du {}\n\n#journal/quotidien\n\n## Intentions du jour\n- [ ] Priorité #1\n- [ ] Revue rapide des notes\n\n## Notes & réflexions\n\n",
-            today
+            "# Journal du {}\n\n#journal/quotidien\n\n{}## Intentions du jour\n- [ ] Priorité #1\n- [ ] Revue rapide des notes\n\n## Notes & réflexions\n\n",
+            today, carried_section
         );
         self.create_note(CreateNoteInput {
             title: Some(format!("Journal — {}", today)),
@@ -2099,6 +2284,70 @@ pub fn builtin_templates() -> Vec<NoteTemplate> {
             is_builtin: true,
             content: "# Projet — [Nom]\n\n#travail/projets\n\n| Jalon | Cible | Statut |\n| --- | --- | --- |\n| Phase 1 — Prototype | S+1 | En cours |\n| Phase 2 — Bêta | S+3 | À faire |\n\n## Livrables\n- [ ] Cahier des charges validé\n- [ ] Revue finale & mise en production\n".into(),
         },
+        NoteTemplate {
+            id: "tpl-math-physics".into(),
+            name: "Fiche de révision Maths / Physique".into(),
+            category: "Études & Sciences".into(),
+            description: "Théorèmes, formules LaTeX, courbe interactive et exercices types.".into(),
+            is_builtin: true,
+            content: "# Fiche de Révision — [Chapitre]\n\n#etudes/maths #sciences/fiches\n\n## Définitions & Théorèmes essentiels\n> [!IMPORTANT]\n> Énoncé exact du théorème à retenir.\n\nFormule clé : $$f(x) = \\int_{a}^{b} u(t)\\,dt$$\n\n## Exemple visuel & Tableau de variations\n```plot\nxmin=-3\nxmax=3\nderivative=true\nx^3 - 3*x\n```\n\n```variation\nx: -∞, -1, 1, +∞\nf'(x): +, 0, -, 0, +\nf(x): -∞, ↗, 2, ↘, -2, ↗, +∞\n```\n\n## Pièges classiques & Entraînement\n- [ ] Refaire la démonstration principale\n- [ ] Vérifier les cas limites / valeurs interdites\n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-lab-report".into(),
+            name: "Compte-rendu de TP / Labo".into(),
+            category: "Études & Sciences".into(),
+            description: "Objectif, montage/circuit, tableau de mesures, incertitudes et conclusion.".into(),
+            is_builtin: true,
+            content: "# Compte-rendu TP — [Titre]\n\n#etudes/tp #physique\n\n## 1. Objectif & Principe théorique\nDécrire le phénomène étudié et la grandeur mesurée.\n\n## 2. Schéma du montage\n```circuit\n[V:5V] -- [R:1kΩ] -- [C:10µF] -- [GND]\n```\n\n## 3. Tableau de mesures\n| Essai | Grandeur X | Grandeur Y | Écart (%) |\n| --- | --- | --- | --- |\n| 1 | 1.0 | 2.4 | 1.2% |\n| 2 | 2.0 | 4.9 | 0.8% |\n\n## 4. Analyse & Conclusion\n- **Incertitude estimée** : $\\Delta Y = \\pm 0.05$\n- **Interprétation** : \n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-sql-oracle".into(),
+            name: "Fiche SQL & Oracle PL/SQL".into(),
+            category: "Dev & Tech".into(),
+            description: "Modèle relationnel ER Mermaid, requêtes SQL avancées et bloc PL/SQL.".into(),
+            is_builtin: true,
+            content: "# Fiche SQL / Oracle — [Thème]\n\n#dev/sql #oracle\n\n## Modèle Entité-Association\n```mermaid\nerDiagram\n  DEPT ||--o{ EMP : emploie\n  DEPT { number deptno PK string dname string loc }\n  EMP { number empno PK string ename number sal number deptno FK }\n```\n\n## Requêtes essentielles\n```sql\nSELECT d.dname, COUNT(e.empno) AS nb_employes, ROUND(AVG(e.sal), 2) AS moy_sal\nFROM dept d\nLEFT JOIN emp e ON e.deptno = d.deptno\nGROUP BY d.dname\nORDER BY nb_employes DESC;\n```\n\n## Procédure PL/SQL type\n```plsql\nCREATE OR REPLACE PROCEDURE maj_salaire(p_deptno IN NUMBER, p_taux IN NUMBER) AS\nBEGIN\n  UPDATE emp SET sal = sal * (1 + p_taux) WHERE deptno = p_deptno;\n  COMMIT;\nEND;\n/\n```\n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-calculus-study".into(),
+            name: "Étude de fonction & Dérivées".into(),
+            category: "Études & Sciences".into(),
+            description: "Plan complet d'analyse : domaine, limites, f', f'', variations et primitive.".into(),
+            is_builtin: true,
+            content: "# Étude de la fonction — $f(x)$\n\n#etudes/analyse\n\n## 1. Domaine de définition & Parité\n$$D_f = \\mathbb{R}$$\n\n## 2. Limites aux bornes\n$$\\lim_{x \\to -\\infty} f(x) = \\dots \\qquad \\lim_{x \\to +\\infty} f(x) = \\dots$$\n\n## 3. Dérivées f'(x) & f''(x) (Convexité)\n- $$f'(x) = \\dots$$\n- $$f''(x) = \\dots$$\n\n## 4. Tableau de variations & Courbe\n*Utilisez Ctrl+M → Calculatrice CAS complète → Étude complète pour remplir automatiquement !*\n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-med-item".into(),
+            name: "Fiche Pathologie / Item Médecine".into(),
+            category: "Médecine & Santé".into(),
+            description: "Plan complet ECN/EDN : Définition, Épidémio, Physiopath, Clinique, Paraclinique, PEC & Gravité.".into(),
+            is_builtin: true,
+            content: "# Item [N°] — [Nom de la pathologie]\n\n#medecine/item #R1\ndiscipline:: Cardiologie\ntour:: R1\nrang:: Rang A\n\n> [!WARNING] Signes de gravité / Urgence vitale\n> - Choc, détresse respiratoire, trouble de conscience ($GCS \\le 8$)\n\n## 1. Définition & Épidémiologie\n- **Définition** :: ...\n- **Facteurs de risque** : \n\n## 2. Physiopathologie\n- Mécanisme principal :: ...\n\n## 3. Diagnostic positif (Clinique & Paraclinique)\n### Signes fonctionnels & Examen physique\n- **Signe pathognomonique** : {{À compléter}}\n\n### Examens complémentaires\n- **1re intention** : \n- **Biologie** : NFS, Ionogramme, Créatinine, CRP\n\n## 4. Diagnostics différentiels\n- \n\n## 5. Prise en charge & Surveillance\n- **Traitement étiologique** : \n- **Traitement symptomatique** : \n- **Surveillance** : Clinique (constantes) & Paraclinique\n\n## 6. Entraînement QCM Concours\n```qcm\nQ: À propos de [Pathologie], quelle(s) proposition(s) est/sont exacte(s) ?\n- [x] Proposition A exacte :: Justification clinique concise\n- [ ] Proposition B fausse :: Piège classique à éviter\n- [x] Proposition C exacte :: Référence recommandation\n- [ ] Proposition D fausse :: Contre-indication majeure\n- [ ] Proposition E fausse :: Diagnostic différentiel\nExplication: Synthèse des points clés à retenir pour le tour R2.\n```\n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-med-pharma".into(),
+            name: "Fiche Médicament & Pharmacologie".into(),
+            category: "Médecine & Santé".into(),
+            description: "DCI, Classe, Mécanisme d'action, Indications, Contre-indications, EI & Surveillance.".into(),
+            is_builtin: true,
+            content: "# Pharmacologie — [DCI / Classe thérapeutique]\n\n#medecine/pharma\nclasse:: \ndci:: \n\n## 1. Mécanisme d'action & Pharmacocinétique\n- **Cible** :: Récepteur / Enzyme\n- **Métabolisme / Élimination** : Hépatique / Rénale (adapter si $DFG < 30\\text{ mL/min}$)\n\n## 2. Indications principales\n- \n\n## 3. Contre-indications absolues & relatives\n> [!CAUTION] Contre-indications majeures\n> - Grossesse / Allaitement : ...\n> - Interactions médicamenteuses à risque : \n\n## 4. Effets indésirables notables\n- Fréquents :: ...\n- Graves (arrêt immédiat) :: ...\n\n## 5. Bilan pré-thérapeutique & Surveillance\n| Moment | Paramètre clinique | Paramètre biologique |\n| --- | --- | --- |\n| Pré-thérapeutique | PA, FC, Poids | Ionogramme, Créatinine, BHC |\n| Suivi | Tolérance | K+, DFG, Transaminases |\n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-med-soap".into(),
+            name: "Observation Clinique & Garde (SOAP)".into(),
+            category: "Médecine & Santé".into(),
+            description: "Observation structurée d'étudiant hospitalier : Motif, ATCD, Appareils, Hypothèses & CAT.".into(),
+            is_builtin: true,
+            content: "# Observation Médicale — [Initiales / Service]\n\n#medecine/stage #clinique\n\n- **Motif d'hospitalisation** : \n- **Constantes** : PA $\\dots/\\dots$ mmHg · FC $\\dots$/min · SpO2 $\\dots$% AA · T° $\\dots$°C · FR $\\dots$/min · GCS $15/15$\n\n## S — Subjectif (Interrogatoire)\n- **ATCD médicaux & chirurgicaux** : \n- **Traitements habituels & Allergies** : \n- **Mode de vie** : Tabac ($\\dots$ PA), Autonomie\n- **Histoire de la maladie** : \n\n## O — Objectif (Examen par appareil)\n- **Cardiovasculaire** : BDC réguliers, pas de souffle, pouls perçus, pas d'OMI\n- **Pleuro-pulmonaire** : MV symétrique, pas de foyer\n- **Abdominal** : Souple, dépressible, indolore\n- **Neurologique** : Pas de déficit sensitivo-moteur\n\n## A — Analyse & Hypothèses diagnostiques\n1. Hypothèse principale : \n2. Diagnostics différentiels : \n\n## P — Plan / Conduite à tenir (CAT)\n- [ ] Bilan biologique : NFS, CRP, Ionogramme, Créatinine, BHC\n- [ ] Imagerie demandée : \n- [ ] Prescriptions & Surveillance : \n".into(),
+        },
+        NoteTemplate {
+            id: "tpl-med-dp".into(),
+            name: "Dossier Progressif Type Concours (DP)".into(),
+            category: "Médecine & Santé".into(),
+            description: "Énoncé clinique commun avec questions séquentielles verrouillées et barème discordances.".into(),
+            is_builtin: true,
+            content: "# Dossier Progressif — [Cas Clinique]\n\n#medecine/dp #concours\n\n```dp\ntitle=DP : Dyspnée aiguë aux urgences\nvignette=Un patient de 68 ans, tabagique à 40 PA, hypertendu traité, consulte aux urgences pour dyspnée d'aggravation rapide depuis 48h avec douleur basithoracique droite et fièvre à 38,8°C. Constantes : PA 105/65 mmHg, FC 112/min, FR 28/min, SpO2 88% en air ambiant.\n\n[Q1]\nQuestion: Quel(s) signe(s) de gravité immédiat(s) présente ce patient dès l'accueil ?\n- [x] Polypnée (FR ≥ 25/min) :: Critère majeur de gravité respiratoire / qSOFA\n- [x] Hypoxémie sévère (SpO2 < 90% en air ambiant) :: Nécessite O2 titré immédiat\n- [x] Tachycardie > 100/min associée à PAS limite :: Retentissement hémodynamique / sepsis\n- [ ] Tabagisme à 40 PA :: Facteur de risque chronique, pas un signe de gravité aigu\n- [ ] Âge de 68 ans :: Terrain à surveiller mais pas un signe vital aigu\nExplication: L'association FR ≥ 22/min et hypotension/tachycardie impose une évaluation qSOFA et une oxygénothérapie immédiate.\n\n[Q2]\nQuestion: Quel bilan de première intention demandez-vous en urgence ?\n- [x] Radiographie thoracique (ou TDM si doute) :: Recherche de foyer pneumonique / épanchement\n- [x] Gaz du sang artériels :: Quantifie PaO2, PaCO2 (hypercapnie sur terrain BPCO) et lactates\n- [x] Hémocultures (2 paires) + NFS, CRP, Ionogramme, Créatinine :: Bilan infectieux et de retentissement\n- [ ] Épreuve d'effort :: Formelle contre-indication en phase aiguë instable\n- [ ] Spirométrie en urgence :: Contre-indiquée / ininterprétable en détresse respiratoire\nExplication: Chez un tabagique hypoxémique fébrile, GDS artériels + imagerie thoracique + hémocultures avant antibiothérapie guident la prise en charge.\n```\n".into(),
+        },
     ]
 }
 
@@ -2116,7 +2365,7 @@ fn sort_notes(notes: &mut [NoteRecord], sort_by: &str) {
 
 fn seed_welcome_notes(data: &mut NotesStoreData) {
     let now = now_iso();
-    let welcome_md = r#"# Bienvenue dans Notes Pro & Wiki
+    let welcome_md = r#"# Note-Book
 
 #guides/demarrage #productivite #wiki personnel#
 
@@ -2138,7 +2387,7 @@ Note-Book réunit une écriture Markdown fluide, un Wiki personnel, des bases re
 
 ```rust
 pub fn salut_wiki(nom: &str) -> String {
-    format!("Bienvenue dans Notes Pro, {nom} !")
+    format!("Note-Book prêt pour {nom} !")
 }
 ```
 
@@ -2157,7 +2406,7 @@ flowchart LR
 
 #guides/wiki #dev/rust
 
-Cette note illustre les **WikiLinks** et **Backlinks** automatiques vers [[Bienvenue dans Notes Pro & Wiki]].
+Cette note illustre les **WikiLinks** et **Backlinks** automatiques vers [[Note-Book]].
 
 ## Formules & Diagrammes
 Identité remarquable :
@@ -2173,7 +2422,7 @@ Vous pouvez basculer la direction RTL par note pour rédiger en arabe, hébreu o
 "#;
 
     for (idx, (title, body)) in [
-        ("Bienvenue dans Notes Pro & Wiki", welcome_md),
+        ("Note-Book", welcome_md),
         ("Architecture Wiki", wiki_md),
     ]
     .into_iter()
@@ -2238,4 +2487,98 @@ Vous pouvez basculer la direction RTL par note pour rédiger en arabe, hébreu o
             pinned: true,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CreateNoteInput, NotesStudioConfig, NotesStudioStore};
+
+    #[test]
+    fn notes_studio_config_defaults_enable_pro_features() {
+        let cfg = NotesStudioConfig::default();
+        assert!(cfg.show_line_numbers);
+        assert!(cfg.word_autocomplete);
+        assert!(cfg.auto_pairs_enabled);
+        assert!(cfg.split_scroll_sync);
+        assert!(!cfg.highlight_active_line);
+        assert!(!cfg.show_column_guide);
+    }
+
+    #[test]
+    fn notes_store_lock_and_unlock_aes_gcm_roundtrip() {
+        let tmp_dir = std::env::temp_dir().join(format!("nb_test_{}", uuid::Uuid::new_v4()));
+        let store = NotesStudioStore::load_from_dir(tmp_dir.clone());
+        let created = store
+            .create_note(CreateNoteInput {
+                title: Some("Secret Note".to_string()),
+                content: Some("Contenu confidentiel #sec/aes\n- [ ] Vérifier".to_string()),
+                tags: None,
+                is_journal: None,
+                journal_date: None,
+                direction: None,
+                view_mode: None,
+                folder_id: None,
+                parent_id: None,
+            })
+            .expect("create note");
+
+        assert_eq!(created.todo_total, 1);
+        assert!(created.tags.contains(&"sec/aes".to_string()));
+
+        let locked = store.lock_note(&created.id, "MotDePasse123!").expect("lock note");
+        assert!(locked.is_locked);
+        assert!(locked.content.is_empty());
+
+        let bad_unlock = store.unlock_note(&created.id, "MauvaisMdp", false);
+        assert!(bad_unlock.is_err());
+
+        let unlocked = store
+            .unlock_note(&created.id, "MotDePasse123!", false)
+            .expect("unlock note");
+        assert!(unlocked.1.contains("Contenu confidentiel"));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn notes_store_folder_pc_files_lifecycle() {
+        let tmp_dir = std::env::temp_dir().join(format!("nb_pcfiles_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let sample_file = tmp_dir.join("Cours_SQL.pdf");
+        std::fs::write(&sample_file, b"%PDF-1.4\n").expect("write sample");
+
+        let store = NotesStudioStore::load_from_dir(tmp_dir.clone());
+        let fld = store.create_folder("SQL".to_string(), None, None, None).expect("create folder");
+        let added = store
+            .add_pc_files_to_folder(Some(fld.id.clone()), &[sample_file.clone()])
+            .expect("add pc file");
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].folder_id.as_deref(), Some(fld.id.as_str()));
+        assert_eq!(added[0].name, "Cours_SQL.pdf");
+        assert_eq!(added[0].kind, "pdf");
+
+        // Moving to root clears folder_id
+        let moved = store
+            .move_pc_file_to_folder(added[0].id.clone(), None)
+            .expect("move to root");
+        assert_eq!(moved[0].folder_id, None);
+
+        // Moving back and deleting folder rehomes to root
+        store
+            .move_pc_file_to_folder(added[0].id.clone(), Some(fld.id.clone()))
+            .expect("move back");
+        store.delete_folder(fld.id.clone()).expect("delete folder");
+        let snap = store.snapshot();
+        assert_eq!(snap.folder_files.len(), 1);
+        assert_eq!(snap.folder_files[0].folder_id, None);
+
+        // Removal keeps real file intact on disk
+        let remaining = store
+            .remove_pc_file_from_folder(added[0].id.clone())
+            .expect("remove pc file");
+        assert!(remaining.is_empty());
+        assert!(sample_file.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 }

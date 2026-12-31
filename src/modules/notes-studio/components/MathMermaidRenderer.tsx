@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Code2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Code2, Download, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import mermaid from 'mermaid';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
@@ -65,9 +65,11 @@ const GREEK_MAP: Record<string, string> = {
   '\\mod': 'mod', '\\bmod': 'mod', '\\arg': 'arg',
   '\\max': 'max', '\\min': 'min', '\\sup': 'sup', '\\inf': 'inf',
   '\\limsup': 'lim sup', '\\liminf': 'lim inf',
-  '\\,': ' ', '\\;': ' ', '\\:': ' ', '\\quad': '  ', '\\qquad': '   ',
-  '\\!': '', '\\left': '', '\\right': '', '\\{': '{', '\\}': '}',
-  '\\|': '‖', '\\%': '%', '\\text': '',
+  '\\,': '\u00A0', '\\;': '\u00A0', '\\:': '\u00A0', '\\quad': '\u00A0\u00A0', '\\qquad': '\u00A0\u00A0\u00A0',
+  '\\!': '', '\\left': '', '\\right': '', '\\big': '', '\\Big': '', '\\bigg': '', '\\Bigg': '',
+  '\\displaystyle': '', '\\textstyle': '', '\\scriptstyle': '', '\\scriptscriptstyle': '',
+  '\\limits': '', '\\nolimits': '',
+  '\\{': '{', '\\}': '}', '\\|': '‖', '\\%': '%', '\\text': '',
 };
 
 const BLACKBOARD_MAP: Record<string, string> = {
@@ -155,20 +157,75 @@ function renderTexNodes(tex: string, keyPrefix = 'm'): React.ReactNode[] {
       }
     }
 
-    if (tex.startsWith('\\frac', i) || tex.startsWith('\\tfrac', i) || tex.startsWith('\\cfrac', i)) {
+    if (
+      tex.startsWith('\\frac', i) ||
+      tex.startsWith('\\dfrac', i) ||
+      tex.startsWith('\\tfrac', i) ||
+      tex.startsWith('\\cfrac', i)
+    ) {
       const cmdLen = tex.startsWith('\\frac', i) ? 5 : 6;
-      const [num, afterNum] = readGroup(tex, i + cmdLen);
-      const [den, afterDen] = readGroup(tex, afterNum);
+      if (!/[A-Za-z]/.test(tex[i + cmdLen] ?? '')) {
+        const [num, afterNum] = readGroup(tex, i + cmdLen);
+        const [den, afterDen] = readGroup(tex, afterNum);
+        nodes.push(
+          <span
+            key={`${keyPrefix}-f-${i}`}
+            className="inline-flex flex-col items-center align-middle mx-1 text-[0.86em] leading-tight"
+          >
+            <span className="px-1 border-b border-current">{renderTexNodes(num, `${keyPrefix}n${i}`)}</span>
+            <span className="px-1 pt-0.5">{renderTexNodes(den, `${keyPrefix}d${i}`)}</span>
+          </span>,
+        );
+        i = afterDen;
+        continue;
+      }
+    }
+
+    if (tex.startsWith('\\ce', i) && (tex[i + 3] === '{' || tex[i + 3] === ' ')) {
+      let cPos = i + 3;
+      while (cPos < tex.length && tex[cPos] === ' ') cPos += 1;
+      const [chemRaw, afterChem] = readGroup(tex, cPos);
+      const tokens: React.ReactNode[] = [];
+      let k = 0;
+      while (k < chemRaw.length) {
+        const rest = chemRaw.slice(k);
+        if (rest.startsWith('<=>') || rest.startsWith('<->')) {
+          tokens.push(<span key={`ar-${k}`} className="mx-1">⇌</span>);
+          k += 3;
+        } else if (rest.startsWith('->')) {
+          tokens.push(<span key={`ar-${k}`} className="mx-1">→</span>);
+          k += 2;
+        } else if (rest.startsWith('<-')) {
+          tokens.push(<span key={`ar-${k}`} className="mx-1">←</span>);
+          k += 2;
+        } else if (chemRaw[k] === '^') {
+          const mSup = chemRaw.slice(k + 1).match(/^(\{[^}]+\}|[0-9]*[+-])/);
+          const supText = mSup ? mSup[1].replace(/^\{|\}$/g, '') : '↑';
+          tokens.push(<sup key={`sp-${k}`} className="text-[0.72em]">{supText}</sup>);
+          k += 1 + (mSup ? mSup[0].length : 0);
+        } else if (chemRaw[k] === 'v' && (k === 0 || chemRaw[k - 1] === ' ')) {
+          tokens.push(<span key={`pr-${k}`} className="mx-0.5">↓</span>);
+          k += 1;
+        } else if (
+          /[0-9]/.test(chemRaw[k]) &&
+          k > 0 &&
+          /[A-Za-z)\]]/.test(chemRaw[k - 1])
+        ) {
+          const mSub = chemRaw.slice(k).match(/^[0-9]+/);
+          const subStr = mSub ? mSub[0] : chemRaw[k];
+          tokens.push(<sub key={`sb-${k}`} className="text-[0.72em]">{subStr}</sub>);
+          k += subStr.length;
+        } else {
+          tokens.push(chemRaw[k]);
+          k += 1;
+        }
+      }
       nodes.push(
-        <span
-          key={`${keyPrefix}-f-${i}`}
-          className="inline-flex flex-col items-center align-middle mx-1 text-[0.86em] leading-tight"
-        >
-          <span className="px-1 border-b border-current">{renderTexNodes(num, `${keyPrefix}n${i}`)}</span>
-          <span className="px-1 pt-0.5">{renderTexNodes(den, `${keyPrefix}d${i}`)}</span>
+        <span key={`${keyPrefix}-ce-${i}`} className="not-italic font-sans inline-flex items-baseline">
+          {tokens}
         </span>,
       );
-      i = afterDen;
+      i = afterChem;
       continue;
     }
 
@@ -317,9 +374,32 @@ function renderTexNodes(tex: string, keyPrefix = 'm'): React.ReactNode[] {
       const cmdMatch = tex.slice(i).match(/^\\([A-Za-z]+|[,;:!{}|%])/);
       if (cmdMatch) {
         const full = cmdMatch[0];
-        if (full === '\\text' || full === '\\mathrm') {
+        if ((full === '\\left' || full === '\\right') && tex[i + full.length] === '.') {
+          i += full.length + 1;
+          continue;
+        }
+        if (
+          full === '\\text' ||
+          full === '\\mathrm' ||
+          full === '\\operatorname' ||
+          full === '\\mathsf' ||
+          full === '\\textbf' ||
+          full === '\\mathbf' ||
+          full === '\\boldsymbol' ||
+          full === '\\textit' ||
+          full === '\\mathit'
+        ) {
           const [txt, after] = readGroup(tex, i + full.length);
-          nodes.push(<span key={`${keyPrefix}-t-${i}`} className="not-italic font-sans">{txt}</span>);
+          const isBold = full === '\\textbf' || full === '\\mathbf' || full === '\\boldsymbol';
+          const isItalic = full === '\\textit' || full === '\\mathit';
+          nodes.push(
+            <span
+              key={`${keyPrefix}-t-${i}`}
+              className={`${isItalic ? 'italic' : 'not-italic'} ${isBold ? 'font-bold' : ''} font-sans`}
+            >
+              {txt}
+            </span>,
+          );
           i = after;
           continue;
         }
@@ -384,12 +464,23 @@ function renderTexNodes(tex: string, keyPrefix = 'm'): React.ReactNode[] {
           i = after;
           continue;
         }
-        if (full === '\\xleftarrow') {
-          const [lbl, after] = readGroup(tex, i + 11);
+        if (full === '\\xleftarrow' || full === '\\xrightarrow') {
+          let cursor = i + full.length;
+          let subLbl: string | null = null;
+          if (tex[cursor] === '[') {
+            const closeBr = tex.indexOf(']', cursor + 1);
+            if (closeBr > cursor) {
+              subLbl = tex.slice(cursor + 1, closeBr);
+              cursor = closeBr + 1;
+            }
+          }
+          const [lbl, after] = readGroup(tex, cursor);
+          const arrowChar = full === '\\xleftarrow' ? '⟵' : '⟶';
           nodes.push(
-            <span key={`${keyPrefix}-xla-${i}`} className="inline-flex flex-col items-center align-middle leading-none mx-1">
-              <span className="text-[0.65em]">{renderTexNodes(lbl, `${keyPrefix}xll${i}`)}</span>
-              <span>⟵</span>
+            <span key={`${keyPrefix}-xar-${i}`} className="inline-flex flex-col items-center align-middle leading-none mx-1">
+              {lbl && <span className="text-[0.65em]">{renderTexNodes(lbl, `${keyPrefix}xll${i}`)}</span>}
+              <span>{arrowChar}</span>
+              {subLbl && <span className="text-[0.65em]">{renderTexNodes(subLbl, `${keyPrefix}xls${i}`)}</span>}
             </span>,
           );
           i = after;
@@ -422,17 +513,6 @@ function renderTexNodes(tex: string, keyPrefix = 'm'): React.ReactNode[] {
           nodes.push(
             <span key={`${keyPrefix}-pm-${i}`} className="not-italic mx-1">
               (mod {renderTexNodes(inner, `${keyPrefix}pm${i}`)})
-            </span>,
-          );
-          i = after;
-          continue;
-        }
-        if (full === '\\xrightarrow') {
-          const [lbl, after] = readGroup(tex, i + 12);
-          nodes.push(
-            <span key={`${keyPrefix}-xra-${i}`} className="inline-flex flex-col items-center align-middle leading-none mx-1">
-              <span className="text-[0.65em]">{renderTexNodes(lbl, `${keyPrefix}xl${i}`)}</span>
-              <span>⟶</span>
             </span>,
           );
           i = after;
@@ -997,6 +1077,69 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
       >
         <span className="font-semibold uppercase tracking-wider">Diagramme Mermaid</span>
         <div className="flex items-center gap-1.5">
+          {!showRaw && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const rawSvg = renderedSvg;
+                  if (!rawSvg) return;
+                  const blob = new Blob([rawSvg], { type: 'image/svg+xml;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `diagramme-mermaid-${Date.now()}.svg`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                disabled={!renderedSvg}
+                className="px-1.5 py-0.5 rounded border text-[10px] hover:opacity-80 cursor-pointer disabled:opacity-40 inline-flex items-center gap-1"
+                style={{ borderColor: theme.border, color: theme.text }}
+                title="Exporter ce diagramme en SVG"
+              >
+                <Download className="w-3 h-3" /> SVG
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rawSvg = renderedSvg;
+                  if (!rawSvg) return;
+                  const normalized = normalizeMermaidSvgForExport(rawSvg);
+                  const wM = normalized.match(/width=["'](\d+)["']/i);
+                  const hM = normalized.match(/height=["'](\d+)["']/i);
+                  const w = wM ? parseInt(wM[1], 10) : 800;
+                  const h = hM ? parseInt(hM[1], 10) : 450;
+                  const img = new Image();
+                  const url = URL.createObjectURL(new Blob([normalized], { type: 'image/svg+xml;charset=utf-8' }));
+                  img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w * 2;
+                    canvas.height = h * 2;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) {
+                      ctx.fillStyle = theme.isDark ? '#0f172a' : '#ffffff';
+                      ctx.fillRect(0, 0, canvas.width, canvas.height);
+                      ctx.scale(2, 2);
+                      ctx.drawImage(img, 0, 0, w, h);
+                      const pngUrl = canvas.toDataURL('image/png');
+                      const a = document.createElement('a');
+                      a.href = pngUrl;
+                      a.download = `diagramme-mermaid-${Date.now()}.png`;
+                      a.click();
+                    }
+                    URL.revokeObjectURL(url);
+                  };
+                  img.src = url;
+                }}
+                disabled={!renderedSvg}
+                className="px-1.5 py-0.5 rounded border text-[10px] hover:opacity-80 cursor-pointer disabled:opacity-40 inline-flex items-center gap-1"
+                style={{ borderColor: theme.border, color: theme.text }}
+                title="Exporter ce diagramme en PNG haute définition"
+              >
+                <Download className="w-3 h-3" /> PNG
+              </button>
+            </>
+          )}
           {!showRaw && (
             <div className="inline-flex items-center gap-0.5 mr-1">
               <button

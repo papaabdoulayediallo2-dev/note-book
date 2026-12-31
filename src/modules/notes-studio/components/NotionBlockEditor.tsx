@@ -186,7 +186,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   return (
     <div className="space-y-2 p-4 overflow-y-auto h-full">
       <div className="flex items-center justify-between text-[11px] pb-2 border-b" style={{ borderColor: theme.border, color: theme.muted }}>
-        <span>Mode Blocs Notion (Glissez ⋮⋮ pour réorganiser · Zone droite → Colonnes 2 à 5)</span>
+        <span>Mode Blocs (Glissez ⋮⋮ pour réorganiser · Zone droite → Colonnes 2 à 5)</span>
         {!readOnly && (
           <button
             type="button"

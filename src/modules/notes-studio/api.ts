@@ -2,7 +2,7 @@ import { invokeCmd, listenEvent, type TauriCommandName } from '@api/client';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import type { Snippet, SnippetFormField, TextExpanderConfig } from '../../types';
 import type {
-  BacklinkHit, BulkImportReport, CreateNoteInput, ExternalDocContent, GistPublishResult,
+  BacklinkHit, BulkImportReport, CreateNoteInput, ExternalDocContent, ExternalDocSearchHit, FolderPcFile, GistPublishResult,
   GithubUpdateCheckResult, GitSyncStatus, MountedFileItem, MountedFolderTree, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded,
   NotesOcrResult, NotesSearchQuery, NotesStudioConfig, NotesUnlockResult, NotesWorkspaceSnapshot,
   OfficeEngineStatus, PageMetaInput, SaveNoteInput, SyncedBlockRecord, SyncOperationResult, TagMeta,
@@ -20,6 +20,8 @@ export type NotesStudioCommand =
   | 'save_snippet'
   | 'notes_add_attachment_data_url'
   | 'notes_add_attachment_file'
+  | 'notes_add_pc_file_data_url_to_folder'
+  | 'notes_add_pc_files_to_folder'
   | 'notes_backup_workspace_zip'
   | 'notes_create'
   | 'notes_create_folder'
@@ -29,6 +31,7 @@ export type NotesStudioCommand =
   | 'notes_duplicate'
   | 'notes_empty_trash'
   | 'notes_export_file'
+  | 'notes_export_folder_booklet'
   | 'notes_export_wiki_book'
   | 'notes_fetch_link_preview'
   | 'notes_get_backlinks'
@@ -46,8 +49,10 @@ export type NotesStudioCommand =
   | 'notes_mount_external_files'
   | 'notes_mount_external_folder'
   | 'notes_move_notes_to_folder'
+  | 'notes_move_pc_file_to_folder'
   | 'notes_open_detached_window'
   | 'notes_open_vault_folder'
+  | 'notes_parse_spreadsheet_bytes'
   | 'notes_publish_github_gist'
   | 'notes_read_attachment_data_url'
   | 'notes_read_external_doc'
@@ -55,6 +60,7 @@ export type NotesStudioCommand =
   | 'notes_reload_vault_from_disk'
   | 'notes_remove_attachment'
   | 'notes_remove_office_engine'
+  | 'notes_remove_pc_file_from_folder'
   | 'notes_rename_folder'
   | 'notes_rename_tag'
   | 'notes_render_office_to_pdf'
@@ -74,6 +80,7 @@ export type NotesStudioCommand =
   | 'notes_save_template'
   | 'notes_scan_wia_attachment'
   | 'notes_search'
+  | 'notes_search_external_docs'
   | 'notes_send_desktop_notification'
   | 'notes_set_flags'
   | 'notes_set_page_meta'
@@ -95,7 +102,8 @@ export type NotesStudioCommand =
   | 'whisper_download_model'
   | 'whisper_get_status'
   | 'whisper_start_dictation'
-  | 'whisper_stop_and_transcribe';
+  | 'whisper_stop_and_transcribe'
+  | 'whisper_transcribe_wav_b64';
 
 export function notesCall<T = unknown>(
   command: NotesStudioCommand & TauriCommandName,
@@ -192,6 +200,20 @@ export const notesApi = {
       output_path: outputPath ?? null,
       mermaid_svgs: mermaidSvgs ?? null,
     }),
+  exportFolderBooklet: (
+    title: string,
+    markdown: string,
+    format: 'pdf' | 'docx' | 'html' = 'pdf',
+    outputPath?: string | null,
+    mermaidSvgs?: Record<string, string> | null,
+  ) =>
+    notesCall<string>('notes_export_folder_booklet', {
+      title,
+      markdown,
+      format,
+      output_path: outputPath ?? null,
+      mermaid_svgs: mermaidSvgs ?? null,
+    }),
   saveNotionDatabases: (databases: unknown) => notesCall<void>('notes_save_notion_databases', { databases }),
   saveSyncedBlock: (id: string, title: string, content: string) => notesCall<SyncedBlockRecord>('notes_save_synced_block', { id, title, content }),
   saveCanvases: (canvases: unknown) => notesCall<void>('notes_save_canvases', { canvases }),
@@ -240,10 +262,30 @@ export const notesApi = {
   saveExternalTextFile: (path: string, content: string) =>
     notesCall<void>('notes_save_external_text_file', { path, content }),
   listMountedFiles: () => notesCall<MountedFileItem[]>('notes_list_mounted_files'),
+  searchExternalDocs: (query: string) =>
+    notesCall<ExternalDocSearchHit[]>('notes_search_external_docs', { query }),
   mountExternalFiles: (filePaths?: string[] | null) =>
     notesCall<MountedFileItem[]>('notes_mount_external_files', { file_paths: filePaths ?? null }),
   unmountExternalFile: (path: string) =>
     notesCall<MountedFileItem[]>('notes_unmount_external_file', { path }),
+  addPcFilesToFolder: (folderId?: string | null, filePaths?: string[] | null) =>
+    notesCall<FolderPcFile[]>('notes_add_pc_files_to_folder', {
+      folder_id: folderId ?? null,
+      file_paths: filePaths ?? null,
+    }),
+  addPcFileDataUrlToFolder: (folderId: string | null | undefined, filename: string, dataUrl: string) =>
+    notesCall<FolderPcFile[]>('notes_add_pc_file_data_url_to_folder', {
+      folder_id: folderId ?? null,
+      filename,
+      data_url: dataUrl,
+    }),
+  movePcFileToFolder: (fileId: string, folderId?: string | null) =>
+    notesCall<FolderPcFile[]>('notes_move_pc_file_to_folder', {
+      file_id: fileId,
+      folder_id: folderId ?? null,
+    }),
+  removePcFileFromFolder: (fileId: string) =>
+    notesCall<FolderPcFile[]>('notes_remove_pc_file_from_folder', { file_id: fileId }),
   readExternalRawB64: (path: string) =>
     notesCall<string>('notes_read_external_raw_b64', { path }),
   renderOfficeToPdf: (path: string, includeNotes?: boolean | null) =>
@@ -253,8 +295,13 @@ export const notesApi = {
     }),
   whisperGetStatus: () => notesCall<{ engine_available: boolean; downloaded_models: string[]; active_model: string }>('whisper_get_status'),
   whisperDownloadEngine: () => notesCall<unknown>('whisper_download_engine'),
-  whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { modelId }),
-  whisperStart: (audioSource?: string | null) => notesCall<unknown>('whisper_start_dictation', { audioSource: audioSource ?? null }),
+  whisperDownloadModel: (modelId: string) => notesCall<unknown>('whisper_download_model', { model_id: modelId }),
+  whisperTranscribeWavB64: (wavB64: string, language?: string | null) =>
+    notesCall<{ text: string; duration_ms: number }>('whisper_transcribe_wav_b64', {
+      wav_b64: wavB64,
+      language: language ?? null,
+    }),
+  whisperStart: (audioSource?: string | null) => notesCall<unknown>('whisper_start_dictation', { audio_source: audioSource ?? null }),
   whisperStopAndTranscribe: () => notesCall<{ text: string; duration_ms: number }>('whisper_stop_and_transcribe'),
   whisperCancel: () => notesCall<unknown>('whisper_cancel_dictation'),
   openFileInOs: (path: string) => notesCall<string>('open_file_in_os', { path }),
@@ -284,6 +331,11 @@ export const notesApi = {
   getOfficeEngineStatus: () => notesCall<OfficeEngineStatus>('notes_get_office_engine_status'),
   installOfficeEngine: () => notesCall<OfficeEngineStatus>('notes_install_office_engine'),
   removeOfficeEngine: () => notesCall<OfficeEngineStatus>('notes_remove_office_engine'),
+  parseSpreadsheetBytes: (filename: string, base64Data: string) =>
+    notesCall<Array<{ name: string; rows: string[][] }>>('notes_parse_spreadsheet_bytes', {
+      filename,
+      base64_data: base64Data,
+    }),
   onOfficeEngineProgress: (cb: (status: OfficeEngineStatus) => void): Promise<UnlistenFn> =>
     listenEvent<OfficeEngineStatus>('notebook://office-engine-progress', (e) => cb(e.payload)),
   onUpdated: (cb: () => void): Promise<UnlistenFn> =>

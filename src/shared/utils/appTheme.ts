@@ -21,13 +21,13 @@ export const APP_THEMES: Array<{
 }> = [
   {
     id: 'bear-dark',
-    name: 'Bear Graphite (Notes Sombre)',
+    name: 'Graphite Éditorial (Sombre)',
     subtitle: 'Graphite éditorial #16171B & Rouge #EF4444',
     swatches: ['#16171b', '#1e2026', '#ef4444'],
   },
   {
     id: 'paper-light',
-    name: 'Papier Bear (Notes Clair)',
+    name: 'Papier Éditorial (Clair)',
     subtitle: 'Papier blanc pur #FFFFFF & Encre #1F2328',
     swatches: ['#f1f3f6', '#ffffff', '#dc2626'],
   },

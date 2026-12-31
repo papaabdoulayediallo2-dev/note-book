@@ -145,7 +145,7 @@ fn should_skip_scan_name(name: &str) -> bool {
         || matches!(lc.as_str(), "node_modules" | "target" | "__pycache__" | ".git")
 }
 
-fn file_item_from_path(path: &Path) -> Option<MountedFileItem> {
+pub(crate) fn file_item_from_path(path: &Path) -> Option<MountedFileItem> {
     if !path.is_file() {
         return None;
     }
@@ -639,7 +639,7 @@ fn format_calamine_cell(cell: &Data) -> String {
     }
 }
 
-fn parse_spreadsheet_via_calamine(path: &Path) -> Result<Vec<SheetData>, String> {
+pub fn parse_spreadsheet_via_calamine(path: &Path) -> Result<Vec<SheetData>, String> {
     let mut wb = open_workbook_auto(path).map_err(|e| format!("Lecture tableur impossible : {e}"))?;
     let names = wb.sheet_names().to_vec();
     let mut sheets = Vec::new();
@@ -654,6 +654,33 @@ fn parse_spreadsheet_via_calamine(path: &Path) -> Result<Vec<SheetData>, String>
         }
     }
     Ok(sheets)
+}
+
+pub fn parse_spreadsheet_bytes_base64(filename: &str, base64_data: &str) -> Result<Vec<SheetData>, String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let clean_b64 = base64_data
+        .split_once(",")
+        .map(|(_, b)| b)
+        .unwrap_or(base64_data)
+        .trim();
+    let bytes = STANDARD
+        .decode(clean_b64)
+        .map_err(|e| format!("Décodage base64 tableur impossible : {e}"))?;
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb" | "ods"))
+        .unwrap_or_else(|| "xlsx".to_string());
+    let tmp = std::env::temp_dir().join(format!("notebook_import_{}.{ext}", Uuid::new_v4()));
+    fs::write(&tmp, &bytes).map_err(|e| format!("Écriture fichier temporaire impossible : {e}"))?;
+    let res = if ext == "xls" {
+        parse_xls_sheets(&tmp, filename)
+    } else {
+        parse_spreadsheet_via_calamine(&tmp)
+    };
+    let _ = fs::remove_file(&tmp);
+    res
 }
 
 fn parse_xls_sheets(path: &Path, fallback_name: &str) -> Result<Vec<SheetData>, String> {
@@ -4547,6 +4574,205 @@ impl NotesStudioStore {
             .filter_map(|p| file_item_from_path(Path::new(p)))
             .collect())
     }
+
+    pub fn search_external_documents(&self, query: &str) -> Vec<ExternalDocSearchHit> {
+        let q = query.trim().to_ascii_lowercase();
+        if q.len() < 2 {
+            return Vec::new();
+        }
+        let mut all_files: Vec<MountedFileItem> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let (folders, files) = {
+            let guard = self.state.read();
+            (guard.mounted_folders.clone(), guard.mounted_files.clone())
+        };
+
+        fn collect_node(
+            node: &MountedDirNode,
+            out: &mut Vec<MountedFileItem>,
+            seen: &mut std::collections::HashSet<String>,
+        ) {
+            for f in &node.files {
+                let k = f.path.to_ascii_lowercase();
+                if seen.insert(k) {
+                    out.push(f.clone());
+                }
+            }
+            for d in &node.dirs {
+                collect_node(d, out, seen);
+            }
+        }
+
+        for folder in &folders {
+            let tree = build_mounted_tree(folder);
+            collect_node(&tree.root, &mut all_files, &mut seen);
+        }
+        for fp in &files {
+            if let Some(item) = file_item_from_path(Path::new(fp)) {
+                let k = item.path.to_ascii_lowercase();
+                if seen.insert(k) {
+                    all_files.push(item);
+                }
+            }
+        }
+
+        let make_excerpt = |hay: &str, needle: &str| -> String {
+            let low = hay.to_ascii_lowercase();
+            if let Some(idx) = low.find(needle) {
+                let chars: Vec<char> = hay.chars().collect();
+                let byte_to_char = hay[..idx].chars().count();
+                let start = byte_to_char.saturating_sub(28);
+                let end = (byte_to_char + 76).min(chars.len());
+                let slice: String = chars[start..end].iter().collect();
+                format!(
+                    "{}{}{}",
+                    if start > 0 { "…" } else { "" },
+                    slice.replace(['\r', '\n'], " "),
+                    if end < chars.len() { "…" } else { "" }
+                )
+            } else {
+                hay.chars().take(90).collect::<String>().replace(['\r', '\n'], " ")
+            }
+        };
+
+        let mut hits: Vec<ExternalDocSearchHit> = Vec::new();
+        for item in all_files.into_iter().take(60) {
+            if hits.len() >= 24 {
+                break;
+            }
+            if item.size_bytes > 18 * 1024 * 1024 {
+                continue;
+            }
+            if item.name.to_ascii_lowercase().contains(&q) {
+                hits.push(ExternalDocSearchHit {
+                    path: item.path.clone(),
+                    name: item.name.clone(),
+                    ext: item.ext.clone(),
+                    kind: item.kind.clone(),
+                    page_or_section: 1,
+                    snippet: format!("Nom de fichier : {}", item.name),
+                });
+            }
+
+            let p = Path::new(&item.path);
+            match item.ext.to_ascii_lowercase().as_str() {
+                "pdf" => {
+                    if let Ok(pages) = crate::pdf_helper::extract_text_per_page(p) {
+                        for (pg, txt) in pages {
+                            if txt.to_ascii_lowercase().contains(&q) {
+                                hits.push(ExternalDocSearchHit {
+                                    path: item.path.clone(),
+                                    name: item.name.clone(),
+                                    ext: item.ext.clone(),
+                                    kind: "pdf".into(),
+                                    page_or_section: pg,
+                                    snippet: make_excerpt(&txt, &q),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+                "pptx" => {
+                    if let Ok(slides) = parse_pptx_slides(p) {
+                        for sl in slides {
+                            let joined = format!("{} {} {}", sl.title, sl.paragraphs.join(" "), sl.notes);
+                            if joined.to_ascii_lowercase().contains(&q) {
+                                hits.push(ExternalDocSearchHit {
+                                    path: item.path.clone(),
+                                    name: item.name.clone(),
+                                    ext: item.ext.clone(),
+                                    kind: "ppt".into(),
+                                    page_or_section: sl.index as u32,
+                                    snippet: make_excerpt(&joined, &q),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+                "docx" => {
+                    if let Ok(blocks) = parse_docx_blocks(p) {
+                        let joined = blocks
+                            .iter()
+                            .filter_map(|b| match b {
+                                DocxBlock::Heading { text, .. } | DocxBlock::Paragraph { text } => Some(text.clone()),
+                                DocxBlock::Table { rows } => Some(
+                                    rows.iter().map(|r| r.join(" ")).collect::<Vec<_>>().join(" "),
+                                ),
+                                DocxBlock::Image { .. } => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if joined.to_ascii_lowercase().contains(&q) {
+                            hits.push(ExternalDocSearchHit {
+                                path: item.path.clone(),
+                                name: item.name.clone(),
+                                ext: item.ext.clone(),
+                                kind: "word".into(),
+                                page_or_section: 1,
+                                snippet: make_excerpt(&joined, &q),
+                            });
+                        }
+                    }
+                }
+                "xlsx" | "csv" | "tsv" => {
+                    let sheets_res = if item.ext.eq_ignore_ascii_case("xlsx") {
+                        parse_xlsx_sheets(p)
+                    } else {
+                        fs::read_to_string(p).map(|raw| {
+                            vec![SheetData {
+                                name: item.name.clone(),
+                                rows: parse_csv_rows(&raw, if item.ext.eq_ignore_ascii_case("tsv") { '\t' } else { ',' }),
+                            }]
+                        }).map_err(|e| e.to_string())
+                    };
+                    if let Ok(sheets) = sheets_res {
+                        for (idx, sh) in sheets.into_iter().enumerate() {
+                            let joined = sh.rows.iter().map(|r| r.join(" ")).collect::<Vec<_>>().join(" ");
+                            if joined.to_ascii_lowercase().contains(&q) {
+                                hits.push(ExternalDocSearchHit {
+                                    path: item.path.clone(),
+                                    name: item.name.clone(),
+                                    ext: item.ext.clone(),
+                                    kind: "excel".into(),
+                                    page_or_section: (idx + 1) as u32,
+                                    snippet: make_excerpt(&joined, &q),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ if matches!(item.kind.as_str(), "markdown" | "code" | "text") && item.size_bytes <= 512 * 1024 => {
+                    if let Ok(txt) = fs::read_to_string(p)
+                        && txt.to_ascii_lowercase().contains(&q)
+                    {
+                        hits.push(ExternalDocSearchHit {
+                            path: item.path.clone(),
+                            name: item.name.clone(),
+                            ext: item.ext.clone(),
+                            kind: item.kind.clone(),
+                            page_or_section: 1,
+                            snippet: make_excerpt(&txt, &q),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        hits
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalDocSearchHit {
+    pub path: String,
+    pub name: String,
+    pub ext: String,
+    pub kind: String,
+    pub page_or_section: u32,
+    pub snippet: String,
 }
 
 #[cfg(test)]

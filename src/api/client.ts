@@ -59,6 +59,31 @@ export async function setAppWindowTitle(title: string): Promise<void> {
   await getCurrentWindow().setTitle(title).catch(() => {});
 }
 
+export async function setAppWindowFullscreen(fullscreen: boolean): Promise<boolean> {
+  if (isTauriRuntime()) {
+    try {
+      const win = getCurrentWindow();
+      await win.setFullscreen(fullscreen);
+      return fullscreen;
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      if (fullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else if (!fullscreen && document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+      return fullscreen;
+    } catch {
+      return fullscreen;
+    }
+  }
+  return fullscreen;
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (isTauriRuntime()) {
     try {
@@ -71,4 +96,41 @@ export async function openExternalUrl(url: string): Promise<void> {
   if (typeof window !== 'undefined') {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
+}
+
+export interface SpellcheckResult {
+  word: string;
+  misspelled: boolean;
+  suggestions: string[];
+  language: string;
+}
+
+export async function spellcheckWordSuggestions(
+  word: string,
+  preferredLang?: string,
+): Promise<SpellcheckResult> {
+  const clean = word.trim();
+  if (!clean || !isTauriRuntime()) {
+    return { word: clean, misspelled: false, suggestions: [], language: '' };
+  }
+  try {
+    return await invoke<SpellcheckResult>('spellcheck_word_suggestions', {
+      word: clean,
+      preferred_lang: preferredLang ?? (typeof navigator !== 'undefined' ? navigator.language : 'fr-FR'),
+    });
+  } catch {
+    return { word: clean, misspelled: false, suggestions: [], language: '' };
+  }
+}
+
+export async function spellcheckAddToDictionary(
+  word: string,
+  preferredLang?: string,
+): Promise<void> {
+  const clean = word.trim();
+  if (!clean || !isTauriRuntime()) return;
+  await invoke('spellcheck_add_to_dictionary', {
+    word: clean,
+    preferred_lang: preferredLang ?? (typeof navigator !== 'undefined' ? navigator.language : 'fr-FR'),
+  }).catch(() => {});
 }

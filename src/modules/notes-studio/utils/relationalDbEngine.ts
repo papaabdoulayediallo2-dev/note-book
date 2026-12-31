@@ -125,7 +125,7 @@ export const DB_PROPERTY_TYPE_LABELS: Array<{ type: DbPropertyType; label: strin
   { type: 'file', label: 'Fichier' },
   { type: 'relation', label: 'Relation (autre base)' },
   { type: 'rollup', label: 'Rollup (agrégat)' },
-  { type: 'formula', label: 'Formule Notion' },
+  { type: 'formula', label: 'Formule calculée' },
 ];
 
 export function formatCellText(val: unknown): string {
@@ -709,4 +709,116 @@ export function createStarterDatabases(): NotionDatabase[] {
   };
 
   return [projectsDb, tasksDb];
+}
+
+export function createMedicalItemsTrackerDatabase(): NotionDatabase {
+  const now = new Date().toISOString().slice(0, 19);
+  const dOffset = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  return {
+    id: `db_med_items_${Date.now().toString(36)}`,
+    name: 'Suivi Items Médecine (R1 → R3)',
+    icon: '🩺',
+    description: 'Tableau Kanban & suivi des révisions par tours R1 / R2 / R3, discipline et score QCM.',
+    properties: [
+      { id: 'med_num', name: 'N° Item', type: 'text' },
+      { id: 'med_title', name: 'Intitulé / Pathologie', type: 'text' },
+      {
+        id: 'med_disc',
+        name: 'Discipline',
+        type: 'select',
+        options: ['Cardiologie', 'Pneumologie', 'Neurologie', 'Hépato-Gastro', 'Néphrologie', 'Endocrinologie', 'Urgences / Réa', 'Pédiatrie', 'Hématologie'],
+      },
+      {
+        id: 'med_tour',
+        name: 'Tour (R1→R3)',
+        type: 'status',
+        options: ['Non vu', 'R1 (Compréhension)', 'R2 (Consolidation)', 'R3 (Maîtrise)', 'Maîtrisé ✓'],
+      },
+      { id: 'med_rang', name: 'Rang', type: 'select', options: ['Rang A', 'Rang B', 'A + B'] },
+      { id: 'med_qcm', name: 'Score QCM (%)', type: 'number', summaryAgg: 'avg' },
+      { id: 'med_next', name: 'Prochaine révision', type: 'date' },
+      { id: 'med_done', name: 'Fiche prête', type: 'checkbox', summaryAgg: 'pct_checked' },
+    ],
+    rows: [
+      {
+        id: 'med_r1',
+        cells: {
+          med_num: 'Item 339',
+          med_title: 'Syndrome coronarien aigu (SCA ST+ / non ST+)',
+          med_disc: 'Cardiologie',
+          med_tour: 'R2 (Consolidation)',
+          med_rang: 'A + B',
+          med_qcm: 82,
+          med_next: dOffset(2),
+          med_done: true,
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'med_r2',
+        cells: {
+          med_num: 'Item 226',
+          med_title: 'Thrombose veineuse profonde & Embolie pulmonaire',
+          med_disc: 'Pneumologie',
+          med_tour: 'R1 (Compréhension)',
+          med_rang: 'Rang A',
+          med_qcm: 65,
+          med_next: dOffset(1),
+          med_done: true,
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'med_r3',
+        cells: {
+          med_num: 'Item 332',
+          med_title: 'État de choc & Sepsis / qSOFA',
+          med_disc: 'Urgences / Réa',
+          med_tour: 'R3 (Maîtrise)',
+          med_rang: 'Rang A',
+          med_qcm: 91,
+          med_next: dOffset(6),
+          med_done: true,
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'med_r4',
+        cells: {
+          med_num: 'Item 267',
+          med_title: 'Troubles acido-basiques & hydro-électrolytiques',
+          med_disc: 'Néphrologie',
+          med_tour: 'Non vu',
+          med_rang: 'A + B',
+          med_qcm: 0,
+          med_next: dOffset(0),
+          med_done: false,
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    views: [
+      { id: 'mv_kanban', name: 'Kanban R1 → R3', kind: 'kanban', groupByPropId: 'med_tour' },
+      { id: 'mv_table', name: 'Tableau complet', kind: 'table', sorts: [{ propId: 'med_qcm', dir: 'asc' }] },
+      { id: 'mv_disc', name: 'Par Discipline', kind: 'kanban', groupByPropId: 'med_disc' },
+      { id: 'mv_chart', name: 'Maîtrise QCM %', kind: 'chart', chartKind: 'bar', chartGroupPropId: 'med_disc', chartValuePropId: 'med_qcm' },
+    ],
+    automations: [
+      {
+        id: 'auto_med_1',
+        name: 'Maîtrisé ✓ → Notification',
+        enabled: true,
+        triggerPropId: 'med_tour',
+        triggerEquals: 'Maîtrisé ✓',
+        actionType: 'notify',
+        notifyTitle: 'Item maîtrisé ✓ — Prêt pour examen',
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
 }

@@ -13,7 +13,9 @@ import {
   GripVertical,
   History,
   Lock,
+  Maximize2,
   Mic,
+  Minimize2,
   MoreHorizontal,
   PanelLeft,
   PanelRight,
@@ -31,41 +33,129 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { setAppWindowTitle, syncWindowThemeChrome } from '@shared';
+import { setAppWindowFullscreen, setAppWindowTitle, syncWindowThemeChrome } from '@shared';
+import { isTauriRuntime } from '@api/client';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { notesApi } from '../api';
-import { GlobalTasksModal } from '../components/GlobalTasksModal';
-import { ImageCropModal } from '../components/ImageCropModal';
-import { InfiniteCanvasModal, type InfiniteCanvasDoc } from '../components/InfiniteCanvasModal';
-import { KnowledgeGraphModal } from '../components/KnowledgeGraphModal';
-import { NativeDocViewer } from '../components/NativeDocViewer';
-import {
-  NoteExportModal,
-  NoteLockModal,
-  TableInsertModal,
-  WebcamCaptureModal,
-  WebLinkPreviewModal,
-} from '../components/NoteExtrasModals';
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+): React.LazyExoticComponent<T> {
+  return React.lazy(async () => {
+    try {
+      return await loader();
+    } catch (firstErr) {
+      await new Promise((r) => setTimeout(r, 350));
+      try {
+        return await loader();
+      } catch {
+        throw firstErr;
+      }
+    }
+  });
+}
+
+const GlobalTasksModal = React.lazy(() =>
+  import('../components/GlobalTasksModal').then((m) => ({ default: m.GlobalTasksModal })),
+);
+const ImageCropModal = React.lazy(() =>
+  import('../components/ImageCropModal').then((m) => ({ default: m.ImageCropModal })),
+);
+import type { InfiniteCanvasDoc } from '../components/InfiniteCanvasModal';
+const InfiniteCanvasModal = React.lazy(() =>
+  import('../components/InfiniteCanvasModal').then((m) => ({ default: m.InfiniteCanvasModal })),
+);
+const KnowledgeGraphModal = React.lazy(() =>
+  import('../components/KnowledgeGraphModal').then((m) => ({ default: m.KnowledgeGraphModal })),
+);
+const MathLessonsModal = lazyWithRetry(() =>
+  import('../components/MathLessonsModal').then((m) => ({ default: m.MathLessonsModal })),
+);
+const AlgoStudioView = lazyWithRetry(() =>
+  import('../../algo-studio/views/AlgoStudioView').then((m) => ({ default: m.AlgoStudioView })),
+);
+const MathFormulaBuilderModal = lazyWithRetry(() =>
+  import('../components/MathFormulaBuilderModal').then((m) => ({ default: m.MathFormulaBuilderModal })),
+);
+const NativeDocViewer = lazyWithRetry(() =>
+  import('../components/NativeDocViewer').then((m) => ({ default: m.NativeDocViewer })),
+);
+const NoteExportModal = React.lazy(() =>
+  import('../components/NoteExtrasModals').then((m) => ({ default: m.NoteExportModal })),
+);
+const NoteLockModal = React.lazy(() =>
+  import('../components/NoteExtrasModals').then((m) => ({ default: m.NoteLockModal })),
+);
+const TableInsertModal = React.lazy(() =>
+  import('../components/NoteExtrasModals').then((m) => ({ default: m.TableInsertModal })),
+);
+const WebcamCaptureModal = React.lazy(() =>
+  import('../components/NoteExtrasModals').then((m) => ({ default: m.WebcamCaptureModal })),
+);
+const WebLinkPreviewModal = React.lazy(() =>
+  import('../components/NoteExtrasModals').then((m) => ({ default: m.WebLinkPreviewModal })),
+);
+const NoteAudioReaderModal = React.lazy(() =>
+  import('../components/NoteAudioReaderModal').then((m) => ({ default: m.NoteAudioReaderModal })),
+);
 import { NoteCommentsDrawer } from '../components/NoteCommentsDrawer';
 import { NoteEditorPane } from '../components/NoteEditorPane';
-import { NoteFlashcardsModal } from '../components/NoteFlashcardsModal';
+const NoteFlashcardsModal = React.lazy(() =>
+  import('../components/NoteFlashcardsModal').then((m) => ({ default: m.NoteFlashcardsModal })),
+);
+const MedicalStudioModal = React.lazy(() =>
+  import('../components/MedicalStudioModal').then((m) => ({ default: m.MedicalStudioModal })),
+);
+const ImageOcclusionModal = React.lazy(() =>
+  import('../components/ImageOcclusionModal').then((m) => ({ default: m.ImageOcclusionModal })),
+);
 import { NoteMarkdownRenderer } from '../components/NoteMarkdownRenderer';
-import { NoteSlideshowModal } from '../components/NoteSlideshowModal';
-import { NoteVoiceMemoModal } from '../components/NoteVoiceMemoModal';
+const NoteSlideshowModal = React.lazy(() =>
+  import('../components/NoteSlideshowModal').then((m) => ({ default: m.NoteSlideshowModal })),
+);
+const NoteVoiceMemoModal = React.lazy(() =>
+  import('../components/NoteVoiceMemoModal').then((m) => ({ default: m.NoteVoiceMemoModal })),
+);
 import { NoteWysiwygEditor } from '../components/NoteWysiwygEditor';
-import { NotesCommandPalette, type NotesQuickCommand } from '../components/NotesCommandPalette';
-import { NotesDatabaseModal } from '../components/NotesDatabaseModal';
-import { NotesSettingsModal } from '../components/NotesSettingsModal';
+import type { NotesQuickCommand } from '../components/NotesCommandPalette';
+const NotesCommandPalette = React.lazy(() =>
+  import('../components/NotesCommandPalette').then((m) => ({ default: m.NotesCommandPalette })),
+);
+const NotesDatabaseModal = React.lazy(() =>
+  import('../components/NotesDatabaseModal').then((m) => ({ default: m.NotesDatabaseModal })),
+);
+const NotesSettingsModal = React.lazy(() =>
+  import('../components/NotesSettingsModal').then((m) => ({ default: m.NotesSettingsModal })),
+);
 import { NotesRightToolsDrawer } from '../components/NotesRightToolsDrawer';
 import { NotesSidebar } from '../components/NotesSidebar';
-import { NotesUpdateModal } from '../components/NotesUpdateModal';
-import { NotionBlockEditor } from '../components/NotionBlockEditor';
+const NotesUpdateModal = React.lazy(() =>
+  import('../components/NotesUpdateModal').then((m) => ({ default: m.NotesUpdateModal })),
+);
+const NotionBlockEditor = React.lazy(() =>
+  import('../components/NotionBlockEditor').then((m) => ({ default: m.NotionBlockEditor })),
+);
 import { PaneResizer } from '../components/PaneResizer';
-import { SketchPadModal } from '../components/SketchPadModal';
-import { TagCustomizerModal } from '../components/TagCustomizerModal';
-import { TemplatesModal } from '../components/TemplatesModal';
-import { VaultAndSyncModal } from '../components/VaultAndSyncModal';
-import { VaultMaintenanceModal } from '../components/VaultMaintenanceModal';
-import { VersionHistoryModal } from '../components/VersionHistoryModal';
+const SketchPadModal = React.lazy(() =>
+  import('../components/SketchPadModal').then((m) => ({ default: m.SketchPadModal })),
+);
+const TagCustomizerModal = React.lazy(() =>
+  import('../components/TagCustomizerModal').then((m) => ({ default: m.TagCustomizerModal })),
+);
+const TemplatesModal = React.lazy(() =>
+  import('../components/TemplatesModal').then((m) => ({ default: m.TemplatesModal })),
+);
+const VaultAndSyncModal = React.lazy(() =>
+  import('../components/VaultAndSyncModal').then((m) => ({ default: m.VaultAndSyncModal })),
+);
+const VaultMaintenanceModal = React.lazy(() =>
+  import('../components/VaultMaintenanceModal').then((m) => ({ default: m.VaultMaintenanceModal })),
+);
+const VersionHistoryModal = React.lazy(() =>
+  import('../components/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
+);
+import type { MathLessonEntry } from '../utils/mathLessonsCatalog';
+import { MATH_LESSONS_CATALOG } from '../utils/mathLessonsCatalog';
 import type {
   GithubUpdateCheckResult,
   MountedFileItem,
@@ -89,19 +179,89 @@ import {
   slugifyHeading,
   sortMarkdownTableByColumn,
   toggleTaskAtLine,
+  updateFencedCodeBlockAtLine,
   updateImageBlockAtLine,
 } from '../utils/markdownEngine';
 import { createStarterDatabases, type NotionDatabase } from '../utils/relationalDbEngine';
 import { APP_ICON_OPTIONS, resolveNotesTheme } from '../utils/tagIconsCatalog';
 import {
+  applyTemplateVariables,
   extractDueReminders,
   resolveNoteByTitleOrAlias,
   setNoteProperty,
 } from '../utils/wikiFeatures';
+import {
+  buildFolderBookletMarkdown,
+  findNotesReferencingWikiTitle,
+  renameWikiLinksInMarkdown,
+} from '../utils/vaultAutomationHelpers';
+import type { NoteFolder } from '../types';
 
 export interface NotesStudioViewProps {
   isDetached?: boolean;
   initialNoteId?: string | null;
+}
+
+class NotesPaneSafeBoundary extends React.Component<
+  {
+    resetKey: string;
+    rawFallbackText?: string;
+    onCopyRaw?: () => void;
+    children: React.ReactNode;
+  },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: {
+    resetKey: string;
+    rawFallbackText?: string;
+    onCopyRaw?: () => void;
+    children: React.ReactNode;
+  }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : String(error || 'Erreur de rendu'),
+    };
+  }
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3 text-xs">
+          <div className="text-amber-400 font-bold text-sm">
+            Erreur de rendu interceptée sur ce volet
+          </div>
+          <div className="opacity-75 max-w-md break-words">{this.state.message}</div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, message: '' })}
+              className="px-3 py-1.5 rounded-lg text-white font-semibold bg-blue-600 cursor-pointer"
+            >
+              Réessayer
+            </button>
+            {this.props.onCopyRaw && (
+              <button
+                type="button"
+                onClick={this.props.onCopyRaw}
+                className="px-3 py-1.5 rounded-lg border border-slate-500 cursor-pointer"
+              >
+                Copier le texte brut de la note
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
@@ -142,6 +302,58 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     }
   }, [showRightTools]);
   const [zenMode, setZenMode] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const prevPanelsBeforeFsRef = useRef<{ sidebar: boolean; rightTools: boolean } | null>(null);
+
+  const toggleFullscreenMode = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        prevPanelsBeforeFsRef.current = {
+          sidebar: showSidebar,
+          rightTools: showRightTools,
+        };
+        setZenMode(false);
+        setShowSidebar(false);
+        setShowRightTools(false);
+      } else {
+        setZenMode(false);
+        if (prevPanelsBeforeFsRef.current) {
+          setShowSidebar(prevPanelsBeforeFsRef.current.sidebar);
+          setShowRightTools(prevPanelsBeforeFsRef.current.rightTools);
+          prevPanelsBeforeFsRef.current = null;
+        }
+      }
+      void setAppWindowFullscreen(next);
+      return next;
+    });
+  }, [showSidebar, showRightTools]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F11') {
+        e.preventDefault();
+        toggleFullscreenMode();
+      }
+    };
+    const onFsChange = () => {
+      if (typeof document !== 'undefined' && !document.fullscreenElement && isFullscreen) {
+        setIsFullscreen(false);
+        setZenMode(false);
+        if (prevPanelsBeforeFsRef.current) {
+          setShowSidebar(prevPanelsBeforeFsRef.current.sidebar);
+          setShowRightTools(prevPanelsBeforeFsRef.current.rightTools);
+          prevPanelsBeforeFsRef.current = null;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, [toggleFullscreenMode, isFullscreen]);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -165,6 +377,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [savingDraft, setSavingDraft] = useState(false);
   const [mountedFolders, setMountedFolders] = useState<MountedFolderTree[]>([]);
   const [mountedFiles, setMountedFiles] = useState<MountedFileItem[]>([]);
+  const [externalDragOverFolderId, setExternalDragOverFolderId] = useState<string | null>(null);
+  const [docJumpPages, setDocJumpPages] = useState<Record<string, number>>({});
   const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>([]);
   const [primaryTabId, setPrimaryTabId] = useState<string | null>(initialNoteId);
   const [secondaryTabId, setSecondaryTabId] = useState<string | null>(null);
@@ -176,7 +390,47 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showSlideshowModal, setShowSlideshowModal] = useState(false);
   const [showVoiceMemoModal, setShowVoiceMemoModal] = useState(false);
+  const [showAudioReaderModal, setShowAudioReaderModal] = useState(false);
   const [showFlashcardsModal, setShowFlashcardsModal] = useState(false);
+  const [showMedicalStudioModal, setShowMedicalStudioModal] = useState(false);
+  const [showImageOcclusionModal, setShowImageOcclusionModal] = useState(false);
+  const [occlusionInitialImage, setOcclusionInitialImage] = useState<{ name: string; dataUrl: string } | null>(null);
+  const [occlusionEditState, setOcclusionEditState] = useState<{
+    code: string;
+    lineIndex: number;
+    resolvedSrc: string;
+  } | null>(null);
+  const [audioPlayerState, setAudioPlayerState] = useState<{
+    url: string;
+    label: string;
+    startSec: number;
+  } | null>(null);
+  const audioElemRef = useRef<HTMLAudioElement | null>(null);
+  const [showLessonsModal, setShowLessonsModal] = useState(false);
+  const [showAlgoModal, setShowAlgoModal] = useState(false);
+  const [lessonCasMode, setLessonCasMode] = useState<MathLessonEntry['casMode'] | null>(null);
+  const [autoPairsEnabled, setAutoPairsEnabled] = useState(true);
+  const [showColumnGuide, setShowColumnGuide] = useState(false);
+  const [highlightActiveLine, setHighlightActiveLine] = useState(false);
+  const [typewriterMode, setTypewriterMode] = useState(false);
+  const [splitScrollSync, setSplitScrollSync] = useState(true);
+  const [previewScrollRatio, setPreviewScrollRatio] = useState<number | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const isApplyingPreviewScrollRef = useRef(false);
+  const [pendingWikiRename, setPendingWikiRename] = useState<{
+    oldTitle: string;
+    newTitle: string;
+    noteIds: string[];
+  } | null>(null);
+  const snapshotNotesRef = useRef<NoteRecord[]>([]);
+  const [goToLineTrigger, setGoToLineTrigger] = useState(0);
+  const [foldAllSignal, setFoldAllSignal] = useState(0);
+  const [editorMeta, setEditorMeta] = useState<{
+    line: number;
+    col: number;
+    foldableCount: number;
+    foldedCount: number;
+  }>({ line: 1, col: 1, foldableCount: 0, foldedCount: 0 });
   const [showMaintenanceModal, setShowMaintenanceModal] = useState(false);
   const [vaultSyncTab, setVaultSyncTab] = useState<'vault' | 'git' | 'webdav' | 'gist' | null>(null);
   const [showBackupZipModal, setShowBackupZipModal] = useState(false);
@@ -239,6 +493,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     content: string;
     lockedPassword?: string;
   } | null>(null);
+  const algoInsertHandlerRef = useRef<
+    ((detail: { markdown?: string; pngDataUrl?: string | null; label?: string }) => Promise<void>) | null
+  >(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -410,9 +667,52 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   }, [snapshot?.config.auto_lock_minutes, vaultLockedOverlay, triggerGlobalLock]);
 
   const activeNote = useMemo(() => {
-    if (!snapshot || !selectedId) return null;
+    if (!snapshot) return null;
+    snapshotNotesRef.current = snapshot.notes;
+    if (!selectedId) return null;
     return snapshot.notes.find((n) => n.id === selectedId) ?? null;
   }, [snapshot, selectedId]);
+
+  useEffect(() => {
+    const cfg = snapshot?.config;
+    if (!cfg) return;
+    setAutoPairsEnabled(cfg.auto_pairs_enabled ?? true);
+    setShowColumnGuide(Boolean(cfg.show_column_guide));
+    setHighlightActiveLine(Boolean(cfg.highlight_active_line));
+    setTypewriterMode(Boolean(cfg.typewriter_mode));
+    setSplitScrollSync(cfg.split_scroll_sync ?? true);
+  }, [
+    snapshot?.config?.auto_pairs_enabled,
+    snapshot?.config?.show_column_guide,
+    snapshot?.config?.highlight_active_line,
+    snapshot?.config?.typewriter_mode,
+    snapshot?.config?.split_scroll_sync,
+  ]);
+
+  const togglePersistedEditorConfig = useCallback(
+    (
+      key:
+        | 'auto_pairs_enabled'
+        | 'show_column_guide'
+        | 'highlight_active_line'
+        | 'typewriter_mode'
+        | 'split_scroll_sync',
+      nextVal: boolean,
+    ) => {
+      if (key === 'auto_pairs_enabled') setAutoPairsEnabled(nextVal);
+      else if (key === 'show_column_guide') setShowColumnGuide(nextVal);
+      else if (key === 'highlight_active_line') setHighlightActiveLine(nextVal);
+      else if (key === 'typewriter_mode') setTypewriterMode(nextVal);
+      else setSplitScrollSync(nextVal);
+
+      if (!snapshot?.config) return;
+      void notesApi
+        .saveConfig({ ...snapshot.config, [key]: nextVal })
+        .then(() => refreshWorkspace())
+        .catch(() => {});
+    },
+    [snapshot?.config],
+  );
 
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
@@ -422,6 +722,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     const pending = pendingDraftRef.current;
     if (!pending) return;
     pendingDraftRef.current = null;
+    const prevNote = snapshotNotesRef.current.find((n) => n.id === pending.id);
+    const oldTitle = prevNote?.title.trim() ?? '';
+    const newTitle = pending.title.trim();
     setSavingDraft(true);
     try {
       if (pending.lockedPassword) {
@@ -437,6 +740,16 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           title: pending.title,
           content: pending.content,
         });
+      }
+      if (oldTitle && newTitle && oldTitle.toLowerCase() !== newTitle.toLowerCase()) {
+        const refs = findNotesReferencingWikiTitle(snapshotNotesRef.current, oldTitle, pending.id);
+        if (refs.length > 0) {
+          setPendingWikiRename({
+            oldTitle,
+            newTitle,
+            noteIds: refs.map((r) => r.id),
+          });
+        }
       }
     } finally {
       setSavingDraft(false);
@@ -585,6 +898,65 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     await handleCreateNoteInFolder(activeFolderId && activeFolderId !== '__unfiled__' ? activeFolderId : null);
   };
 
+  useEffect(() => {
+    algoInsertHandlerRef.current = async (detail) => {
+      let extraBlock = detail.markdown || '';
+      if (detail.pngDataUrl) {
+        if (activeNote && !activeNote.is_read_only && !activeNote.is_locked) {
+          try {
+            const added = await notesApi.addAttachmentDataUrl(
+              activeNote.id,
+              `algo-${Date.now().toString(36)}.png`,
+              detail.pngDataUrl,
+              null,
+              false,
+            );
+            setAttachmentUrls((prev) => ({
+              ...prev,
+              [added.attachment.id]: detail.pngDataUrl ?? '',
+            }));
+            extraBlock = `${extraBlock}\n![${detail.label || 'Schéma Algorithme'}](attachment:${added.attachment.id})\n`;
+            await refreshWorkspace();
+          } catch {
+            extraBlock = `${extraBlock}\n![${detail.label || 'Schéma Algorithme'}](${detail.pngDataUrl})\n`;
+          }
+        } else {
+          extraBlock = `${extraBlock}\n![${detail.label || 'Schéma Algorithme'}](${detail.pngDataUrl})\n`;
+        }
+      }
+      if (activeNote && !activeNote.is_read_only && !activeNote.is_locked) {
+        const next = `${draftContent.replace(/\n+$/, '')}\n\n${extraBlock.trim()}\n`;
+        setDraftContent(next);
+        scheduleDraftSave(draftTitle, next);
+        notify('Élément du Labo Algorithmes ajouté à la note active ✓');
+        return;
+      }
+      const created = await notesApi.create({
+        title: detail.label || 'Fiche Labo Algorithmes',
+        content: `# ${detail.label || 'Fiche Labo Algorithmes'}\n\n${extraBlock.trim()}\n`,
+      });
+      await refreshWorkspace();
+      await selectNote(created);
+      notify('Nouvelle note créée avec l’élément du Labo Algorithmes ✓');
+    };
+  });
+
+  useEffect(() => {
+    const onAlgoInsert = (ev: Event) => {
+      const ce = ev as CustomEvent<{ markdown?: string; pngDataUrl?: string | null; label?: string }>;
+      if (ce.detail) {
+        void algoInsertHandlerRef.current?.(ce.detail);
+      }
+    };
+    const onOpenAlgo = () => setShowAlgoModal(true);
+    window.addEventListener('notebook:insert-algo-markdown', onAlgoInsert);
+    window.addEventListener('notebook:open-algo-studio', onOpenAlgo);
+    return () => {
+      window.removeEventListener('notebook:insert-algo-markdown', onAlgoInsert);
+      window.removeEventListener('notebook:open-algo-studio', onOpenAlgo);
+    };
+  }, []);
+
   const handleOpenJournalToday = async () => {
     await flushPendingSave();
     const journal = await notesApi.getOrCreateJournalToday();
@@ -689,6 +1061,34 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
   const handleClickWikiLink = async (target: string, sec?: string) => {
     if (!snapshot) return;
+    const rawTarget = target.trim();
+    const targetLow = rawTarget.toLowerCase();
+
+    // Check mounted external documents (e.g. [[Cours.pdf#page=14]] or [[Slides.pptx#slide=5]])
+    const flattenMounted = (): MountedFileItem[] => {
+      const out: MountedFileItem[] = [...mountedFiles];
+      const walk = (node: MountedFolderTree['root']) => {
+        out.push(...node.files);
+        for (const d of node.dirs) walk(d);
+      };
+      for (const f of mountedFolders) walk(f.root);
+      return out;
+    };
+    const matchedDoc = flattenMounted().find(
+      (f) => f.name.toLowerCase() === targetLow || f.path.toLowerCase() === targetLow,
+    );
+    if (matchedDoc) {
+      let pageNum = 1;
+      if (sec) {
+        const pm = sec.trim().match(/^(?:page|slide|feuille|sheet|p)\s*=\s*(\d+)/i);
+        if (pm) pageNum = Math.max(1, parseInt(pm[1], 10) || 1);
+      }
+      setDocJumpPages((prev) => ({ ...prev, [matchedDoc.path]: pageNum }));
+      openExternalDoc(matchedDoc, Boolean(activeNote));
+      notify(`Document ouvert : ${matchedDoc.name} (p.${pageNum})`);
+      return;
+    }
+
     const found = resolveNoteByTitleOrAlias(snapshot.notes, target);
     if (found) {
       await selectNote(found);
@@ -740,10 +1140,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   }, [snapshot?.config.theme, theme.sidebarBg, theme.heading, theme.accent, theme.isDark]);
 
   useEffect(() => {
-    const windowTitle = activeNote?.title
-      ? `${activeNote.title} — Note-Book`
-      : 'Note-Book — Notes Pro & Wiki';
-    void setAppWindowTitle(windowTitle);
+    void setAppWindowTitle('Note-Book');
   }, [activeNote?.title]);
 
   const quickCommands = useMemo<NotesQuickCommand[]>(
@@ -753,13 +1150,21 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       { id: 'database', label: 'Ouvrir Bases Relationnelles / Kanban', category: 'Vues', run: () => setShowDatabaseModal(true) },
       { id: 'canvas', label: 'Ouvrir Tableau Blanc Infini (Canvas)', category: 'Vues', run: () => setShowCanvasModal(true) },
       { id: 'blocks', label: 'Basculer Mode Blocs Drag & Drop', category: 'Édition', run: () => setBlocksMode((b) => !b) },
+      { id: 'fullscreen', label: 'Plein écran / Focus maximal', category: 'Vues', shortcut: 'F11', run: toggleFullscreenMode },
       { id: 'comments', label: 'Afficher / masquer Commentaires en marge', category: 'Collaboration', run: () => setShowCommentsDrawer((c) => !c) },
       { id: 'cover', label: 'Bannière de couverture & Icône de page', category: 'Apparence', run: () => setShowCoverPicker((v) => !v) },
       { id: 'graph', label: 'Graphe de connaissances', category: 'Vues', run: () => setShowGraphModal(true) },
       { id: 'tasks', label: 'Tableau global des tâches', category: 'Vues', run: () => setShowGlobalTasksModal(true) },
       { id: 'flashcards', label: 'Révision Flashcards (SM-2)', category: 'Étude', run: () => setShowFlashcardsModal(true) },
+      { id: 'medical-studio', label: 'Ouvrir Atelier Clinique, Scores & Constantes Bio', category: 'Médecine', run: () => setShowMedicalStudioModal(true) },
+      { id: 'image-occlusion', label: 'Créer une Image Occlusion (Anatomie / Histologie)', category: 'Médecine', run: () => { setOcclusionInitialImage(null); setShowImageOcclusionModal(true); } },
+      { id: 'math-lessons', label: 'Ouvrir Leçons & Cours de Maths (Complexes, Suites, Équa. Diff.)', category: 'Étude', run: () => setShowLessonsModal(true) },
+      { id: 'cas-complex', label: 'Calculatrice Nombres Complexes & Similitudes', category: 'Maths', run: () => setLessonCasMode('complex') },
+      { id: 'cas-sequence', label: 'Calculatrice Suites Numériques (SA, SG, Récurrence)', category: 'Maths', run: () => setLessonCasMode('sequence') },
+      { id: 'cas-ode', label: 'Résolveur Équations Différentielles (1er & 2nd ordre)', category: 'Maths', run: () => setLessonCasMode('ode') },
       { id: 'slideshow', label: 'Mode Diaporama / Présentation', category: 'Présentation', run: () => setShowSlideshowModal(true) },
       { id: 'voice-memo', label: 'Mémo vocal & Transcription Whisper', category: 'Audio', run: () => setShowVoiceMemoModal(true) },
+      { id: 'audio-reader', label: 'Lecture Audio de la note (TTS)', category: 'Audio', run: () => setShowAudioReaderModal(true) },
       { id: 'export', label: 'Exporter / Livre Wiki (.html, .pdf...)', category: 'Export', run: () => setShowExportModal(true) },
       { id: 'backup-zip', label: 'Sauvegarde ZIP (chiffrée optionnelle)', category: 'Sécurité', run: () => setShowBackupZipModal(true) },
       { id: 'vault-folder', label: 'Ouvrir un dossier local (.md) / Import ZIP massif', category: 'Coffre', run: () => setVaultSyncTab('vault') },
@@ -946,6 +1351,112 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     }
   };
 
+  const handleAddPcFilesToFolder = async (folderId: string | null, filePaths?: string[]) => {
+    try {
+      const prevIds = new Set((snapshot?.folder_files ?? []).map((pf) => pf.id));
+      const updated = await notesApi.addPcFilesToFolder(folderId, filePaths ?? null);
+      await refreshWorkspace();
+      const added = updated.filter((pf) => !prevIds.has(pf.id));
+      if (added.length === 1) {
+        openExternalDoc(added[0], false);
+        notify(`Fichier « ${added[0].name} » ajouté dans le dossier ✓`);
+      } else if (added.length > 1) {
+        notify(`${added.length} fichiers ajoutés dans le dossier ✓`);
+      } else {
+        notify('Dossier mis à jour ✓');
+      }
+    } catch (e) {
+      if (!String(e).includes('annulée')) notify(String(e));
+    }
+  };
+
+  const handleDropHtmlFilesToFolder = async (files: FileList, folderId: string | null) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    let added = 0;
+    for (const file of list) {
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Lecture impossible'));
+          reader.onerror = () => reject(new Error('Erreur lecture'));
+          reader.readAsDataURL(file);
+        });
+        await notesApi.addPcFileDataUrlToFolder(folderId, file.name, dataUrl);
+        added += 1;
+      } catch (e) {
+        notify(String(e));
+      }
+    }
+    if (added > 0) {
+      await refreshWorkspace();
+      notify(`${added} fichier(s) déposé(s) dans le dossier ✓`);
+    }
+  };
+
+  const handleMovePcFileToFolder = async (fileId: string, folderId: string | null) => {
+    try {
+      await notesApi.movePcFileToFolder(fileId, folderId);
+      await refreshWorkspace();
+      notify('Fichier déplacé dans le dossier ✓');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleRemovePcFile = async (fileId: string) => {
+    try {
+      await notesApi.removePcFileFromFolder(fileId);
+      await refreshWorkspace();
+      notify('Fichier retiré du dossier.');
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleAddPcFilesToFolderRef = useRef(handleAddPcFilesToFolder);
+  handleAddPcFilesToFolderRef.current = handleAddPcFilesToFolder;
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload as { type: string; paths?: string[]; position?: { x: number; y: number } };
+        if (payload.type === 'over' && payload.position) {
+          const dpr = window.devicePixelRatio || 1;
+          const x = payload.position.x / dpr;
+          const y = payload.position.y / dpr;
+          const el =
+            document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-folder-drop-id]') ??
+            document.elementFromPoint(payload.position.x, payload.position.y)?.closest<HTMLElement>('[data-folder-drop-id]');
+          setExternalDragOverFolderId(el?.dataset.folderDropId ?? null);
+        } else if (payload.type === 'leave') {
+          setExternalDragOverFolderId(null);
+        } else if (payload.type === 'drop' && payload.position && payload.paths && payload.paths.length > 0) {
+          const dpr = window.devicePixelRatio || 1;
+          const x = payload.position.x / dpr;
+          const y = payload.position.y / dpr;
+          const el =
+            document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-folder-drop-id]') ??
+            document.elementFromPoint(payload.position.x, payload.position.y)?.closest<HTMLElement>('[data-folder-drop-id]');
+          setExternalDragOverFolderId(null);
+          if (el?.dataset.folderDropId) {
+            const targetFid = el.dataset.folderDropId === '__unfiled__' ? null : el.dataset.folderDropId;
+            void handleAddPcFilesToFolderRef.current(targetFid, payload.paths);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   const handleUnmountExternalFile = async (filePath: string) => {
     try {
       const updated = await notesApi.unmountExternalFile(filePath);
@@ -983,6 +1494,52 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       notify(`Extrait inséré dans « ${activeNote.title || 'Sans titre'} » ✓`);
     },
     [activeNote, draftContent, draftTitle, scheduleDraftSave, unlockedPlaintext],
+  );
+
+  const handleSendCaptureToNoteFromDoc = useCallback(
+    async (capName: string, dataUrl: string, captionMd: string) => {
+      if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
+        notify('Ouvrez ou sélectionnez d’abord une note modifiable.');
+        return;
+      }
+      const res = await notesApi.addAttachmentDataUrl(activeNote.id, capName, dataUrl, null, true);
+      setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: dataUrl }));
+      const mdImg = formatNoteImageMarkdown({
+        alt: capName,
+        src: `attachment:${res.attachment.id}`,
+        widthPct: 68,
+        align: 'center',
+        wrap: 'inline',
+        x: 0,
+        y: 0,
+      });
+      handleInsertMarkdownFromDoc(`${captionMd}\n\n${mdImg}`);
+      await refreshWorkspace();
+    },
+    [activeNote, handleInsertMarkdownFromDoc, unlockedPlaintext],
+  );
+
+  const handlePlayAudioTimestamp = useCallback(
+    async (attId: string, seconds: number, label: string) => {
+      if (!activeNote) return;
+      try {
+        const url = attachmentUrls[attId] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, attId));
+        if (url && !attachmentUrls[attId]) {
+          setAttachmentUrls((prev) => ({ ...prev, [attId]: url }));
+        }
+        setAudioPlayerState({ url, label, startSec: seconds });
+        requestAnimationFrame(() => {
+          const el = audioElemRef.current;
+          if (el) {
+            el.currentTime = seconds;
+            void el.play().catch(() => {});
+          }
+        });
+      } catch (e) {
+        notify(`Audio introuvable : ${String(e)}`);
+      }
+    },
+    [activeNote, attachmentUrls],
   );
 
   const notionDatabases = useMemo<NotionDatabase[]>(() => {
@@ -1115,6 +1672,107 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     }
   };
 
+  const handleDropFilesToActiveNote = async (files: FileList) => {
+    if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    let addedCount = 0;
+    for (const file of list) {
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            typeof reader.result === 'string'
+              ? resolve(reader.result)
+              : reject(new Error('Lecture fichier impossible'));
+          reader.onerror = () => reject(new Error('Erreur lecture fichier'));
+          reader.readAsDataURL(file);
+        });
+        const res = await notesApi.addAttachmentDataUrl(activeNote.id, file.name, dataUrl, null, true);
+        if (res.attachment.kind === 'image' || res.attachment.kind === 'sketch') {
+          insertAttachmentImageIntoPage(res.attachment, dataUrl);
+        } else {
+          const linkMd = `[📎 ${res.attachment.name}](attachment:${res.attachment.id})`;
+          setDraftContent((prev) => {
+            const trimmed = prev.replace(/\n+$/, '');
+            const next = trimmed ? `${trimmed}\n\n${linkMd}\n` : `${linkMd}\n`;
+            scheduleDraftSave(draftTitle, next);
+            return next;
+          });
+        }
+        addedCount += 1;
+      } catch (e) {
+        notify(`Erreur dépôt « ${file.name} » : ${String(e)}`);
+      }
+    }
+    if (addedCount > 0) {
+      await refreshWorkspace();
+      notify(`${addedCount} fichier(s) déposé(s) et lié(s) dans la note ✓`);
+    }
+  };
+
+  const handleExportFolderBooklet = async (folder: NoteFolder, format: 'pdf' | 'docx') => {
+    if (!snapshot) return;
+    try {
+      const folderIds = new Set<string>([folder.id]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const f of snapshot.folders ?? []) {
+          if (f.parent_id && folderIds.has(f.parent_id) && !folderIds.has(f.id)) {
+            folderIds.add(f.id);
+            changed = true;
+          }
+        }
+      }
+      const notesInFolder = snapshot.notes.filter(
+        (n) => !n.is_trashed && !n.is_locked && n.folder_id && folderIds.has(n.folder_id),
+      );
+      if (notesInFolder.length === 0) {
+        notify(`Le dossier « ${folder.name} » ne contient aucune note déverrouillée.`);
+        return;
+      }
+      const bookletMd = buildFolderBookletMarkdown(folder.name, notesInFolder, true);
+      const svgs =
+        format === 'pdf'
+          ? {
+              ...(await preRenderMermaidSvgs([bookletMd])),
+              ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs([bookletMd]),
+            }
+          : null;
+      const saved = await notesApi.exportFolderBooklet(
+        folder.name,
+        bookletMd,
+        format,
+        null,
+        svgs && Object.keys(svgs).length > 0 ? svgs : null,
+      );
+      notify(`Livret ${format.toUpperCase()} (« ${folder.name} » · ${notesInFolder.length} notes) exporté : ${saved}`);
+    } catch (e) {
+      if (!String(e).includes('annulé')) notify(String(e));
+    }
+  };
+
+  const handleConfirmWikiLinkRename = async () => {
+    if (!pendingWikiRename || !snapshot) return;
+    const { oldTitle, newTitle, noteIds } = pendingWikiRename;
+    setPendingWikiRename(null);
+    let updatedFiles = 0;
+    let totalRefs = 0;
+    for (const id of noteIds) {
+      const target = snapshot.notes.find((n) => n.id === id);
+      if (!target || target.is_locked || target.is_read_only) continue;
+      const res = renameWikiLinksInMarkdown(target.content, oldTitle, newTitle);
+      if (res.replacements > 0) {
+        await notesApi.save({ id: target.id, title: target.title, content: res.content });
+        updatedFiles += 1;
+        totalRefs += res.replacements;
+      }
+    }
+    await refreshWorkspace();
+    notify(`${totalRefs} lien(s) [[${oldTitle}]] → [[${newTitle}]] mis à jour dans ${updatedFiles} note(s) ✓`);
+  };
+
   const handleScanWiaToActiveNote = async () => {
     if (!activeNote) return;
     try {
@@ -1173,7 +1831,15 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => setShowSidebar((s) => !s)}
+            onClick={() => {
+              if (zenMode) {
+                setZenMode(false);
+                setShowSidebar(true);
+              } else {
+                setShowSidebar((s) => !s);
+              }
+            }}
+            data-sidebar-toggle="1"
             className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
             title="Afficher / masquer la barre latérale explorateur"
           >
@@ -1436,7 +2102,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                   background: blocksMode ? theme.accentSoft : 'transparent',
                   color: blocksMode ? theme.accent : theme.muted,
                 }}
-                title="Mode Blocs Notion (Glisser-déposer ⋮⋮ & 2 à 5 colonnes)"
+                title="Mode Blocs (Glisser-déposer ⋮⋮ & 2 à 5 colonnes)"
               >
                 <GripVertical className="w-3 h-3" />
                 <span className={blocksMode ? 'hidden lg:inline' : 'hidden 2xl:inline'}>Blocs</span>
@@ -1638,7 +2304,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setShowRightTools((v) => !v)}
+              onClick={() => {
+                if (zenMode) {
+                  setZenMode(false);
+                  setShowRightTools(true);
+                } else {
+                  setShowRightTools((v) => !v);
+                }
+              }}
               data-right-tools-toggle="1"
               className="relative px-2 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
               style={{
@@ -1654,26 +2327,66 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={toggleFullscreenMode}
+              data-fullscreen-toggle="1"
+              className="px-2 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
+              style={{
+                borderColor: isFullscreen ? theme.accent : theme.border,
+                background: isFullscreen ? theme.accentSoft : 'transparent',
+                color: isFullscreen ? theme.accent : theme.text,
+              }}
+              title={isFullscreen ? 'Quitter le plein écran (F11)' : 'Passer en plein écran (F11) pour avoir plus d’espace'}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden xl:inline">{isFullscreen ? 'Quitter' : 'Plein écran'}</span>
+            </button>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => setShowRightTools((v) => !v)}
-            data-right-tools-toggle="1"
-            className="ml-auto relative px-2 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
-            style={{
-              borderColor: showRightTools ? theme.accent : theme.border,
-              background: showRightTools ? theme.accentSoft : 'transparent',
-              color: showRightTools ? theme.accent : theme.text,
-            }}
-            title="Ouvrir / replier l’onglet Outils & Vues à droite"
-          >
-            <PanelRight className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Outils</span>
-            {dueReminders.length > 0 && (
-              <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
-            )}
-          </button>
+          <div className="ml-auto flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (zenMode) {
+                  setZenMode(false);
+                  setShowRightTools(true);
+                } else {
+                  setShowRightTools((v) => !v);
+                }
+              }}
+              data-right-tools-toggle="1"
+              className="relative px-2 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
+              style={{
+                borderColor: showRightTools ? theme.accent : theme.border,
+                background: showRightTools ? theme.accentSoft : 'transparent',
+                color: showRightTools ? theme.accent : theme.text,
+              }}
+              title="Ouvrir / replier l’onglet Outils & Vues à droite"
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Outils</span>
+              {dueReminders.length > 0 && (
+                <span className="w-2 h-2 rounded-full" style={{ background: theme.accent }} />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreenMode}
+              data-fullscreen-toggle="1"
+              className="px-2 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85 shrink-0"
+              style={{
+                borderColor: isFullscreen ? theme.accent : theme.border,
+                background: isFullscreen ? theme.accentSoft : 'transparent',
+                color: isFullscreen ? theme.accent : theme.text,
+              }}
+              title={isFullscreen ? 'Quitter le plein écran (F11)' : 'Passer en plein écran (F11)'}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden xl:inline">{isFullscreen ? 'Quitter' : 'Plein écran'}</span>
+            </button>
+          </div>
         )}
       </header>
 
@@ -1730,6 +2443,8 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             notes={snapshot.notes}
             visibleNotes={visibleNotes}
             folders={snapshot.folders ?? []}
+            folderFiles={snapshot.folder_files ?? []}
+            externalDragOverFolderId={externalDragOverFolderId}
             tagTree={tagTree}
             tagMetas={snapshot.tag_metas}
             section={section}
@@ -1745,8 +2460,16 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onCreateFolder={handleCreateFolder}
             onRenameFolder={handleRenameFolder}
             onDeleteFolder={handleDeleteFolder}
+            onExportFolderBooklet={handleExportFolderBooklet}
             onMoveNotesToFolder={handleMoveNotesToFolder}
             onCreateNoteInFolder={handleCreateNoteInFolder}
+            onAddPcFilesToFolder={(fid) => handleAddPcFilesToFolder(fid)}
+            onDropHtmlFilesToFolder={handleDropHtmlFilesToFolder}
+            onMovePcFileToFolder={handleMovePcFileToFolder}
+            onRemovePcFile={handleRemovePcFile}
+            onRevealPcFile={(p) => {
+              notesApi.revealInExplorer(p).catch((e) => notify(String(e)));
+            }}
             onSelectNote={(n) => {
               void selectNote(n);
             }}
@@ -1773,6 +2496,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onCustomizeTag={setCustomizingTag}
             onOpenSettings={() => setShowSettings(true)}
             onOpenJournalToday={handleOpenJournalToday}
+            onOpenLessons={() => setShowLessonsModal(true)}
             onEmptyTrash={async () => {
               const removed = await notesApi.emptyTrash();
               notify(`${removed} note(s) supprimée(s) définitivement.`);
@@ -1834,8 +2558,10 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               <div
                 className="fixed w-52 rounded-xl border shadow-2xl p-1 text-xs space-y-0.5"
                 style={{
-                  left: Math.min(tabContextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1000) - 220),
-                  top: Math.min(tabContextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 700) - 160),
+                  left: Math.max(8, Math.min(tabContextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1000) - 220)),
+                  top: Math.max(8, Math.min(tabContextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 700) - 210)),
+                  maxHeight: 'calc(100vh - 16px)',
+                  overflowY: 'auto',
                   background: theme.cardBg,
                   borderColor: theme.border,
                   color: theme.text,
@@ -1912,10 +2638,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               }
             >
               {primaryTab?.kind === 'doc' ? (
-                <NativeDocViewer
+                <React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs opacity-60">Chargement du lecteur document…</div>}>
+                  <NativeDocViewer
                   path={primaryTab.path}
                   name={primaryTab.name}
                   theme={theme}
+                  initialPage={docJumpPages[primaryTab.path] ?? null}
                   hasActiveNote={Boolean(activeNote)}
                   isFocusedPane={focusedPane === 1}
                   onFocusPane={() => setFocusedPane(1)}
@@ -1932,8 +2660,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     }
                   }}
                   onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
+                  onSendCaptureToNote={handleSendCaptureToNoteFromDoc}
+                  onSendCaptureToOcclusion={(capName, dataUrl) => {
+                    setOcclusionInitialImage({ name: capName, dataUrl });
+                    setShowImageOcclusionModal(true);
+                  }}
                   onNotify={notify}
                 />
+                </React.Suspense>
               ) : (
                 <>
           {/* Cover Banner & Page Icon Customization */}
@@ -2040,6 +2774,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             </div>
           ) : blocksMode ? (
             <div className="w-full min-w-0 min-h-0 flex flex-col">
+              <React.Suspense fallback={null}>
               <NotionBlockEditor
                 content={draftContent}
                 readOnly={activeNote.is_read_only || (activeNote.is_locked && !draftContent)}
@@ -2054,6 +2789,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 }}
                 onRunActionButton={handleRunActionButton}
               />
+              </React.Suspense>
             </div>
           ) : (
             <>
@@ -2065,6 +2801,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     content={draftContent}
                     theme={theme}
                     config={snapshot.config}
+                    allNotes={snapshot.notes}
                     attachments={activeNote.attachments}
                     attachmentUrls={attachmentUrls}
                     onChangeTitle={(v) => {
@@ -2086,6 +2823,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     onScanWia={handleScanWiaToActiveNote}
                     onOpenTableModal={() => setShowTableModal(true)}
                     onPasteImageDataUrl={handlePasteImageToActiveNote}
+                    onDropFiles={handleDropFilesToActiveNote}
                     onLoadAttachmentPreview={async (att) => {
                       try {
                         const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
@@ -2160,6 +2898,39 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                       });
                       await refreshWorkspace();
                     }}
+                    onToggleLineNumbers={async (nextShow) => {
+                      try {
+                        await notesApi.saveConfig({
+                          ...snapshot.config,
+                          show_line_numbers: nextShow,
+                        });
+                        await refreshWorkspace();
+                      } catch {
+                        // noop
+                      }
+                    }}
+                    autoPairsEnabled={autoPairsEnabled}
+                    showColumnGuide={showColumnGuide}
+                    highlightActiveLine={highlightActiveLine}
+                    typewriterMode={typewriterMode}
+                    splitScrollSync={viewMode === 'split' && splitScrollSync}
+                    externalScrollRatio={viewMode === 'split' ? previewScrollRatio : null}
+                    onEditorScrollRatio={(ratio) => {
+                      if (viewMode !== 'split' || !splitScrollSync) return;
+                      const pv = previewScrollRef.current;
+                      if (!pv) return;
+                      const maxPv = pv.scrollHeight - pv.clientHeight;
+                      if (maxPv <= 8) return;
+                      isApplyingPreviewScrollRef.current = true;
+                      pv.scrollTop = Math.max(0, Math.min(maxPv, ratio * maxPv));
+                      requestAnimationFrame(() => {
+                        isApplyingPreviewScrollRef.current = false;
+                      });
+                    }}
+                    onDropFiles={handleDropFilesToActiveNote}
+                    goToLineTrigger={goToLineTrigger}
+                    foldAllSignal={foldAllSignal}
+                    onEditorMetaChange={setEditorMeta}
                     onFlushSave={() => {
                       flushPendingSave().then(() => notify('Note enregistrée ✓'));
                     }}
@@ -2169,6 +2940,11 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     onScanWia={handleScanWiaToActiveNote}
                     onOpenTableModal={() => setShowTableModal(true)}
                     onOpenLinkPreviewModal={() => setShowLinkPreviewModal(true)}
+                    onOpenMedicalModal={() => setShowMedicalStudioModal(true)}
+                    onOpenOcclusionModal={() => {
+                      setOcclusionInitialImage(null);
+                      setShowImageOcclusionModal(true);
+                    }}
                     onPasteImageDataUrl={handlePasteImageToActiveNote}
                     onLoadAttachmentPreview={async (att) => {
                       try {
@@ -2261,6 +3037,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                         content={draftContent}
                         theme={theme}
                         config={snapshot.config}
+                        allNotes={snapshot.notes}
                         attachments={activeNote.attachments}
                         attachmentUrls={attachmentUrls}
                         hideAttachmentStrip
@@ -2283,11 +3060,30 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                         onScanWia={handleScanWiaToActiveNote}
                         onOpenTableModal={() => setShowTableModal(true)}
                         onPasteImageDataUrl={handlePasteImageToActiveNote}
+                        onDropFiles={handleDropFilesToActiveNote}
                         onRequestUnlock={() => setLockModalMode('unlock')}
                       />
                     </div>
                   ) : (
-                    <div className="flex-1 min-h-0 overflow-y-auto">
+                    <div
+                      ref={previewScrollRef}
+                      className="flex-1 min-h-0 overflow-y-auto"
+                      onScroll={(e) => {
+                        if (viewMode !== 'split' || !splitScrollSync || isApplyingPreviewScrollRef.current) return;
+                        const pv = e.currentTarget;
+                        const maxPv = pv.scrollHeight - pv.clientHeight;
+                        if (maxPv > 12) {
+                          setPreviewScrollRatio(Math.max(0, Math.min(1, pv.scrollTop / maxPv)));
+                        }
+                      }}
+                    >
+                      <NotesPaneSafeBoundary
+                        resetKey={`${activeNote.id}:${viewMode}:${draftContent.length}`}
+                        rawFallbackText={draftContent}
+                        onCopyRaw={() => {
+                          void notesApi.copyText(draftContent).then(() => notify('Texte brut de la note copié !'));
+                        }}
+                      >
                       <NoteMarkdownRenderer
                         note={activeNote}
                         content={draftContent}
@@ -2318,6 +3114,22 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                             setDraftContent(next);
                             scheduleDraftSave(draftTitle, next);
                           }
+                        }}
+                        onUpdateCodeBlock={(lineIdx, nextCode) => {
+                          if (activeNote.is_read_only || activeNote.is_locked) return;
+                          const next = updateFencedCodeBlockAtLine(draftContent, lineIdx, nextCode);
+                          if (next !== draftContent) {
+                            setDraftContent(next);
+                            scheduleDraftSave(draftTitle, next);
+                          }
+                        }}
+                        onEditOcclusion={(code, lineIdx, resolvedSrc) => {
+                          setOcclusionInitialImage(null);
+                          setOcclusionEditState({ code, lineIndex: lineIdx, resolvedSrc });
+                          setShowImageOcclusionModal(true);
+                        }}
+                        onPlayAudioTimestamp={(attId, sec, lbl) => {
+                          void handlePlayAudioTimestamp(attId, sec, lbl);
                         }}
                         onClickWikiLink={handleClickWikiLink}
                         onClickTag={(t) => setActiveTag(t)}
@@ -2362,6 +3174,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                         onEditSketch={(att) => setSketchTarget(att)}
                         onRequestUnlock={() => setLockModalMode('unlock')}
                       />
+                      </NotesPaneSafeBoundary>
                     </div>
                   )}
                 </div>
@@ -2406,16 +3219,24 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                   }}
                 >
                   {secondaryTab?.kind === 'doc' ? (
-                    <NativeDocViewer
+                    <React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs opacity-60">Chargement du lecteur document…</div>}>
+                      <NativeDocViewer
                       path={secondaryTab.path}
                       name={secondaryTab.name}
                       theme={theme}
+                      initialPage={docJumpPages[secondaryTab.path] ?? null}
                       hasActiveNote={Boolean(activeNote)}
                       isFocusedPane={focusedPane === 2}
                       onFocusPane={() => setFocusedPane(2)}
                       onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
+                      onSendCaptureToNote={handleSendCaptureToNoteFromDoc}
+                      onSendCaptureToOcclusion={(capName, dataUrl) => {
+                        setOcclusionInitialImage({ name: capName, dataUrl });
+                        setShowImageOcclusionModal(true);
+                      }}
                       onNotify={notify}
                     />
+                    </React.Suspense>
                   ) : secondaryTab?.kind === 'note' ? (() => {
                     const secNote = snapshot.notes.find((n) => n.id === secondaryTab.noteId);
                     if (!secNote) {
@@ -2477,6 +3298,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                             }}
                             onSortTableColumn={() => {}}
                             onUpdateImageLayout={() => {}}
+                            onPlayAudioTimestamp={(attId, sec, lbl) => {
+                              void handlePlayAudioTimestamp(attId, sec, lbl);
+                            }}
                             onClickWikiLink={handleClickWikiLink}
                             onClickTag={(t) => setActiveTag(t)}
                             onCopyCode={(code) => notesApi.copyText(code).then(() => notify('Code copié !'))}
@@ -2563,6 +3387,11 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         {!zenMode && showRightTools && (
           <NotesRightToolsDrawer
             theme={theme}
+            activeSubjectHint={
+              snapshot.folders?.find((f) => f.id === activeNote?.folder_id)?.name ||
+              activeNote?.tags?.[0] ||
+              null
+            }
             externalMdMode={Boolean(snapshot.external_md_mode)}
             zenMode={zenMode}
             dueRemindersCount={dueReminders.length}
@@ -2593,6 +3422,13 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onOpenCanvas={() => setShowCanvasModal(true)}
             onOpenVaultSync={() => setVaultSyncTab('vault')}
             onOpenFlashcards={() => setShowFlashcardsModal(true)}
+            onOpenLessons={() => setShowLessonsModal(true)}
+            onOpenMedicalStudio={() => setShowMedicalStudioModal(true)}
+            onOpenImageOcclusion={() => {
+              setOcclusionInitialImage(null);
+              setShowImageOcclusionModal(true);
+            }}
+            onOpenAudioReader={() => setShowAudioReaderModal(true)}
             onOpenCommandPalette={() => setShowCommandPalette(true)}
             onLockAll={triggerGlobalLock}
             onToggleZen={() => setZenMode((z) => !z)}
@@ -2601,27 +3437,121 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         )}
       </div>
 
-      {/* Clean Ergonomic Status Footer Bar */}
+      {/* Clean Ergonomic Unified Status Footer Bar */}
       <footer
-        className="px-3 py-1 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
+        data-editor-statusbar="1"
+        className="px-3 py-1 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0 select-none"
         style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.muted }}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="font-medium" style={{ color: savingDraft ? theme.accent : '#10b981' }}>
             {savingDraft ? 'Enregistrement…' : 'Enregistré localement ✓'}
           </span>
           {activeNote && (
-            <span>
-              {draftContent.trim() ? draftContent.trim().split(/\s+/).length : 0} mots · {draftContent.length} car. ·{' '}
-              {Math.max(1, Math.round((draftContent.trim() ? draftContent.trim().split(/\s+/).length : 0) / 200))} min
-            </span>
+            <>
+              <button
+                type="button"
+                onClick={() => setGoToLineTrigger((n) => n + 1)}
+                className="font-mono hover:underline cursor-pointer"
+                style={{ color: theme.heading }}
+                title="Aller à la ligne (Ctrl+G)"
+              >
+                Ln {editorMeta.line}, Col {editorMeta.col}
+              </button>
+              <span>·</span>
+              <span>
+                {draftContent.trim() ? draftContent.trim().split(/\s+/).length : 0} mots · {draftContent.length} car. ·{' '}
+                ~{Math.max(1, Math.ceil((draftContent.trim() ? draftContent.trim().split(/\s+/).length : 0) / 200))} min
+              </span>
+            </>
           )}
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="hidden lg:inline opacity-75">
-            Ctrl+Z Annuler · Ctrl+B Gras · Ctrl+M Formules · Ctrl+Shift+C Code · Ctrl+F Chercher · Ctrl+Shift+F Zen
-          </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeNote && (viewMode === 'editor' || viewMode === 'split') && (
+            <>
+              <button
+                type="button"
+                onClick={() => togglePersistedEditorConfig('auto_pairs_enabled', !autoPairsEnabled)}
+                className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer"
+                style={{
+                  borderColor: autoPairsEnabled ? theme.accent : theme.border,
+                  color: autoPairsEnabled ? theme.accent : theme.muted,
+                  background: autoPairsEnabled ? theme.accentSoft : 'transparent',
+                }}
+                title="Fermeture automatique (), [], {}, &quot;&quot;, ''"
+              >
+                Auto-paires
+              </button>
+              <button
+                type="button"
+                onClick={() => togglePersistedEditorConfig('show_column_guide', !showColumnGuide)}
+                className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer"
+                style={{
+                  borderColor: showColumnGuide ? theme.accent : theme.border,
+                  color: showColumnGuide ? theme.accent : theme.muted,
+                  background: showColumnGuide ? theme.accentSoft : 'transparent',
+                }}
+                title="Guide visuel colonne 80"
+              >
+                Guide 80c
+              </button>
+              <button
+                type="button"
+                onClick={() => togglePersistedEditorConfig('highlight_active_line', !highlightActiveLine)}
+                className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer"
+                style={{
+                  borderColor: highlightActiveLine ? theme.accent : theme.border,
+                  color: highlightActiveLine ? theme.accent : theme.muted,
+                  background: highlightActiveLine ? theme.accentSoft : 'transparent',
+                }}
+                title="Surligner la ligne active"
+              >
+                Ligne active
+              </button>
+              <button
+                type="button"
+                onClick={() => togglePersistedEditorConfig('typewriter_mode', !typewriterMode)}
+                className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer"
+                style={{
+                  borderColor: typewriterMode ? theme.accent : theme.border,
+                  color: typewriterMode ? theme.accent : theme.muted,
+                  background: typewriterMode ? theme.accentSoft : 'transparent',
+                }}
+                title="Mode Focus (centre la ligne active & atténue le reste)"
+              >
+                Focus actif
+              </button>
+              {viewMode === 'split' && (
+                <button
+                  type="button"
+                  data-split-scroll-sync="1"
+                  onClick={() => togglePersistedEditorConfig('split_scroll_sync', !splitScrollSync)}
+                  className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer"
+                  style={{
+                    borderColor: splitScrollSync ? theme.accent : theme.border,
+                    color: splitScrollSync ? theme.accent : theme.muted,
+                    background: splitScrollSync ? theme.accentSoft : 'transparent',
+                  }}
+                  title="Synchroniser le défilement Éditeur ↔ Aperçu en mode Split"
+                >
+                  Sync scroll
+                </button>
+              )}
+              {editorMeta.foldableCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFoldAllSignal((n) => n + 1)}
+                  className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer hover:opacity-85"
+                  style={{ borderColor: theme.border, color: theme.text }}
+                  title="Replier ou déplier toutes les sections H1–H3"
+                >
+                  {editorMeta.foldedCount > 0 ? 'Déplier tout' : 'Plier H1–H3'}
+                </button>
+              )}
+              <span className="hidden sm:inline font-mono text-[10px] opacity-75 px-1">UTF-8 · LF</span>
+            </>
+          )}
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -2654,6 +3584,36 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         </div>
       </footer>
 
+      {/* WikiLink Rename Prompt Banner */}
+      {pendingWikiRename && (
+        <div
+          data-wikilink-rename-banner="1"
+          className="fixed bottom-16 right-5 z-50 px-3.5 py-2.5 rounded-xl border shadow-2xl text-xs flex items-center gap-3 max-w-md"
+          style={{ background: theme.cardBg, borderColor: theme.accent, color: theme.text }}
+        >
+          <span className="flex-1 min-w-0">
+            <strong>{pendingWikiRename.noteIds.length} note(s)</strong> pointent vers{' '}
+            <code>[[{pendingWikiRename.oldTitle}]]</code>.
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleConfirmWikiLinkRename()}
+            className="px-2.5 py-1 rounded-lg text-white font-semibold cursor-pointer shrink-0"
+            style={{ background: theme.accent }}
+          >
+            Mettre à jour → [[{pendingWikiRename.newTitle}]]
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingWikiRename(null)}
+            className="p-1 rounded hover:bg-white/10 cursor-pointer opacity-70"
+            title="Ignorer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Toast Notification */}
       {toast && (
         <div
@@ -2665,6 +3625,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       )}
 
       {/* Modals */}
+      <React.Suspense fallback={null}>
       {showSettings && (
         <NotesSettingsModal
           config={snapshot.config}
@@ -2802,7 +3763,10 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                     n.tags.some((t) => t === normTag || t.startsWith(`${normTag}/`)),
                 )
                 .map((n) => n.content);
-              const mermaidSvgs = await preRenderMermaidSvgs(targetTexts);
+              const mermaidSvgs = {
+                ...(await preRenderMermaidSvgs(targetTexts)),
+                ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs(targetTexts),
+              };
               const out = await notesApi.exportWikiBook(
                 tagFilter,
                 format,
@@ -2822,9 +3786,12 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 notify(`Export JPG réussi : ${saved}`);
                 return;
               }
-              const needsMermaid = ['pdf', 'pdf_normal', 'pdf_interactive', 'html'].includes(fmt);
-              const mermaidSvgs = needsMermaid
-                ? await preRenderMermaidSvgs([draftContent, activeNote.content])
+              const needsVectorSvgs = ['pdf', 'pdf_normal', 'pdf_interactive', 'html'].includes(fmt);
+              const mermaidSvgs = needsVectorSvgs
+                ? {
+                    ...(await preRenderMermaidSvgs([draftContent, activeNote.content])),
+                    ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs([draftContent, activeNote.content]),
+                  }
                 : {};
               const saved = await notesApi.exportFile(
                 activeNote.id,
@@ -2951,7 +3918,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           theme={theme}
           onCreateFromTemplate={async (tpl) => {
             await flushPendingSave();
-            const created = await notesApi.create({ title: '', content: tpl.content });
+            const curFolder = snapshot.folders?.find((f) => f.id === (activeNote?.folder_id ?? activeFolderId))?.name ?? 'Racine';
+            const expanded = applyTemplateVariables(tpl.content, { folderName: curFolder, title: tpl.name });
+            const created = await notesApi.create({ title: '', content: expanded, folder_id: activeFolderId ?? undefined });
             await refreshWorkspace();
             await refreshFilteredList(searchQuery, section, activeTag);
             await selectNote(created);
@@ -2959,7 +3928,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           }}
           onInsertTemplateIntoCurrent={(tpl) => {
             if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
-            const next = `${draftContent}\n${tpl.content}`;
+            const curFolder = snapshot.folders?.find((f) => f.id === activeNote.folder_id)?.name ?? 'Racine';
+            const expanded = applyTemplateVariables(tpl.content, { folderName: curFolder, title: draftTitle });
+            const next = `${draftContent}\n${expanded}`;
             setDraftContent(next);
             scheduleDraftSave(draftTitle, next);
             notify(`Modèle « ${tpl.name} » inséré.`);
@@ -3064,6 +4035,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           notes={snapshot.notes}
           canvases={canvasDocs}
           theme={theme}
+          hasActiveNote={Boolean(activeNote)}
           onSaveCanvases={async (nextCanvases) => {
             await notesApi.saveCanvases(nextCanvases);
             await refreshWorkspace();
@@ -3072,6 +4044,13 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             await notesApi.save({ id: n.id, title: n.title, content: nextContent });
             if (activeNote?.id === n.id) setDraftContent(nextContent);
             await refreshWorkspace();
+          }}
+          onInsertMarkdownIntoNote={(md) => {
+            handleInsertMarkdownFromDoc(md);
+          }}
+          onInsertImageIntoNote={async (capName, dataUrl) => {
+            await handleSendCaptureToNoteFromDoc(capName, dataUrl, `### Canvas : ${capName.replace(/\.png$/, '')}`);
+            setShowCanvasModal(false);
           }}
           onClose={() => setShowCanvasModal(false)}
         />
@@ -3084,6 +4063,20 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           theme={theme}
           onSelectNote={(n) => {
             void selectNote(n);
+          }}
+          onSelectExternalDoc={(hit) => {
+            const pg = Math.max(1, hit.page_or_section || 1);
+            setDocJumpPages((prev) => ({ ...prev, [hit.path]: pg }));
+            openExternalDoc(
+              {
+                name: hit.name,
+                path: hit.path,
+                ext: hit.ext,
+                kind: hit.kind,
+                size_bytes: 0,
+              },
+              Boolean(activeNote),
+            );
           }}
           onClose={() => setShowCommandPalette(false)}
         />
@@ -3104,13 +4097,20 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       {showVoiceMemoModal && activeNote && (
         <NoteVoiceMemoModal
           theme={theme}
+          onSaveRecordedAudio={async (filename, wavDataUrl) => {
+            if (activeNote.is_read_only || activeNote.is_locked) return null;
+            const res = await notesApi.addAttachmentDataUrl(activeNote.id, filename, wavDataUrl, null, true);
+            setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: wavDataUrl }));
+            await refreshWorkspace();
+            return res.attachment.id;
+          }}
           onInsertTranscript={(md) => {
             if (activeNote.is_read_only || activeNote.is_locked) return;
             const trimmed = draftContent.replace(/\n+$/, '');
             const next = trimmed ? `${trimmed}\n\n${md}\n` : `${md}\n`;
             setDraftContent(next);
             scheduleDraftSave(draftTitle, next);
-            notify('Mémo vocal transcrit et inséré ✓');
+            notify('Mémo vocal & marqueurs insérés ✓');
           }}
           onClose={() => setShowVoiceMemoModal(false)}
         />
@@ -3118,18 +4118,274 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
       {showFlashcardsModal && (
         <NoteFlashcardsModal
-          notes={snapshot.notes}
+          notes={snapshot.notes.map((n) => (n.id === selectedId ? { ...n, content: draftContent } : n))}
           activeNoteId={selectedId}
+          attachmentUrls={attachmentUrls}
           theme={theme}
           onInsertSampleCard={(md) => {
             if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
             const next = `${draftContent.replace(/\n+$/, '')}\n\n${md}\n`;
             setDraftContent(next);
             scheduleDraftSave(draftTitle, next);
-            notify('Flashcard ajoutée à la note active.');
+            notify('Contenu ajouté à la note active.');
           }}
           onClose={() => setShowFlashcardsModal(false)}
         />
+      )}
+
+      {showMedicalStudioModal && (
+        <React.Suspense fallback={null}>
+          <MedicalStudioModal
+            activeNoteWritable={Boolean(
+              activeNote && !activeNote.is_read_only && (!activeNote.is_locked || unlockedPlaintext[activeNote.id]),
+            )}
+            theme={theme}
+            onInsertMarkdown={(md) => {
+              if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
+                notify('Ouvrez ou déverrouillez d’abord une note modifiable.');
+                return;
+              }
+              const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
+              const next = `${draftContent}${sep}${md.trim()}\n`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+              notify('Données médicales insérées dans la note ✓');
+            }}
+            onOpenOcclusion={() => {
+              setOcclusionInitialImage(null);
+              setShowImageOcclusionModal(true);
+            }}
+            onClose={() => setShowMedicalStudioModal(false)}
+          />
+        </React.Suspense>
+      )}
+
+      {showImageOcclusionModal && (
+        <React.Suspense fallback={null}>
+          <ImageOcclusionModal
+            key={occlusionEditState ? `occ-edit-${occlusionEditState.lineIndex}` : 'occ-new'}
+            activeNote={activeNote}
+            initialImage={occlusionInitialImage}
+            initialEdit={occlusionEditState}
+            theme={theme}
+            onUpdateOcclusionBlock={(lineIdx, nextBody) => {
+              if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) return;
+              const next = updateFencedCodeBlockAtLine(draftContent, lineIdx, nextBody);
+              if (next !== draftContent) {
+                setDraftContent(next);
+                scheduleDraftSave(draftTitle, next);
+                notify('Caches Image Occlusion mis à jour ✓');
+              }
+            }}
+            onInsertOcclusionBlock={async (filename, dataUrl, occMd) => {
+              if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
+                notify('Ouvrez ou déverrouillez d’abord une note modifiable.');
+                return;
+              }
+              let finalMd = occMd;
+              if (dataUrl) {
+                const res = await notesApi.addAttachmentDataUrl(activeNote.id, filename, dataUrl, null, true);
+                setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: dataUrl }));
+                finalMd = occMd.replace('__ATT_SRC__', `attachment:${res.attachment.id}`);
+              }
+              const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
+              const next = `${draftContent}${sep}${finalMd.trim()}\n`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+              await refreshWorkspace();
+              notify('Image Occlusion & cartes SM-2 ajoutées à la note ✓');
+            }}
+            onClose={() => {
+              setShowImageOcclusionModal(false);
+              setOcclusionInitialImage(null);
+              setOcclusionEditState(null);
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {audioPlayerState && (
+        <div
+          data-audio-timestamp-player="1"
+          className="fixed bottom-9 right-5 z-40 rounded-xl border shadow-2xl p-2.5 flex items-center gap-2.5 text-xs"
+          style={{ background: theme.cardBg, borderColor: theme.accent, color: theme.text }}
+        >
+          <div className="max-w-[180px] truncate font-semibold" style={{ color: theme.heading }}>
+            {audioPlayerState.label}
+          </div>
+          <audio
+            ref={audioElemRef}
+            src={audioPlayerState.url}
+            controls
+            onLoadedMetadata={(e) => {
+              const el = e.currentTarget;
+              if (audioPlayerState.startSec > 0) {
+                el.currentTime = audioPlayerState.startSec;
+                void el.play().catch(() => {});
+              }
+            }}
+            className="h-8 max-w-[230px]"
+          />
+          <button
+            type="button"
+            onClick={() => setAudioPlayerState(null)}
+            className="p-1 rounded hover:opacity-75 cursor-pointer"
+            title="Fermer le lecteur"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {showAudioReaderModal && activeNote && (
+        <NoteAudioReaderModal
+          title={draftTitle}
+          content={draftContent}
+          theme={theme}
+          onClose={() => setShowAudioReaderModal(false)}
+        />
+      )}
+
+      {showLessonsModal && (
+        <React.Suspense fallback={null}>
+          <MathLessonsModal
+            theme={theme}
+            config={snapshot.config}
+            allNotes={snapshot.notes}
+            attachmentUrls={attachmentUrls}
+            hasActiveNote={Boolean(activeNote)}
+            onImportSingleLesson={async (lesson) => {
+              await flushPendingSave();
+              const existingFolder = (snapshot.folders ?? []).find(
+                (f) => f.name.toLowerCase().includes('leçons maths') || f.name.toLowerCase().includes('lecons maths'),
+              );
+              const folder = existingFolder ?? (await notesApi.createFolder({ name: '📚 Leçons Maths' }));
+              const created = await notesApi.create({
+                title: lesson.title,
+                content: lesson.markdown,
+                folder_id: folder.id,
+              });
+              await refreshWorkspace();
+              await refreshFilteredList(searchQuery, section, activeTag);
+              await selectNote(created);
+              setShowLessonsModal(false);
+              notify(`Leçon « ${lesson.shortTitle} » ajoutée dans « ${folder.name} » ✓`);
+            }}
+            onImportAllLessonsFolder={async () => {
+              await flushPendingSave();
+              const existingFolder = (snapshot.folders ?? []).find(
+                (f) => f.name.toLowerCase().includes('leçons maths') || f.name.toLowerCase().includes('lecons maths'),
+              );
+              const folder = existingFolder ?? (await notesApi.createFolder({ name: '📚 Leçons Maths' }));
+              let lastCreated: NoteRecord | null = null;
+              for (const lesson of MATH_LESSONS_CATALOG) {
+                const already = snapshot.notes.find(
+                  (n) => !n.is_trashed && n.folder_id === folder.id && n.title.trim() === lesson.title.trim(),
+                );
+                if (!already) {
+                  lastCreated = await notesApi.create({
+                    title: lesson.title,
+                    content: lesson.markdown,
+                    folder_id: folder.id,
+                  });
+                }
+              }
+              await refreshWorkspace();
+              await refreshFilteredList(searchQuery, section, activeTag);
+              if (lastCreated) await selectNote(lastCreated);
+              setShowLessonsModal(false);
+              notify(`Les ${MATH_LESSONS_CATALOG.length} leçons complètes ont été importées dans « 📚 Leçons Maths » ✓`);
+            }}
+            onInsertSnippetIntoNote={(md) => handleInsertMarkdownFromDoc(md)}
+            onOpenOriginalPdf={async (lesson) => {
+              const mountedHit = mountedFiles.find(
+                (f) =>
+                  f.name.toLowerCase() === lesson.pdfFilename.toLowerCase() ||
+                  f.name.toLowerCase() === lesson.pdfDecomposedFilename.toLowerCase(),
+              );
+              if (mountedHit) {
+                setShowLessonsModal(false);
+                openExternalDoc(mountedHit, Boolean(activeNote));
+                return;
+              }
+              const candidates = [
+                `c:\\layeflowRUST\\note-book\\${lesson.pdfDecomposedFilename}`,
+                `c:\\layeflowRUST\\note-book\\${lesson.pdfFilename}`,
+              ];
+              for (const cand of candidates) {
+                try {
+                  await notesApi.readExternalDoc(cand);
+                  setShowLessonsModal(false);
+                  openExternalDoc(
+                    { name: lesson.pdfFilename, path: cand, ext: 'pdf', kind: 'pdf', size_bytes: 0 },
+                    Boolean(activeNote),
+                  );
+                  return;
+                } catch {
+                  // try next candidate
+                }
+              }
+              notify(`Montez ou sélectionnez le fichier « ${lesson.pdfFilename} » depuis l’explorateur de fichiers.`);
+              try {
+                const picked = await notesApi.mountExternalFiles(null);
+                setMountedFiles(picked);
+                const latest = picked.find(
+                  (f) =>
+                    f.name.toLowerCase().includes(lesson.pdfFilename.toLowerCase().slice(0, 8)),
+                );
+                if (latest) {
+                  setShowLessonsModal(false);
+                  openExternalDoc(latest, Boolean(activeNote));
+                }
+              } catch {
+                // user cancelled
+              }
+            }}
+            onOpenInCas={(casMode) => setLessonCasMode(casMode)}
+            onClose={() => setShowLessonsModal(false)}
+          />
+        </React.Suspense>
+      )}
+
+      {showAlgoModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAlgoModal(false);
+          }}
+        >
+          <div
+            className="w-full max-w-[96vw] h-[92vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
+            style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+          >
+            <React.Suspense
+              fallback={
+                <div className="p-8 text-center text-xs" style={{ color: theme.muted }}>
+                  Chargement du Labo Algorithmes…
+                </div>
+              }
+            >
+              <AlgoStudioView
+                theme={theme}
+                onClose={() => setShowAlgoModal(false)}
+                onInsertedToNote={() => setShowAlgoModal(false)}
+              />
+            </React.Suspense>
+          </div>
+        </div>
+      )}
+
+      {lessonCasMode && (
+        <React.Suspense fallback={null}>
+          <MathFormulaBuilderModal
+            theme={theme}
+            initialMode="science"
+            initialScienceTool="calculus"
+            initialCalcMode={lessonCasMode}
+            onInsert={(md) => handleInsertMarkdownFromDoc(md)}
+            onClose={() => setLessonCasMode(null)}
+          />
+        </React.Suspense>
       )}
 
       {showMaintenanceModal && (
@@ -3254,6 +4510,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           </button>
         </div>
       )}
+      </React.Suspense>
     </div>
   );
 };

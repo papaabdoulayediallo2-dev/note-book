@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AlarmClock,
+  BookOpen,
   Brain,
   CheckSquare,
   Command,
@@ -15,12 +16,16 @@ import {
   Maximize2,
   Minimize2,
   PanelRightClose,
+  Stethoscope,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { PomodoroStudyWidget } from './PomodoroStudyWidget';
 
 interface NotesRightToolsDrawerProps {
   theme: NotesThemePreset;
+  activeSubjectHint?: string | null;
   externalMdMode: boolean;
   zenMode: boolean;
   dueRemindersCount: number;
@@ -35,6 +40,10 @@ interface NotesRightToolsDrawerProps {
   onOpenCanvas: () => void;
   onOpenVaultSync: () => void;
   onOpenFlashcards: () => void;
+  onOpenLessons: () => void;
+  onOpenMedicalStudio: () => void;
+  onOpenImageOcclusion: () => void;
+  onOpenAudioReader: () => void;
   onOpenCommandPalette: () => void;
   onLockAll: () => void;
   onToggleZen: () => void;
@@ -43,6 +52,7 @@ interface NotesRightToolsDrawerProps {
 
 export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
   theme,
+  activeSubjectHint,
   externalMdMode,
   zenMode,
   dueRemindersCount,
@@ -57,6 +67,10 @@ export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
   onOpenCanvas,
   onOpenVaultSync,
   onOpenFlashcards,
+  onOpenLessons,
+  onOpenMedicalStudio,
+  onOpenImageOcclusion,
+  onOpenAudioReader,
   onOpenCommandPalette,
   onLockAll,
   onToggleZen,
@@ -91,6 +105,8 @@ export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-4">
+        <PomodoroStudyWidget theme={theme} activeSubjectHint={activeSubjectHint} />
+
         {/* Création & Import */}
         <div className="space-y-1.5">
           <div className="px-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: theme.muted }}>
@@ -203,6 +219,50 @@ export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
           >
             <Brain className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
             <span className="truncate">Flashcards SM-2</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenLessons}
+            className={itemClass}
+            style={{ borderColor: theme.border, background: theme.cardBg }}
+            title="Leçons complètes de Mathématiques (Fonctions, ln/exp, Complexes, Suites, Équa. diff.)"
+          >
+            <BookOpen className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+            <span className="truncate">Leçons &amp; Fiches Maths</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenMedicalStudio}
+            className={itemClass}
+            style={{ borderColor: theme.border, background: theme.cardBg }}
+            title="Calculateurs cliniques (Glasgow, DFG, Wells, qSOFA, CHA2DS2-VASc, Apgar), Gaz du Sang & Constantes Biologiques"
+          >
+            <Stethoscope className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+            <span className="truncate">Atelier Clinique &amp; Bio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenImageOcclusion}
+            className={itemClass}
+            style={{ borderColor: theme.border, background: theme.cardBg }}
+            title="Masquer des zones sur une planche d'anatomie/histologie (cartes SM-2 automatiques)"
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+            <span className="truncate">Image Occlusion (Anat.)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAudioReader}
+            className={itemClass}
+            style={{ borderColor: theme.border, background: theme.cardBg }}
+            title="Écouter la note à voix haute (Text-to-Speech natif + choix de voix & vitesse)"
+          >
+            <Volume2 className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+            <span className="truncate">Lecture Audio (TTS)</span>
           </button>
         </div>
 
