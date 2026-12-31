@@ -5,7 +5,7 @@ import type {
   BacklinkHit, BulkImportReport, CreateNoteInput, ExternalDocContent, GistPublishResult,
   GithubUpdateCheckResult, GitSyncStatus, MountedFileItem, MountedFolderTree, NoteFolder, NoteRecord, NoteTemplate, NotesAttachmentAdded,
   NotesOcrResult, NotesSearchQuery, NotesStudioConfig, NotesUnlockResult, NotesWorkspaceSnapshot,
-  PageMetaInput, SaveNoteInput, SyncedBlockRecord, SyncOperationResult, TagMeta,
+  OfficeEngineStatus, PageMetaInput, SaveNoteInput, SyncedBlockRecord, SyncOperationResult, TagMeta,
   VaultSwitchReport, VaultSyncConfig,
 } from './types';
 
@@ -32,11 +32,13 @@ export type NotesStudioCommand =
   | 'notes_export_wiki_book'
   | 'notes_fetch_link_preview'
   | 'notes_get_backlinks'
+  | 'notes_get_office_engine_status'
   | 'notes_get_or_create_journal_today'
   | 'notes_get_sync_config'
   | 'notes_get_workspace'
   | 'notes_import_file'
   | 'notes_import_vault_bulk'
+  | 'notes_install_office_engine'
   | 'notes_list_mounted_files'
   | 'notes_list_mounted_folders'
   | 'notes_lock'
@@ -52,6 +54,7 @@ export type NotesStudioCommand =
   | 'notes_read_external_raw_b64'
   | 'notes_reload_vault_from_disk'
   | 'notes_remove_attachment'
+  | 'notes_remove_office_engine'
   | 'notes_rename_folder'
   | 'notes_rename_tag'
   | 'notes_render_office_to_pdf'
@@ -256,6 +259,11 @@ export const notesApi = {
       download_url: downloadUrl,
       asset_name: assetName,
     }),
+  getOfficeEngineStatus: () => notesCall<OfficeEngineStatus>('notes_get_office_engine_status'),
+  installOfficeEngine: () => notesCall<OfficeEngineStatus>('notes_install_office_engine'),
+  removeOfficeEngine: () => notesCall<OfficeEngineStatus>('notes_remove_office_engine'),
+  onOfficeEngineProgress: (cb: (status: OfficeEngineStatus) => void): Promise<UnlistenFn> =>
+    listenEvent<OfficeEngineStatus>('notebook://office-engine-progress', (e) => cb(e.payload)),
   onUpdated: (cb: () => void): Promise<UnlistenFn> =>
     listenEvent('notes-studio-updated', () => cb()),
 };

@@ -3340,33 +3340,45 @@ try {{
             }
         }
 
-        // 3. Fallback to LibreOffice (`soffice`) across OSes (skip missing absolute paths cleanly)
+        // 3. Fallback to Managed or System LibreOffice (`soffice`) across OSes
         if !converted {
-            let soffice_candidates: Vec<&str> = if cfg!(target_os = "windows") {
-                vec![
-                    "soffice",
-                    r"C:\Program Files\LibreOffice\program\soffice.exe",
-                    r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-                ]
-            } else if cfg!(target_os = "macos") {
-                vec![
-                    "soffice",
-                    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-                ]
-            } else {
-                vec!["soffice", "libreoffice"]
-            };
+            let mut soffice_candidates: Vec<PathBuf> = Vec::new();
+            if let Some(managed) = crate::notes_studio::office_engine::get_managed_soffice_path() {
+                soffice_candidates.push(managed);
+            }
+            for sys in crate::notes_studio::office_engine::find_system_soffice_candidates() {
+                if !soffice_candidates.contains(&sys) {
+                    soffice_candidates.push(sys);
+                }
+            }
+            if soffice_candidates.is_empty() {
+                soffice_candidates.push(PathBuf::from("soffice"));
+            }
+
+            let lo_profile = crate::notes_studio::office_engine::isolated_lo_profile_dir();
+            let _ = fs::create_dir_all(&lo_profile);
+            let profile_arg = format!(
+                "-env:UserInstallation=file:///{}",
+                lo_profile
+                    .to_string_lossy()
+                    .trim_start_matches('/')
+                    .replace('\\', "/")
+            );
 
             let out_stem = work_src
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("output");
             for bin in soffice_candidates {
-                if (bin.contains('\\') || bin.contains('/')) && !Path::new(bin).is_file() {
-                    continue;
+                let mut cmd = std::process::Command::new(&bin);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
                 }
-                let out = std::process::Command::new(bin)
+                let out = cmd
                     .args([
+                        &profile_arg,
                         "--headless",
                         "--norestore",
                         "--convert-to",

@@ -1266,3 +1266,60 @@ test('Editor formatting toolbar is collapsible and header tools live in right dr
   );
 });
 
+test('Managed autonomous LibreOffice engine installer is wired end-to-end across Rust and UI', () => {
+  const officeEngineSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/office_engine.rs'),
+    'utf8',
+  );
+  for (const sym of [
+    'resolve_latest_libreoffice_download',
+    'get_managed_soffice_path',
+    'isolated_lo_profile_dir',
+    'notebook://office-engine-progress',
+    'install_managed_office_engine',
+    'remove_managed_office_engine',
+  ]) {
+    assert.ok(officeEngineSrc.includes(sym), `office_engine.rs missing '${sym}'`);
+  }
+
+  const rustDocsViewerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/docs_viewer.rs'),
+    'utf8',
+  );
+  assert.ok(
+    rustDocsViewerSrc.includes('get_managed_soffice_path') && rustDocsViewerSrc.includes('-env:UserInstallation=file:///'),
+    'docs_viewer.rs must prioritize managed portable soffice with an isolated profile',
+  );
+
+  const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
+  const webStoreSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/api/webStore.ts'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/api.ts'), 'utf8');
+  for (const cmd of [
+    'notes_get_office_engine_status',
+    'notes_install_office_engine',
+    'notes_remove_office_engine',
+  ]) {
+    assert.ok(libSrc.includes(cmd), `lib.rs missing '${cmd}'`);
+    assert.ok(webStoreSrc.includes(cmd), `webStore.ts missing '${cmd}'`);
+    assert.ok(apiSrc.includes(cmd), `api.ts missing '${cmd}'`);
+  }
+
+  const docViewerSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NativeDocViewer.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    docViewerSrc.includes('handleInstallOfficeEngine') && docViewerSrc.includes('Installer LibreOffice autonome'),
+    'NativeDocViewer must provide 1-click portable LibreOffice install action',
+  );
+
+  const settingsSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSettingsModal.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    settingsSrc.includes('Moteur Office autonome (LibreOffice portable)') && settingsSrc.includes('handleInstallEngine') && settingsSrc.includes('handleRemoveEngine'),
+    'NotesSettingsModal must expose managed LibreOffice status, install/update and removal controls',
+  );
+});
+

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Columns,
+  Download,
   ExternalLink,
   FileCode2,
   FileSpreadsheet,
@@ -12,8 +13,9 @@ import {
 } from 'lucide-react';
 import { init as initPptxPreview } from 'pptx-preview';
 import { renderAsync as renderDocxPreview } from 'docx-preview';
+import { isTauriRuntime } from '@api/client';
 import { notesApi } from '../api';
-import type { ExternalDocContent } from '../types';
+import type { ExternalDocContent, OfficeEngineStatus } from '../types';
 import { tokenizeCodeLine } from '../utils/markdownEngine';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 import { PptVisualSlideDeck } from './PptVisualSlideDeck';
@@ -91,6 +93,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   });
   const [renderingOfficePdf, setRenderingOfficePdf] = useState(false);
   const [officePdfError, setOfficePdfError] = useState<string | null>(null);
+  const [officeEngineStatus, setOfficeEngineStatus] = useState<OfficeEngineStatus | null>(null);
   const [pptxPreviewFailed, setPptxPreviewFailed] = useState(false);
   const [rawBytes, setRawBytes] = useState<Uint8Array | null>(null);
   const pptxPreviewHostRef = useRef<HTMLDivElement | null>(null);
@@ -104,6 +107,24 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const officePdfUrl = doc?.kind === 'ppt'
     ? (pptIncludeNotes ? officePdfUrls.notes : officePdfUrls.slides)
     : (officePdfUrls.slides ?? officePdfUrls.notes);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    notesApi
+      .getOfficeEngineStatus()
+      .then((st) => {
+        if (!disposed) setOfficeEngineStatus(st);
+      })
+      .catch(() => {});
+    const unlistenPromise = notesApi.onOfficeEngineProgress((st) => {
+      if (!disposed) setOfficeEngineStatus(st);
+    });
+    return () => {
+      disposed = true;
+      unlistenPromise.then((u) => u()).catch(() => {});
+    };
+  }, []);
 
   const fetchOfficialOfficePdf = (targetPath: string, withNotes: boolean, forceRefresh = false) => {
     const cacheKey = `${targetPath}::${withNotes ? 1 : 0}`;
@@ -147,6 +168,75 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
         setOfficePdfError(String(err));
       })
       .finally(() => setRenderingOfficePdf(false));
+  };
+
+  const handleInstallOfficeEngine = async () => {
+    if (!isTauriRuntime() || officeEngineStatus?.downloading) return;
+    try {
+      onNotify('Téléchargement du moteur LibreOffice autonome en cours...');
+      const status = await notesApi.installOfficeEngine();
+      setOfficeEngineStatus(status);
+      if (status.available) {
+        onNotify('Moteur LibreOffice autonome prêt — rendu officiel en cours...');
+        if (doc?.kind === 'ppt' || doc?.kind === 'word') {
+          fetchOfficialOfficePdf(path, doc.kind === 'ppt' ? pptIncludeNotes : false, true);
+        }
+      }
+    } catch (err) {
+      onNotify(`Erreur installation LibreOffice : ${String(err)}`);
+    }
+  };
+
+  const renderOfficeEngineBanner = () => {
+    if (!isTauriRuntime() || officePdfUrl || renderingOfficePdf) return null;
+    const isDownloading = Boolean(officeEngineStatus?.downloading);
+    const shouldOffer = isDownloading || Boolean(officePdfError) || (officeEngineStatus !== null && !officeEngineStatus.available);
+    if (!shouldOffer) return null;
+    const pct = Math.max(0, Math.min(100, officeEngineStatus?.progress_pct ?? 0));
+    const stageText =
+      officeEngineStatus?.stage === 'resolving'
+        ? 'Recherche de la dernière version LibreOffice...'
+        : officeEngineStatus?.stage === 'downloading'
+        ? `Téléchargement du moteur LibreOffice (${pct}%)...`
+        : officeEngineStatus?.stage === 'extracting'
+        ? `Extraction silencieuse (${pct}%)...`
+        : officeEngineStatus?.error
+        ? `Erreur : ${officeEngineStatus.error}`
+        : 'Aucun moteur Office détecté — installez LibreOffice autonome en 1 clic pour le rendu officiel.';
+    return (
+      <div
+        className="px-3 py-1.5 border-b text-[11px] flex items-center justify-between gap-3 shrink-0"
+        style={{ background: theme.sidebarBg, borderColor: theme.border, color: theme.heading }}
+      >
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {isDownloading ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: theme.accent }} />
+          ) : (
+            <Download className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+          )}
+          <span className="truncate">{stageText}</span>
+          {isDownloading && (
+            <div className="w-28 h-1.5 rounded-full overflow-hidden shrink-0" style={{ background: theme.border }}>
+              <div
+                className="h-full transition-all duration-200"
+                style={{ width: `${pct}%`, background: theme.accent }}
+              />
+            </div>
+          )}
+        </div>
+        {!isDownloading && (
+          <button
+            type="button"
+            onClick={handleInstallOfficeEngine}
+            className="px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer hover:opacity-85 shrink-0 flex items-center gap-1.5"
+            style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
+          >
+            <Download className="w-3 h-3" />
+            Installer LibreOffice autonome
+          </button>
+        )}
+      </div>
+    );
   };
 
   const loadDoc = async (forceRefresh = false) => {
@@ -540,6 +630,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               />
             ) : doc.ext.toLowerCase() === 'pptx' && !pptIncludeNotes && !pptxPreviewFailed ? (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+                {renderOfficeEngineBanner()}
                 {renderingOfficePdf && (
                   <div
                     className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
@@ -557,6 +648,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               </div>
             ) : (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {renderOfficeEngineBanner()}
                 {renderingOfficePdf && (
                   <div
                     className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
@@ -589,6 +681,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               />
             ) : doc.ext.toLowerCase() === 'docx' ? (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {renderOfficeEngineBanner()}
                 {renderingOfficePdf && (
                   <div
                     className="px-3 py-1 border-b text-[11px] flex items-center gap-2 shrink-0"
@@ -611,6 +704,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
               </div>
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto p-5">
+                {renderOfficeEngineBanner()}
                 <div
                   className="max-w-3xl mx-auto rounded-2xl border p-6 space-y-3.5 shadow-lg"
                   style={{ background: theme.cardBg, borderColor: theme.border }}

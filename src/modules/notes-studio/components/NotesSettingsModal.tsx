@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Palette, Save, X } from 'lucide-react';
-import { notesThemeToAppTheme, setAppTheme } from '@shared';
-import type { NotesStudioConfig } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Download, Palette, RefreshCw, Save, Trash2, X } from 'lucide-react';
+import { isTauriRuntime, notesThemeToAppTheme, setAppTheme } from '@shared';
+import { notesApi } from '../api';
+import type { NotesStudioConfig, OfficeEngineStatus } from '../types';
 import {
   APP_ICON_OPTIONS,
   BODY_FONT_OPTIONS,
@@ -33,6 +34,63 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<NotesStudioConfig>(config);
   const [saving, setSaving] = useState(false);
+  const [officeStatus, setOfficeStatus] = useState<OfficeEngineStatus | null>(null);
+  const [officeBusy, setOfficeBusy] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    notesApi
+      .getOfficeEngineStatus()
+      .then((st) => {
+        if (!disposed) setOfficeStatus(st);
+      })
+      .catch(() => {});
+    const unlistenPromise = notesApi.onOfficeEngineProgress((st) => {
+      if (!disposed) {
+        setOfficeStatus(st);
+        if (!st.downloading) setOfficeBusy(false);
+      }
+    });
+    return () => {
+      disposed = true;
+      unlistenPromise.then((u) => u()).catch(() => {});
+    };
+  }, []);
+
+  const handleInstallEngine = async () => {
+    if (officeBusy || officeStatus?.downloading) return;
+    setOfficeBusy(true);
+    try {
+      const st = await notesApi.installOfficeEngine();
+      setOfficeStatus(st);
+    } catch (err) {
+      setOfficeStatus((prev) => ({
+        available: prev?.available ?? false,
+        engine_kind: prev?.engine_kind ?? 'none',
+        engine_label: prev?.engine_label ?? 'Erreur installation',
+        managed_installed: prev?.managed_installed ?? false,
+        managed_version: prev?.managed_version ?? '',
+        managed_path: prev?.managed_path ?? '',
+        downloading: false,
+        progress_pct: 0,
+        stage: 'error',
+        error: String(err),
+      }));
+    } finally {
+      setOfficeBusy(false);
+    }
+  };
+
+  const handleRemoveEngine = async () => {
+    if (officeBusy || officeStatus?.downloading) return;
+    setOfficeBusy(true);
+    try {
+      const st = await notesApi.removeOfficeEngine();
+      setOfficeStatus(st);
+    } finally {
+      setOfficeBusy(false);
+    }
+  };
   const theme = resolveNotesTheme(draft.theme);
 
   const handleSave = async () => {
@@ -337,6 +395,83 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
               </button>
             </div>
           )}
+
+          <div className="p-3 rounded-xl border space-y-2" style={{ background: theme.appBg, borderColor: theme.border }}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-semibold" style={{ color: theme.heading }}>
+                  Moteur Office autonome (LibreOffice portable)
+                </div>
+                <div className="text-[11px] opacity-75">
+                  {officeStatus
+                    ? officeStatus.available
+                      ? `Actif : ${officeStatus.engine_label}${officeStatus.managed_version ? ` (v${officeStatus.managed_version})` : ''}`
+                      : officeStatus.engine_label || 'Aucun moteur Office détecté sur cet ordinateur'
+                    : 'Détection du moteur Office en cours...'}
+                </div>
+              </div>
+              {isTauriRuntime() && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {officeStatus?.managed_installed && !officeStatus.downloading && (
+                    <button
+                      type="button"
+                      disabled={officeBusy}
+                      onClick={handleRemoveEngine}
+                      title="Supprimer le moteur LibreOffice téléchargé"
+                      className="px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer hover:opacity-85 disabled:opacity-50 flex items-center gap-1"
+                      style={{ borderColor: theme.border, color: theme.text }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Supprimer
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={officeBusy || Boolean(officeStatus?.downloading)}
+                    onClick={handleInstallEngine}
+                    className="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer hover:opacity-85 disabled:opacity-50 flex items-center gap-1.5"
+                    style={{ borderColor: theme.accent, color: theme.accent, background: theme.accentSoft }}
+                  >
+                    {officeStatus?.downloading || officeBusy ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        {officeStatus?.progress_pct ?? 0}%
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        {officeStatus?.managed_installed ? 'Mettre à jour' : 'Installer'}
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+            {officeStatus?.downloading && (
+              <div className="space-y-1">
+                <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: theme.border }}>
+                  <div
+                    className="h-full transition-all duration-200"
+                    style={{ width: `${Math.max(0, Math.min(100, officeStatus.progress_pct))}%`, background: theme.accent }}
+                  />
+                </div>
+                <div className="text-[10px] opacity-75">
+                  {officeStatus.stage === 'resolving'
+                    ? 'Recherche de la dernière version officielle LibreOffice...'
+                    : officeStatus.stage === 'downloading'
+                    ? `Téléchargement silencieux en cours (${officeStatus.progress_pct}%)...`
+                    : officeStatus.stage === 'extracting'
+                    ? `Extraction dans l’espace utilisateur sans droits administrateur (${officeStatus.progress_pct}%)...`
+                    : 'Préparation...'}
+                </div>
+              </div>
+            )}
+            {officeStatus?.error && (
+              <div className="text-[11px] text-rose-400">
+                {officeStatus.error}
+              </div>
+            )}
+          </div>
 
           {onCheckUpdates && (
             <div className="flex items-center justify-between p-3 rounded-xl border" style={{ background: theme.appBg, borderColor: theme.border }}>

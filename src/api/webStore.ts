@@ -1972,6 +1972,37 @@ export async function runWebBackendCommand<T>(command: string, rawArgs?: object)
       return url as T;
     }
 
+    case 'notes_get_office_engine_status':
+      return {
+        available: false,
+        engine_kind: 'none',
+        engine_label: 'Mode Web (moteur autonome disponible sur Desktop)',
+        managed_installed: false,
+        managed_version: '',
+        managed_path: '',
+        downloading: false,
+        progress_pct: 0,
+        stage: 'idle',
+        error: null,
+      } as T;
+
+    case 'notes_install_office_engine':
+      throw new Error('Le téléchargement du moteur LibreOffice autonome nécessite l’application Desktop Note-Book.');
+
+    case 'notes_remove_office_engine':
+      return {
+        available: false,
+        engine_kind: 'none',
+        engine_label: '',
+        managed_installed: false,
+        managed_version: '',
+        managed_path: '',
+        downloading: false,
+        progress_pct: 0,
+        stage: 'idle',
+        error: null,
+      } as T;
+
     case 'open_file_in_os':
     case 'reveal_in_explorer':
     case 'notes_fetch_link_preview':

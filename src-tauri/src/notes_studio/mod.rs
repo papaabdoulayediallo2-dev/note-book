@@ -7,6 +7,7 @@ pub mod export_import;
 pub mod interactive_export;
 pub mod math_mermaid_html;
 pub mod media_ocr;
+pub mod office_engine;
 pub mod sync;
 pub mod vault;
 

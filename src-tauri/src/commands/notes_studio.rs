@@ -1182,3 +1182,20 @@ pub async fn notes_download_and_install_update(
 
     Ok(dest.to_string_lossy().to_string())
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_get_office_engine_status() -> Result<crate::notes_studio::office_engine::OfficeEngineStatus, String> {
+    Ok(crate::notes_studio::office_engine::get_office_engine_status())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn notes_install_office_engine(
+    app: AppHandle,
+) -> Result<crate::notes_studio::office_engine::OfficeEngineStatus, String> {
+    crate::notes_studio::office_engine::install_managed_office_engine(Some(app)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn notes_remove_office_engine() -> Result<crate::notes_studio::office_engine::OfficeEngineStatus, String> {
+    crate::notes_studio::office_engine::remove_managed_office_engine()
+}

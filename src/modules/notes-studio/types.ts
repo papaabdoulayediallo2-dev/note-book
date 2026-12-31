@@ -405,3 +405,23 @@ export interface GithubUpdateCheckResult {
   asset_name?: string | null;
   asset_size?: number | null;
 }
+
+export interface OfficeEngineStatus {
+  available: boolean;
+  engine_kind:
+    | 'microsoft_office'
+    | 'wps_office'
+    | 'libreoffice_managed'
+    | 'libreoffice_system'
+    | 'keynote'
+    | 'none'
+    | string;
+  engine_label: string;
+  managed_installed: boolean;
+  managed_version: string;
+  managed_path: string;
+  downloading: boolean;
+  progress_pct: number;
+  stage: 'idle' | 'resolving' | 'downloading' | 'extracting' | 'ready' | 'error' | string;
+  error?: string | null;
+}
