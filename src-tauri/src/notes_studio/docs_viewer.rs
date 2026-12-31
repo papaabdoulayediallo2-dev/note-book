@@ -3243,41 +3243,64 @@ struct OdpStyleEntry {
 }
 
 fn odp_collect_styles(xml: &str, out: &mut HashMap<String, OdpStyleEntry>) {
-    let mut cursor = 0usize;
-    while let Some(rel_start) = xml[cursor..].find("<style:style") {
-        let start = cursor + rel_start;
-        let after = xml.as_bytes().get(start + 12).copied();
-        if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')) {
-            cursor = start + 12;
-            continue;
-        }
-        let Some(open_end_rel) = xml[start..].find('>') else {
-            break;
-        };
-        let open_end = start + open_end_rel;
-        let open_tag = &xml[start..=open_end];
-        let full_end = if open_tag.ends_with("/>") {
-            open_end + 1
-        } else if let Some(close_rel) = xml[open_end + 1..].find("</style:style>") {
-            open_end + 1 + close_rel + "</style:style>".len()
-        } else {
-            cursor = open_end + 1;
-            continue;
-        };
+    for (tag_prefix, close_tag, is_default) in [
+        ("<style:default-style", "</style:default-style>", true),
+        ("<style:style", "</style:style>", false),
+    ] {
+        let mut cursor = 0usize;
+        let plen = tag_prefix.len();
+        while let Some(rel_start) = xml[cursor..].find(tag_prefix) {
+            let start = cursor + rel_start;
+            let after = xml.as_bytes().get(start + plen).copied();
+            if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')) {
+                cursor = start + plen;
+                continue;
+            }
+            let Some(open_end_rel) = xml[start..].find('>') else {
+                break;
+            };
+            let open_end = start + open_end_rel;
+            let open_tag = &xml[start..=open_end];
+            let full_end = if open_tag.ends_with("/>") {
+                open_end + 1
+            } else if let Some(close_rel) = xml[open_end + 1..].find(close_tag) {
+                open_end + 1 + close_rel + close_tag.len()
+            } else {
+                cursor = open_end + 1;
+                continue;
+            };
 
-        if let Some(name) = odp_xml_attr(open_tag, "style:name") {
             let family = odp_xml_attr(open_tag, "style:family").unwrap_or_default();
-            let parent = odp_xml_attr(open_tag, "style:parent-style-name");
-            out.insert(
-                name,
-                OdpStyleEntry {
-                    family,
-                    parent,
-                    raw_xml: xml[start..full_end].to_string(),
-                },
-            );
+            if is_default {
+                if !family.is_empty() {
+                    out.insert(
+                        format!("__default:{family}"),
+                        OdpStyleEntry {
+                            family,
+                            parent: None,
+                            raw_xml: xml[start..full_end].to_string(),
+                        },
+                    );
+                }
+            } else if let Some(name) = odp_xml_attr(open_tag, "style:name") {
+                let parent = odp_xml_attr(open_tag, "style:parent-style-name").or_else(|| {
+                    if family.is_empty() {
+                        None
+                    } else {
+                        Some(format!("__default:{family}"))
+                    }
+                });
+                out.insert(
+                    name,
+                    OdpStyleEntry {
+                        family,
+                        parent,
+                        raw_xml: xml[start..full_end].to_string(),
+                    },
+                );
+            }
+            cursor = full_end;
         }
-        cursor = full_end;
     }
 }
 
@@ -3383,7 +3406,7 @@ fn odp_build_cloned_notes_style(
         .and_then(|v| odp_parse_pt(&v));
     let scaled_pt = resolved_pt
         .filter(|&pt| pt >= 9.5)
-        .map(|pt| (pt * 0.88).max(8.5));
+        .map(|pt| (pt * 0.82).max(8.2));
 
     // 1. Text properties: fix pale/yellow color on light surface + scale font size slightly
     if fix_pale_color || scaled_pt.is_some() {
@@ -3398,7 +3421,7 @@ fn odp_build_cloned_notes_style(
             for attr_name in ["fo:font-size", "style:font-size-asian", "style:font-size-complex"] {
                 if let Some(cur_sz) = odp_xml_attr(&t, attr_name).and_then(|v| odp_parse_pt(&v)) {
                     if cur_sz >= 9.5 {
-                        let next_sz = (cur_sz * 0.88).max(8.5);
+                        let next_sz = (cur_sz * 0.82).max(8.2);
                         t = odp_set_or_insert_attr(&t, attr_name, &format!("{next_sz:.1}pt"));
                     }
                 } else if attr_name == "fo:font-size"
@@ -3429,9 +3452,9 @@ fn odp_build_cloned_notes_style(
     // 2. Paragraph properties: prevent LibreOffice inflated leading/margins from overflowing onto shapes below
     if matches!(family, "paragraph" | "presentation" | "graphic" | "") {
         let cap_margin_top = odp_resolve_inherited_attr(orig_name, "fo:margin-top", styles)
-            .is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05));
+            .is_some_and(|v| odp_dim_exceeds_cm(&v, 0.01));
         let cap_margin_bottom = odp_resolve_inherited_attr(orig_name, "fo:margin-bottom", styles)
-            .is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05));
+            .is_some_and(|v| odp_dim_exceeds_cm(&v, 0.02));
 
         let fix_para = |tag: &str| -> String {
             let mut t = tag.to_string();
@@ -3441,18 +3464,18 @@ fn odp_build_cloned_notes_style(
                         .trim()
                         .strip_suffix('%')
                         .and_then(|s| s.trim().parse::<f32>().ok())
-                        .is_some_and(|pct| pct > 102.0);
+                        .is_some_and(|pct| pct > 96.0);
                 if is_tall {
-                    t = odp_set_or_insert_attr(&t, "fo:line-height", "100%");
+                    t = odp_set_or_insert_attr(&t, "fo:line-height", "95%");
                 }
             } else {
-                t = odp_set_or_insert_attr(&t, "fo:line-height", "100%");
+                t = odp_set_or_insert_attr(&t, "fo:line-height", "95%");
             }
-            if cap_margin_top || odp_xml_attr(&t, "fo:margin-top").is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05)) {
-                t = odp_set_or_insert_attr(&t, "fo:margin-top", "0.04cm");
+            if cap_margin_top || odp_xml_attr(&t, "fo:margin-top").is_some_and(|v| odp_dim_exceeds_cm(&v, 0.01)) {
+                t = odp_set_or_insert_attr(&t, "fo:margin-top", "0cm");
             }
-            if cap_margin_bottom || odp_xml_attr(&t, "fo:margin-bottom").is_some_and(|v| odp_dim_exceeds_cm(&v, 0.05)) {
-                t = odp_set_or_insert_attr(&t, "fo:margin-bottom", "0.04cm");
+            if cap_margin_bottom || odp_xml_attr(&t, "fo:margin-bottom").is_some_and(|v| odp_dim_exceeds_cm(&v, 0.02)) {
+                t = odp_set_or_insert_attr(&t, "fo:margin-bottom", "0.02cm");
             }
             t
         };
@@ -3460,29 +3483,23 @@ fn odp_build_cloned_notes_style(
         if found_pp {
             xml = updated;
         } else if matches!(family, "paragraph" | "presentation") {
-            let mut pp = r#"<style:paragraph-properties fo:line-height="100%""#.to_string();
+            let mut pp = r#"<style:paragraph-properties fo:line-height="95%""#.to_string();
             if cap_margin_top {
-                pp.push_str(r#" fo:margin-top="0.04cm""#);
+                pp.push_str(r#" fo:margin-top="0cm""#);
             }
             if cap_margin_bottom {
-                pp.push_str(r#" fo:margin-bottom="0.04cm""#);
+                pp.push_str(r#" fo:margin-bottom="0.02cm""#);
             }
             pp.push_str("/>");
             xml = odp_insert_before_style_close(&xml, &pp);
         }
     }
 
-    // 3. Graphic properties: compact internal box padding on bordered shapes
+    // 3. Graphic properties: remove default Notes box top/bottom padding so lines sit comfortably above lower boxes
     if matches!(family, "graphic" | "presentation") {
         let (updated, found_gp) = odp_rewrite_child_tag(&xml, "style:graphic-properties", |tag| {
-            let mut t = tag.to_string();
-            for p_attr in ["fo:padding-top", "fo:padding-bottom"] {
-                if let Some(pv) = odp_xml_attr(&t, p_attr)
-                    && odp_dim_exceeds_cm(&pv, 0.06)
-                {
-                    t = odp_set_or_insert_attr(&t, p_attr, "0.04cm");
-                }
-            }
+            let mut t = odp_set_or_insert_attr(tag, "fo:padding-top", "0cm");
+            t = odp_set_or_insert_attr(&t, "fo:padding-bottom", "0.02cm");
             t
         });
         if found_gp {
@@ -3755,7 +3772,7 @@ pub fn render_office_file_to_pdf_data_url(
         Some(false) => "n0",
         None => "auto",
     };
-    let key = format!("v6_{notes_tag}_{doc_hash:x}");
+    let key = format!("v7_{notes_tag}_{doc_hash:x}");
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
     static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -3777,8 +3794,8 @@ pub fn render_office_file_to_pdf_data_url(
         //    Direct PowerShell COM enum ints avoid slow inline C# JIT compilation and export both slides + notes in one session.
         #[cfg(target_os = "windows")]
         {
-            let alt_slides_pdf = cache_dir.join(format!("v6_n0_{doc_hash:x}.pdf"));
-            let alt_notes_pdf = cache_dir.join(format!("v6_n1_{doc_hash:x}.pdf"));
+            let alt_slides_pdf = cache_dir.join(format!("v7_n0_{doc_hash:x}.pdf"));
+            let alt_notes_pdf = cache_dir.join(format!("v7_n1_{doc_hash:x}.pdf"));
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
@@ -4591,13 +4608,14 @@ mod tests {
 
         // Cloned styles exist cleanly in automatic-styles
         assert!(out.contains("nbnotes_"));
-        // Light box yellow text (#ffffcc / #ffff99) rewritten to readable #111827 and font scaled ~10.6pt
+        // Light box yellow text (#ffffcc / #ffff99) rewritten to readable #111827 and font scaled ~9.8pt
         assert!(out.contains(r##"fo:color="#111827""##));
-        assert!(out.contains("10.6pt"));
+        assert!(out.contains("9.8pt"));
         // Dark box text keeps #ffffcc preserved inside its separate cloned style!
         assert!(out.contains(r##"fo:color="#ffffcc""##));
         // Paragraph line-height & margin tightened so wrapped text won't spill into boxes below
-        assert!(out.contains(r##"fo:line-height="100%""##));
-        assert!(out.contains(r##"fo:margin-bottom="0.04cm""##));
+        assert!(out.contains(r##"fo:line-height="95%""##));
+        assert!(out.contains(r##"fo:margin-bottom="0.02cm""##));
+        assert!(out.contains(r##"fo:padding-top="0cm""##));
     }
 }

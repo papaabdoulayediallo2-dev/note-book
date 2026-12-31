@@ -1293,8 +1293,17 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
       rustDocsViewerSrc.includes('ExportNotesPages') &&
       rustDocsViewerSrc.includes('ExportOnlyNotesPages') &&
       rustDocsViewerSrc.includes('sanitize_impress_odp_notes_file') &&
-      rustDocsViewerSrc.includes('v6_'),
+      rustDocsViewerSrc.includes('v7_'),
     'docs_viewer.rs must prioritize managed portable soffice with isolated profile, impress_pdf_Export notes flags, and ODP notes sanitizer',
+  );
+
+  const mermaidSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/MathMermaidRenderer.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    mermaidSrc.includes('data-mermaid-pan-viewport="1"') && mermaidSrc.includes('dragStartRef'),
+    'MermaidBlockView must support interactive drag-to-pan and zoom controls',
   );
 
   const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');

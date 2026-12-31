@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Code2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Code2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
 const GREEK_MAP: Record<string, string> = {
@@ -631,6 +631,10 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
   theme,
 }) => {
   const [showRaw, setShowRaw] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const dragStartRef = useRef<{ mx: number; my: number; px: number; py: number } | null>(null);
   const firstLine = code.trim().split(/\r?\n/)[0]?.trim().toLowerCase() ?? '';
 
   const renderDiagram = () => {
@@ -699,7 +703,7 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
         const svgW = Math.max(320, participants.length * colW + 40);
         const svgH = 74 + msgs.length * 44;
         return (
-          <svg width={svgW} height={svgH} className="max-w-full overflow-visible">
+          <svg width={svgW} height={svgH} className="overflow-visible select-none">
             <defs>
               <marker id="seqArrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
                 <polygon points="0 0, 8 3.5, 0 7" fill={theme.accent} />
@@ -767,7 +771,7 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
     const svgH = isLR ? 102 : Math.max(120, 32 + nodes.length * (nodeH + gap) - gap);
 
     return (
-      <svg width={svgW} height={svgH} className="max-w-full">
+      <svg width={svgW} height={svgH} className="overflow-visible select-none">
         <defs>
           <marker id="flowArrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
             <polygon points="0 0, 8 3.5, 0 7" fill={theme.accent} />
@@ -837,29 +841,110 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
       style={{ background: theme.cardBg, borderColor: theme.border }}
     >
       <div
-        className="flex items-center justify-between px-3 py-1.5 text-[11px] border-b"
+        className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] border-b"
         style={{ borderColor: theme.border, color: theme.muted }}
       >
         <span className="font-semibold uppercase tracking-wider">Diagramme Mermaid</span>
-        <button
-          type="button"
-          onClick={() => setShowRaw((s) => !s)}
-          className="inline-flex items-center gap-1 hover:opacity-80 cursor-pointer"
-          style={{ color: theme.accent }}
-        >
-          <Code2 className="w-3.5 h-3.5" />
-          {showRaw ? 'Voir diagramme' : 'Source'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {!showRaw && (
+            <div className="inline-flex items-center gap-0.5 mr-1">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+                className="p-1 rounded hover:opacity-80 cursor-pointer"
+                title="Dézoomer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-[10px] min-w-[34px] text-center font-mono">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.15).toFixed(2))))}
+                className="p-1 rounded hover:opacity-80 cursor-pointer"
+                title="Zoomer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              {(pan.x !== 0 || pan.y !== 0 || zoom !== 1) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className="p-1 rounded hover:opacity-80 cursor-pointer"
+                  title="Recentrer le diagramme"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowRaw((s) => !s)}
+            className="inline-flex items-center gap-1 hover:opacity-80 cursor-pointer"
+            style={{ color: theme.accent }}
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            {showRaw ? 'Voir diagramme' : 'Source'}
+          </button>
+        </div>
       </div>
-      <div className="p-3 overflow-x-auto">
-        {showRaw ? (
+      {showRaw ? (
+        <div className="p-3 overflow-x-auto">
           <pre className="text-xs font-mono" style={{ color: theme.text }}>
             {code}
           </pre>
-        ) : (
-          renderDiagram()
-        )}
-      </div>
+        </div>
+      ) : (
+        <div
+          data-mermaid-pan-viewport="1"
+          className="p-3 overflow-auto max-h-[520px]"
+          style={{ cursor: dragging ? 'grabbing' : 'grab', userSelect: dragging ? 'none' : undefined }}
+          title="Cliquer-glisser pour déplacer le diagramme · Ctrl+molette pour zoomer"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            setDragging(true);
+            dragStartRef.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
+          }}
+          onMouseMove={(e) => {
+            if (!dragStartRef.current) return;
+            setPan({
+              x: dragStartRef.current.px + (e.clientX - dragStartRef.current.mx),
+              y: dragStartRef.current.py + (e.clientY - dragStartRef.current.my),
+            });
+          }}
+          onMouseUp={() => {
+            dragStartRef.current = null;
+            setDragging(false);
+          }}
+          onMouseLeave={() => {
+            dragStartRef.current = null;
+            setDragging(false);
+          }}
+          onWheel={(e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              setZoom((z) => Math.max(0.5, Math.min(2.5, Number((z + (e.deltaY < 0 ? 0.12 : -0.12)).toFixed(2)))));
+            }
+          }}
+        >
+          <div
+            className="inline-block min-w-full"
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: 'top left',
+              transition: dragging ? 'none' : 'transform 120ms ease-out',
+            }}
+          >
+            {renderDiagram()}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
