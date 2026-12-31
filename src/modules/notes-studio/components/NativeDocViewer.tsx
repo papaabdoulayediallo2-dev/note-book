@@ -98,6 +98,10 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const [rawBytes, setRawBytes] = useState<Uint8Array | null>(null);
   const pptxPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const docxPreviewHostRef = useRef<HTMLDivElement | null>(null);
+  const officeRefreshCtxRef = useRef<{ path: string; kind?: string; includeNotes: boolean }>({
+    path,
+    includeNotes: pptIncludeNotes,
+  });
   const [sheetIdx, setSheetIdx] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [editingText, setEditingText] = useState(false);
@@ -107,6 +111,8 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
   const officePdfUrl = doc?.kind === 'ppt'
     ? (pptIncludeNotes ? officePdfUrls.notes : officePdfUrls.slides)
     : (officePdfUrls.slides ?? officePdfUrls.notes);
+
+  officeRefreshCtxRef.current = { path, kind: doc?.kind, includeNotes: pptIncludeNotes };
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -118,7 +124,15 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
       })
       .catch(() => {});
     const unlistenPromise = notesApi.onOfficeEngineProgress((st) => {
-      if (!disposed) setOfficeEngineStatus(st);
+      if (!disposed) {
+        setOfficeEngineStatus(st);
+        const ctx = officeRefreshCtxRef.current;
+        if (st.stage === 'ready' && st.available && (ctx.kind === 'ppt' || ctx.kind === 'word')) {
+          officePdfDataCache.delete(`${ctx.path}::0`);
+          officePdfDataCache.delete(`${ctx.path}::1`);
+          fetchOfficialOfficePdf(ctx.path, ctx.kind === 'ppt' ? ctx.includeNotes : false, true);
+        }
+      }
     });
     return () => {
       disposed = true;
@@ -624,6 +638,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {officePdfUrl ? (
               <iframe
+                key={officePdfUrl}
                 src={`${officePdfUrl}#view=FitH&navpanes=0`}
                 title={`${doc.name} (Rendu officiel PowerPoint)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"
@@ -675,6 +690,7 @@ export const NativeDocViewer: React.FC<NativeDocViewerProps> = ({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {officePdfUrl ? (
               <iframe
+                key={officePdfUrl}
                 src={`${officePdfUrl}#view=FitH&navpanes=0`}
                 title={`${doc.name} (Rendu officiel Word)`}
                 className="w-full h-full min-w-0 min-h-0 flex-1 border-0 bg-zinc-900"

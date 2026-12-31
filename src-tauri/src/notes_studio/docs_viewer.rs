@@ -3159,7 +3159,7 @@ pub fn render_office_file_to_pdf_data_url(
         Some(false) => "n0",
         None => "auto",
     };
-    let key = format!("v4_{notes_tag}_{doc_hash:x}");
+    let key = format!("v5_{notes_tag}_{doc_hash:x}");
     let cached_pdf = cache_dir.join(format!("{key}.pdf"));
 
     static OFFICE_COM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -3181,8 +3181,8 @@ pub fn render_office_file_to_pdf_data_url(
         //    Direct PowerShell COM enum ints avoid slow inline C# JIT compilation and export both slides + notes in one session.
         #[cfg(target_os = "windows")]
         {
-            let alt_slides_pdf = cache_dir.join(format!("v4_n0_{doc_hash:x}.pdf"));
-            let alt_notes_pdf = cache_dir.join(format!("v4_n1_{doc_hash:x}.pdf"));
+            let alt_slides_pdf = cache_dir.join(format!("v5_n0_{doc_hash:x}.pdf"));
+            let alt_notes_pdf = cache_dir.join(format!("v5_n1_{doc_hash:x}.pdf"));
             let src_esc = work_src.to_string_lossy().replace('\'', "''");
             let dst_esc = cached_pdf.to_string_lossy().replace('\'', "''");
             let ps_script = if matches!(ext.as_str(), "ppt" | "pptx" | "odp") {
@@ -3369,37 +3369,61 @@ try {{
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("output");
-            for bin in soffice_candidates {
-                let mut cmd = std::process::Command::new(&bin);
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000);
-                }
-                let out = cmd
-                    .args([
-                        &profile_arg,
-                        "--headless",
-                        "--norestore",
-                        "--convert-to",
+            let is_impress = matches!(
+                ext.as_str(),
+                "ppt" | "pptx" | "odp" | "pps" | "ppsx" | "pot" | "potx"
+            );
+            let convert_targets: Vec<&str> = if is_impress {
+                if include_notes == Some(true) {
+                    vec![
+                        r#"pdf:impress_pdf_Export:{"ExportNotesPages":{"type":"boolean","value":"true"},"ExportOnlyNotesPages":{"type":"boolean","value":"true"},"ExportHiddenSlides":{"type":"boolean","value":"true"}}"#,
+                        r#"pdf:impress_pdf_Export:{"ExportNotesPages":{"type":"boolean","value":"true"},"ExportHiddenSlides":{"type":"boolean","value":"true"}}"#,
                         "pdf",
-                        "--outdir",
-                        &cache_dir.to_string_lossy(),
-                        &work_src.to_string_lossy(),
-                    ])
-                    .output();
-                if let Ok(o) = out {
-                    if o.status.success() {
-                        let produced = cache_dir.join(format!("{out_stem}.pdf"));
-                        if produced.is_file() {
+                    ]
+                } else {
+                    vec![
+                        r#"pdf:impress_pdf_Export:{"ExportNotesPages":{"type":"boolean","value":"false"},"ExportHiddenSlides":{"type":"boolean","value":"true"}}"#,
+                        "pdf",
+                    ]
+                }
+            } else {
+                vec!["pdf"]
+            };
+
+            'lo_candidates: for bin in soffice_candidates {
+                for target_spec in &convert_targets {
+                    let produced = cache_dir.join(format!("{out_stem}.pdf"));
+                    let _ = fs::remove_file(&produced);
+                    let mut cmd = std::process::Command::new(&bin);
+                    #[cfg(target_os = "windows")]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x08000000);
+                    }
+                    let out = cmd
+                        .args([
+                            &profile_arg,
+                            "--headless",
+                            "--norestore",
+                            "--convert-to",
+                            target_spec,
+                            "--outdir",
+                            &cache_dir.to_string_lossy(),
+                            &work_src.to_string_lossy(),
+                        ])
+                        .output();
+                    if let Ok(o) = out {
+                        if o.status.success() && produced.is_file() {
                             let _ = fs::rename(&produced, &cached_pdf);
                             converted = cached_pdf.is_file();
-                            break;
-                        }
-                    } else {
-                        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                        if !err.is_empty() {
-                            diagnostics.push(format!("LibreOffice: {err}"));
+                            if converted {
+                                break 'lo_candidates;
+                            }
+                        } else {
+                            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                            if !err.is_empty() {
+                                diagnostics.push(format!("LibreOffice: {err}"));
+                            }
                         }
                     }
                 }

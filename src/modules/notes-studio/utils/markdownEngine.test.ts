@@ -1287,8 +1287,13 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
     'utf8',
   );
   assert.ok(
-    rustDocsViewerSrc.includes('get_managed_soffice_path') && rustDocsViewerSrc.includes('-env:UserInstallation=file:///'),
-    'docs_viewer.rs must prioritize managed portable soffice with an isolated profile',
+    rustDocsViewerSrc.includes('get_managed_soffice_path') &&
+      rustDocsViewerSrc.includes('-env:UserInstallation=file:///') &&
+      rustDocsViewerSrc.includes('impress_pdf_Export') &&
+      rustDocsViewerSrc.includes('ExportNotesPages') &&
+      rustDocsViewerSrc.includes('ExportOnlyNotesPages') &&
+      rustDocsViewerSrc.includes('v5_'),
+    'docs_viewer.rs must prioritize managed portable soffice with isolated profile and impress_pdf_Export notes flags',
   );
 
   const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
