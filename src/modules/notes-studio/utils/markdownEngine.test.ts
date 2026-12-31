@@ -1302,8 +1302,11 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
     'utf8',
   );
   assert.ok(
-    mermaidSrc.includes('data-mermaid-pan-viewport="1"') && mermaidSrc.includes('dragStartRef'),
-    'MermaidBlockView must support interactive drag-to-pan and zoom controls',
+    mermaidSrc.includes('data-mermaid-pan-viewport="1"') &&
+      mermaidSrc.includes('dragStartRef') &&
+      mermaidSrc.includes("from 'mermaid'") &&
+      mermaidSrc.includes('.render(renderId'),
+    'MermaidBlockView must use official mermaid engine with interactive drag-to-pan and zoom controls',
   );
 
   const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');

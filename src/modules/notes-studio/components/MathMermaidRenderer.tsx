@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Code2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import mermaid from 'mermaid';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 
 const GREEK_MAP: Record<string, string> = {
@@ -634,8 +635,91 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [renderedSvg, setRenderedSvg] = useState<string | null>(null);
+  const [mermaidError, setMermaidError] = useState<string | null>(null);
   const dragStartRef = useRef<{ mx: number; my: number; px: number; py: number } | null>(null);
+  const reactUid = useId();
   const firstLine = code.trim().split(/\r?\n/)[0]?.trim().toLowerCase() ?? '';
+
+  useEffect(() => {
+    if (showRaw) return;
+    const trimmed = code.trim();
+    if (!trimmed) {
+      setRenderedSvg(null);
+      setMermaidError(null);
+      return;
+    }
+    let cancelled = false;
+    const renderId = `nb_mmd_${reactUid.replace(/[^a-zA-Z0-9_-]/g, '')}_${Date.now().toString(36)}`;
+    try {
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'loose',
+        theme: theme.isDark ? 'dark' : 'default',
+        themeVariables: {
+          primaryColor: theme.appBg,
+          primaryTextColor: theme.heading,
+          primaryBorderColor: theme.accent,
+          lineColor: theme.accent,
+          secondaryColor: theme.sidebarBg,
+          tertiaryColor: theme.cardBg,
+          background: theme.cardBg,
+          mainBkg: theme.appBg,
+          nodeBorder: theme.accent,
+          clusterBkg: theme.sidebarBg,
+          clusterBorder: theme.border,
+          textColor: theme.text,
+          fontFamily: 'Inter, system-ui, sans-serif',
+        },
+        flowchart: {
+          curve: 'basis',
+          useMaxWidth: false,
+        },
+        sequence: {
+          useMaxWidth: false,
+        },
+        er: {
+          useMaxWidth: false,
+        },
+        gantt: {
+          useMaxWidth: false,
+        },
+      });
+      void mermaid
+        .render(renderId, trimmed)
+        .then(({ svg }) => {
+          if (cancelled) return;
+          setRenderedSvg(svg);
+          setMermaidError(null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setMermaidError(String(err instanceof Error ? err.message : err));
+          setRenderedSvg(null);
+          if (typeof document !== 'undefined') {
+            document.getElementById(`d${renderId}`)?.remove();
+          }
+        });
+    } catch (err) {
+      setMermaidError(String(err instanceof Error ? err.message : err));
+      setRenderedSvg(null);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    code,
+    showRaw,
+    reactUid,
+    theme.isDark,
+    theme.accent,
+    theme.appBg,
+    theme.sidebarBg,
+    theme.cardBg,
+    theme.border,
+    theme.text,
+    theme.heading,
+  ]);
 
   const renderDiagram = () => {
     if (firstLine.startsWith('pie')) {
@@ -934,14 +1018,25 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
           }}
         >
           <div
-            className="inline-block min-w-full"
+            className="inline-block min-w-full [&_svg]:max-w-none [&_svg]:h-auto"
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: 'top left',
               transition: dragging ? 'none' : 'transform 120ms ease-out',
             }}
           >
-            {renderDiagram()}
+            {renderedSvg ? (
+              <div dangerouslySetInnerHTML={{ __html: renderedSvg }} />
+            ) : (
+              <>
+                {mermaidError && (
+                  <div className="mb-2 px-2.5 py-1 rounded text-[11px] bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                    Syntaxe Mermaid : {mermaidError.slice(0, 160)}
+                  </div>
+                )}
+                {renderDiagram()}
+              </>
+            )}
           </div>
         </div>
       )}
