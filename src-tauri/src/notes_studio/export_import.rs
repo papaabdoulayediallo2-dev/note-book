@@ -57,7 +57,14 @@ pub fn markdown_to_standalone_html(
     rtl: bool,
     embedded_images: &[(String, String)],
 ) -> String {
-    super::interactive_export::build_interactive_html(title, md, rtl, embedded_images, false)
+    super::interactive_export::build_interactive_html_with_mermaids(
+        title,
+        md,
+        rtl,
+        embedded_images,
+        false,
+        None,
+    )
 }
 
 fn inline_md_to_html(line: &str) -> String {
@@ -322,6 +329,7 @@ impl NotesStudioStore {
         format: &str,
         output_path: &Path,
         plaintext_override: Option<String>,
+        mermaid_svgs: Option<&std::collections::HashMap<String, String>>,
     ) -> Result<String, String> {
         let note = {
             let guard = self.state.read();
@@ -365,7 +373,14 @@ impl NotesStudioStore {
             }
             "html" => {
                 let imgs = self.collect_embedded_images(&note);
-                let html = markdown_to_standalone_html(&note.title, &content, rtl, &imgs);
+                let html = super::interactive_export::build_interactive_html_with_mermaids(
+                    &note.title,
+                    &content,
+                    rtl,
+                    &imgs,
+                    false,
+                    mermaid_svgs,
+                );
                 std::fs::write(output_path, html)
                     .map_err(|e| format!("Export HTML impossible : {}", e))?;
             }
@@ -407,12 +422,13 @@ impl NotesStudioStore {
             }
             "pdf_normal" => {
                 let imgs = self.collect_embedded_images(&note);
-                let html = super::interactive_export::build_interactive_html(
+                let html = super::interactive_export::build_interactive_html_with_mermaids(
                     &note.title,
                     &content,
                     rtl,
                     &imgs,
                     true,
+                    mermaid_svgs,
                 );
                 if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path)
                     .is_err()
@@ -422,12 +438,13 @@ impl NotesStudioStore {
             }
             "pdf" | "pdf_interactive" => {
                 let imgs = self.collect_embedded_images(&note);
-                let html = super::interactive_export::build_interactive_html(
+                let html = super::interactive_export::build_interactive_html_with_mermaids(
                     &note.title,
                     &content,
                     rtl,
                     &imgs,
                     true,
+                    mermaid_svgs,
                 );
                 if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path)
                     .is_err()
@@ -724,6 +741,7 @@ impl NotesStudioStore {
         tag_filter: Option<&str>,
         format: &str,
         output_path: &Path,
+        mermaid_svgs: Option<&std::collections::HashMap<String, String>>,
     ) -> Result<String, String> {
         let notes: Vec<NoteRecord> = {
             let guard = self.state.read();
@@ -775,12 +793,13 @@ impl NotesStudioStore {
                 combined.push_str(&n.content);
                 combined.push_str("\n\n---\n\n");
             }
-            let html = super::interactive_export::build_interactive_html(
+            let html = super::interactive_export::build_interactive_html_with_mermaids(
                 &book_title,
                 &combined,
                 false,
                 &[],
                 true,
+                mermaid_svgs,
             );
             if crate::pdf_helper::html_to_pdf("code", &html, false, true, output_path).is_err()
             {
@@ -855,12 +874,13 @@ impl NotesStudioStore {
         let body_sections = notes
             .iter()
             .map(|n| {
-                let inner_html = super::interactive_export::build_interactive_html(
+                let inner_html = super::interactive_export::build_interactive_html_with_mermaids(
                     &n.title,
                     &n.content,
                     n.direction == "rtl",
                     &self.collect_embedded_images(n),
                     false,
+                    mermaid_svgs,
                 );
                 let body_extract = inner_html
                     .split("<body>")

@@ -704,13 +704,19 @@ fn render_mermaid_svg_body(code: &str, uid: usize) -> String {
     )
 }
 
-pub fn render_mermaid_to_html(code: &str, for_pdf: bool, uid: usize) -> String {
-    let svg = render_mermaid_svg_body(code, uid);
+pub fn wrap_rendered_mermaid_svg(code: &str, svg: &str, for_pdf: bool) -> String {
     if for_pdf {
-        return format!("<div class=\"mermaid-wrap\" data-searchable=\"1\"><div class=\"mermaid-stage\">{svg}</div></div>\n");
+        return format!(
+            "<div class=\"mermaid-wrap\" data-searchable=\"1\"><div class=\"mermaid-stage\">{svg}</div></div>\n"
+        );
     }
     format!(
         "<div class=\"mermaid-wrap\" data-searchable=\"1\"><div class=\"mermaid-head\"><span>DIAGRAMME MERMAID</span><button type=\"button\" class=\"copy-btn\" onclick=\"toggleMermaidSource(this)\">Source</button></div><div class=\"mermaid-stage\">{svg}</div><pre class=\"mermaid-src\" style=\"display:none\"><code>{}</code></pre></div>\n",
         xml_escape(code)
     )
+}
+
+pub fn render_mermaid_to_html(code: &str, for_pdf: bool, uid: usize) -> String {
+    let svg = render_mermaid_svg_body(code, uid);
+    wrap_rendered_mermaid_svg(code, &svg, for_pdf)
 }

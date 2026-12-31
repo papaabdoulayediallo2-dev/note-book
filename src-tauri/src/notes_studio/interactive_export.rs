@@ -370,6 +370,17 @@ pub fn build_interactive_html(
     embedded_images: &[(String, String)],
     for_pdf: bool,
 ) -> String {
+    build_interactive_html_with_mermaids(title, md, rtl, embedded_images, for_pdf, None)
+}
+
+pub fn build_interactive_html_with_mermaids(
+    title: &str,
+    md: &str,
+    rtl: bool,
+    embedded_images: &[(String, String)],
+    for_pdf: bool,
+    mermaid_svgs: Option<&HashMap<String, String>>,
+) -> String {
     let dir_attr = if rtl { " dir=\"rtl\"" } else { "" };
     let headings = extract_headings_for_doc(md);
     let tasks = extract_tasks_for_doc(md);
@@ -433,11 +444,19 @@ pub fn build_interactive_html(
             let block_body = buf_lines.join("\n");
 
             if lang == "mermaid" {
-                body.push_str(&super::math_mermaid_html::render_mermaid_to_html(
-                    &block_body,
-                    for_pdf,
-                    i,
-                ));
+                let rendered_mmd = mermaid_svgs
+                    .and_then(|map| map.get(block_body.trim()))
+                    .map(|svg| {
+                        super::math_mermaid_html::wrap_rendered_mermaid_svg(
+                            &block_body,
+                            svg,
+                            for_pdf,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        super::math_mermaid_html::render_mermaid_to_html(&block_body, for_pdf, i)
+                    });
+                body.push_str(&rendered_mmd);
             } else if matches!(lang.as_str(), "sticky" | "postit" | "post-it" | "note-postit") {
                 let cols: Vec<String> = rest
                     .join(",")
@@ -1028,7 +1047,8 @@ function cycleTheme() {{
   .math-grid {{ display: inline-grid; gap: 2px 10px; font-size: 0.88em; text-align: center; padding: 0 4px; }}
   .mermaid-wrap {{ border: 1px solid var(--border); background: var(--card); border-radius: 12px; overflow: hidden; margin: 12px 0; page-break-inside: avoid; }}
   .mermaid-head {{ display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; font-size: 11px; font-weight: 700; color: var(--muted); border-bottom: 1px solid var(--border); }}
-  .mermaid-stage {{ padding: 14px; overflow-x: auto; display: flex; justify-content: center; }}
+  .mermaid-stage {{ padding: 14px; overflow-x: auto; display: flex; justify-content: center; background: #ffffff; color: #111827; }}
+  .mermaid-stage svg {{ max-width: 100%; height: auto; }}
   .mermaid-src {{ background: #0f172a; color: #e2e8f0; padding: 12px; margin: 0; }}
   .mmd-pie {{ display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 20px; }}
   .mmd-leg {{ display: flex; flex-direction: column; gap: 6px; font-size: 12px; }}
@@ -1064,8 +1084,8 @@ function cycleTheme() {{
     th, td {{ overflow-wrap: anywhere; word-break: break-word; }}
     .code-wrap {{ overflow: visible !important; }}
     pre {{ white-space: pre-wrap !important; overflow-wrap: anywhere; word-break: break-word; overflow: visible !important; font-size: 11.5px; }}
-    .mermaid-stage {{ overflow: visible !important; }}
-    .mermaid-stage svg {{ max-width: 100% !important; height: auto !important; }}
+    .mermaid-stage {{ overflow: visible !important; background: #ffffff !important; }}
+    .mermaid-stage svg {{ max-width: 100% !important; max-height: 820px !important; height: auto !important; }}
     figure.note-img-fig {{ transform: none !important; }}
   }}
 </style>

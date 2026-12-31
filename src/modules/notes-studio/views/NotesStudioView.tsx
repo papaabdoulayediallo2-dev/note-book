@@ -82,6 +82,7 @@ import type {
   WorkspaceTab,
 } from '../types';
 import { renderNoteToJpgDataUrl } from '../utils/jpgExporter';
+import { preRenderMermaidSvgs } from '../components/MathMermaidRenderer';
 import {
   buildHierarchicalTagTree,
   formatNoteImageMarkdown,
@@ -2792,7 +2793,22 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           }}
           onExportWikiBook={async (tagFilter, format) => {
             try {
-              const out = await notesApi.exportWikiBook(tagFilter, format, null);
+              const normTag = tagFilter?.trim().toLowerCase() || null;
+              const targetTexts = snapshot.notes
+                .filter((n) => !n.is_trashed && !n.is_locked)
+                .filter(
+                  (n) =>
+                    !normTag ||
+                    n.tags.some((t) => t === normTag || t.startsWith(`${normTag}/`)),
+                )
+                .map((n) => n.content);
+              const mermaidSvgs = await preRenderMermaidSvgs(targetTexts);
+              const out = await notesApi.exportWikiBook(
+                tagFilter,
+                format,
+                null,
+                Object.keys(mermaidSvgs).length > 0 ? mermaidSvgs : null,
+              );
               notify(`Livre Wiki (${format}) enregistré : ${out}`);
             } catch (e) {
               if (!String(e).includes('annulé')) notify(String(e));
@@ -2806,11 +2822,16 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                 notify(`Export JPG réussi : ${saved}`);
                 return;
               }
+              const needsMermaid = ['pdf', 'pdf_normal', 'pdf_interactive', 'html'].includes(fmt);
+              const mermaidSvgs = needsMermaid
+                ? await preRenderMermaidSvgs([draftContent, activeNote.content])
+                : {};
               const saved = await notesApi.exportFile(
                 activeNote.id,
                 fmt,
                 null,
                 activeNote.is_locked ? draftContent : null,
+                Object.keys(mermaidSvgs).length > 0 ? mermaidSvgs : null,
               );
               notify(`Export ${fmt.toUpperCase()} enregistré : ${saved}`);
             } catch (e) {

@@ -627,6 +627,73 @@ function parseFlowchart(code: string): { dir: 'LR' | 'TD'; nodes: FlowNode[]; ed
   return { dir, nodes: Array.from(nodeMap.values()), edges };
 }
 
+function normalizeMermaidSvgForExport(svgMarkup: string): string {
+  const vbMatch = svgMarkup.match(/viewBox=["'][\d.+-]+\s+[\d.+-]+\s+([\d.]+)\s+([\d.]+)["']/i);
+  if (!vbMatch) return svgMarkup;
+  const w = Math.max(120, Math.ceil(parseFloat(vbMatch[1]) || 600));
+  const h = Math.max(60, Math.ceil(parseFloat(vbMatch[2]) || 300));
+  return svgMarkup.replace(/<svg\b([^>]*)>/i, (_full, attrs: string) => {
+    const cleaned = attrs
+      .replace(/\swidth=["'][^"']*["']/gi, '')
+      .replace(/\sheight=["'][^"']*["']/gi, '');
+    return `<svg${cleaned} width="${w}" height="${h}">`;
+  });
+}
+
+export async function preRenderMermaidSvgs(mdTexts: string[]): Promise<Record<string, string>> {
+  const blocks = new Set<string>();
+  for (const md of mdTexts) {
+    const lines = md.split(/\r?\n/);
+    let i = 0;
+    while (i < lines.length) {
+      const trimmed = lines[i].trimStart();
+      const fence = trimmed.startsWith('```') ? '```' : trimmed.startsWith('~~~') ? '~~~' : null;
+      if (fence) {
+        const lang = trimmed.slice(fence.length).trim().toLowerCase();
+        i += 1;
+        const buf: string[] = [];
+        while (i < lines.length && !lines[i].trimStart().startsWith(fence)) {
+          buf.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        if (lang === 'mermaid') {
+          const code = buf.join('\n').trim();
+          if (code) blocks.add(code);
+        }
+        continue;
+      }
+      i += 1;
+    }
+  }
+
+  const out: Record<string, string> = {};
+  if (blocks.size === 0 || typeof document === 'undefined') return out;
+
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'loose',
+    theme: 'default',
+    flowchart: { curve: 'basis', useMaxWidth: false },
+    sequence: { useMaxWidth: false },
+    er: { useMaxWidth: false },
+    gantt: { useMaxWidth: false },
+  });
+
+  let idx = 0;
+  for (const code of blocks) {
+    idx += 1;
+    const renderId = `nb_exp_mmd_${idx}_${Date.now().toString(36)}`;
+    try {
+      const { svg } = await mermaid.render(renderId, code);
+      out[code] = normalizeMermaidSvgForExport(svg);
+    } catch {
+      document.getElementById(`d${renderId}`)?.remove();
+    }
+  }
+  return out;
+}
+
 export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset }> = ({
   code,
   theme,

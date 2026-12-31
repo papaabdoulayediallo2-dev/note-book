@@ -237,6 +237,7 @@ pub async fn notes_export_wiki_book(
     tag_filter: Option<String>,
     format: String,
     output_path: Option<String>,
+    mermaid_svgs: Option<std::collections::HashMap<String, String>>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let ext = if format == "pdf_book" { "pdf" } else { "html" };
@@ -255,7 +256,12 @@ pub async fn notes_export_wiki_book(
                 .save_file()
                 .ok_or_else(|| "Export annulé".to_string())?
         };
-        global_store().export_wiki_book(tag_filter.as_deref(), &format, &out)
+        global_store().export_wiki_book(
+            tag_filter.as_deref(),
+            &format,
+            &out,
+            mermaid_svgs.as_ref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -434,6 +440,7 @@ pub async fn notes_export_file(
     format: String,
     output_path: Option<String>,
     plaintext_override: Option<String>,
+    mermaid_svgs: Option<std::collections::HashMap<String, String>>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let snap = global_store().snapshot();
@@ -464,7 +471,13 @@ pub async fn notes_export_file(
                 .ok_or_else(|| "Export annulé".to_string())?
         };
 
-        global_store().export_note_to_path(&note_id, &format, &out, plaintext_override)
+        global_store().export_note_to_path(
+            &note_id,
+            &format,
+            &out,
+            plaintext_override,
+            mermaid_svgs.as_ref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?

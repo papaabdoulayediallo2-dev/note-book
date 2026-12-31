@@ -151,8 +151,20 @@ export const notesApi = {
   readAttachmentDataUrl: (noteId: string, attachmentId: string) => notesCall<string>('notes_read_attachment_data_url', { note_id: noteId, attachment_id: attachmentId }),
   scanWiaAttachment: (noteId: string, runOcr = true) => notesCall<NotesAttachmentAdded>('notes_scan_wia_attachment', { note_id: noteId, run_ocr: runOcr }),
   fetchLinkPreview: (noteId: string, url: string) => notesCall<NoteRecord>('notes_fetch_link_preview', { note_id: noteId, url }),
-  exportFile: (noteId: string, format: string, outputPath?: string | null, plaintextOverride?: string | null) =>
-    notesCall<string>('notes_export_file', { note_id: noteId, format, output_path: outputPath ?? null, plaintext_override: plaintextOverride ?? null }),
+  exportFile: (
+    noteId: string,
+    format: string,
+    outputPath?: string | null,
+    plaintextOverride?: string | null,
+    mermaidSvgs?: Record<string, string> | null,
+  ) =>
+    notesCall<string>('notes_export_file', {
+      note_id: noteId,
+      format,
+      output_path: outputPath ?? null,
+      plaintext_override: plaintextOverride ?? null,
+      mermaid_svgs: mermaidSvgs ?? null,
+    }),
   saveJpgExport: (title: string, dataUrl: string, outputPath?: string | null) =>
     notesCall<string>('notes_save_jpg_export', { title, data_url: dataUrl, output_path: outputPath ?? null }),
   importFile: (filePath?: string | null) => notesCall<NoteRecord>('notes_import_file', { file_path: filePath ?? null }),
@@ -168,8 +180,18 @@ export const notesApi = {
   deleteTemplate: (id: string) => notesCall<void>('notes_delete_template', { id }),
   backupWorkspaceZip: (outputPath?: string | null, password?: string | null) =>
     notesCall<string>('notes_backup_workspace_zip', { output_path: outputPath ?? null, password: password ?? null }),
-  exportWikiBook: (tagFilter?: string | null, format: 'html_book' | 'pdf_book' = 'html_book', outputPath?: string | null) =>
-    notesCall<string>('notes_export_wiki_book', { tag_filter: tagFilter ?? null, format, output_path: outputPath ?? null }),
+  exportWikiBook: (
+    tagFilter?: string | null,
+    format: 'html_book' | 'pdf_book' = 'html_book',
+    outputPath?: string | null,
+    mermaidSvgs?: Record<string, string> | null,
+  ) =>
+    notesCall<string>('notes_export_wiki_book', {
+      tag_filter: tagFilter ?? null,
+      format,
+      output_path: outputPath ?? null,
+      mermaid_svgs: mermaidSvgs ?? null,
+    }),
   saveNotionDatabases: (databases: unknown) => notesCall<void>('notes_save_notion_databases', { databases }),
   saveSyncedBlock: (id: string, title: string, content: string) => notesCall<SyncedBlockRecord>('notes_save_synced_block', { id, title, content }),
   saveCanvases: (canvases: unknown) => notesCall<void>('notes_save_canvases', { canvases }),

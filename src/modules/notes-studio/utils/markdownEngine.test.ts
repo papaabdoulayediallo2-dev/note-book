@@ -1305,8 +1305,23 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
     mermaidSrc.includes('data-mermaid-pan-viewport="1"') &&
       mermaidSrc.includes('dragStartRef') &&
       mermaidSrc.includes("from 'mermaid'") &&
-      mermaidSrc.includes('.render(renderId'),
-    'MermaidBlockView must use official mermaid engine with interactive drag-to-pan and zoom controls',
+      mermaidSrc.includes('.render(renderId') &&
+      mermaidSrc.includes('preRenderMermaidSvgs'),
+    'MermaidBlockView must use official mermaid engine with interactive drag-to-pan, zoom controls, and pre-rendered export support',
+  );
+
+  const interactiveExportSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/interactive_export.rs'),
+    'utf8',
+  );
+  const mathMermaidHtmlSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src-tauri/src/notes_studio/math_mermaid_html.rs'),
+    'utf8',
+  );
+  assert.ok(
+    interactiveExportSrc.includes('build_interactive_html_with_mermaids') &&
+      mathMermaidHtmlSrc.includes('wrap_rendered_mermaid_svg'),
+    'PDF/HTML export must embed pre-rendered official Mermaid SVGs instead of relying only on simplified Rust fallback',
   );
 
   const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
