@@ -8,19 +8,26 @@ import {
   HeartPulse,
   Layers,
   Plus,
+  Ruler,
   Search,
+  SplitSquareHorizontal,
   Stethoscope,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
   analyzeArterialBloodGas,
   BIOLOGICAL_CONSTANTS_CATALOG,
+  calcCardiothoracicIndex,
   calcCorrectedSodiumAndAnionGap,
   calcEcgAnalysis,
   calcGlasgow,
+  calcPediatricDose,
+  calcPerfusionRate,
   calcRenalClearance,
   serializeDossierProgressifBlock,
+  serializeImageCompareBlock,
   type DpQuestionItem,
 } from '../utils/medicalSuiteEngine';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
@@ -33,12 +40,14 @@ interface MedicalStudioModalProps {
   onClose: () => void;
 }
 
-type StudioTab = 'scores' | 'gds' | 'bio' | 'dp_builder' | 'shortcuts';
+type StudioTab = 'scores' | 'gds' | 'bio' | 'imagerie' | 'dp_builder' | 'shortcuts';
 
 type ScoreToolId =
   | 'glasgow'
   | 'renal'
   | 'ecg'
+  | 'pediatrie'
+  | 'perfusion'
   | 'imc'
   | 'wells_ep'
   | 'wells_tvp'
@@ -53,6 +62,8 @@ type ScoreToolId =
 const SCORE_TOOLS: Array<{ id: ScoreToolId; label: string; group: string }> = [
   { id: 'glasgow', label: 'Score de Glasgow (GCS)', group: 'Neurologie / Urgences' },
   { id: 'ecg', label: 'Interpréteur ECG & QTc (Bazett)', group: 'Cardiologie / Urgences' },
+  { id: 'pediatrie', label: 'Posologie Pédiatrique (mg/kg/j)', group: 'Pédiatrie' },
+  { id: 'perfusion', label: 'Débit Perfusion & PSE (mL/h)', group: 'Urgences / Réa' },
   { id: 'renal', label: 'DFG : Cockcroft & CKD-EPI', group: 'Néphrologie' },
   { id: 'iono', label: 'Na⁺ corrigée & Trou anionique', group: 'Biologie' },
   { id: 'qsofa', label: 'qSOFA & Sepsis', group: 'Urgences / Réa' },
@@ -157,6 +168,81 @@ export const MedicalStudioModal: React.FC<MedicalStudioModalProps> = ({
       }),
     [ecgRrBoxes, ecgBpmCustom, ecgQtMs, ecgLeadI, ecgLeadAvf, ecgSex],
   );
+
+  // Pédiatrie & Perfusion / PSE
+  const [pedWeight, setPedWeight] = useState(14);
+  const [pedMgKgDay, setPedMgKgDay] = useState(80);
+  const [pedDoses, setPedDoses] = useState(3);
+  const [pedConc, setPedConc] = useState(50);
+  const pedOut = useMemo(
+    () =>
+      calcPediatricDose({
+        weightKg: pedWeight,
+        mgPerKgPerDay: pedMgKgDay,
+        dosesPerDay: pedDoses,
+        concMgPerMl: pedConc,
+      }),
+    [pedWeight, pedMgKgDay, pedDoses, pedConc],
+  );
+
+  const [perfVol, setPerfVol] = useState(500);
+  const [perfHours, setPerfHours] = useState(8);
+  const [perfDropFactor, setPerfDropFactor] = useState(20);
+  const [perfSyringeMg, setPerfSyringeMg] = useState(0);
+  const [perfMcgKgMin, setPerfMcgKgMin] = useState(0.2);
+  const [perfWeightKg, setPerfWeightKg] = useState(70);
+  const perfOut = useMemo(
+    () =>
+      calcPerfusionRate({
+        volumeMl: perfVol,
+        durationHours: perfHours,
+        dropFactorGttPerMl: perfDropFactor,
+        syringeTotalMg: perfSyringeMg > 0 ? perfSyringeMg : undefined,
+        targetDoseMcgKgMin: perfSyringeMg > 0 ? perfMcgKgMin : undefined,
+        weightKg: perfSyringeMg > 0 ? perfWeightKg : undefined,
+      }),
+    [perfVol, perfHours, perfDropFactor, perfSyringeMg, perfMcgKgMin, perfWeightKg],
+  );
+
+  // Comparateur Normal vs Pathologique & Mesure Radio/ECG
+  const [cmpTitle, setCmpTitle] = useState('Comparateur Normal vs Pathologique');
+  const [cmpLeftLabel, setCmpLeftLabel] = useState('Normal');
+  const [cmpRightLabel, setCmpRightLabel] = useState('Pathologique');
+  const [cmpLeftImg, setCmpLeftImg] = useState('');
+  const [cmpRightImg, setCmpRightImg] = useState('');
+  const [cmpCaption, setCmpCaption] = useState('');
+  const [measImgSrc, setMeasImgSrc] = useState('');
+  const [measMode, setMeasMode] = useState<'ict' | 'ecg'>('ict');
+  const [measSegments, setMeasSegments] = useState<Array<{ x1: number; y1: number; x2: number; y2: number }>>([]);
+  const [measStartPt, setMeasStartPt] = useState<{ x: number; y: number } | null>(null);
+
+  const readFileAsDataUrl = (file: File, onLoaded: (url: string) => void) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') onLoaded(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const measAnalysis = useMemo(() => {
+    const dist = (s: { x1: number; y1: number; x2: number; y2: number }) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+    if (measMode === 'ict') {
+      if (measSegments.length < 3) return null;
+      const a = dist(measSegments[0]);
+      const b = dist(measSegments[1]);
+      const c = dist(measSegments[2]);
+      return { kind: 'ict' as const, ...calcCardiothoracicIndex({ mlRightPx: a, mlLeftPx: b, thoracicWidthPx: c }) };
+    }
+    if (measSegments.length < 2) return null;
+    const calPx = Math.max(1, dist(measSegments[0])); // 5 grands carreaux = 1.00 s à 25 mm/s
+    const rrPx = dist(measSegments[1]);
+    const rrSec = rrPx / calPx;
+    const bpm = Math.round(60 / Math.max(0.15, rrSec));
+    const qtPx = measSegments[2] ? dist(measSegments[2]) : 0;
+    const qtMs = qtPx > 0 ? Math.round((qtPx / calPx) * 1000) : 0;
+    const qtcBazett = qtMs > 0 ? Math.round(qtMs / Math.sqrt(Math.max(0.15, rrSec))) : 0;
+    return { kind: 'ecg' as const, rrSec: Math.round(rrSec * 100) / 100, bpm, qtMs, qtcBazett };
+  }, [measMode, measSegments]);
 
   // Biological Constants Search
   const [bioSearch, setBioSearch] = useState('');
@@ -273,6 +359,10 @@ export const MedicalStudioModal: React.FC<MedicalStudioModalProps> = ({
         return `\n> **Score de Glasgow (GCS)** : **${gcsOut.total} / 15** (Y=${gcsE}, V=${gcsV}, M=${gcsM}) — *${gcsOut.interpretation}*\n`;
       case 'ecg':
         return `\n${ecgOut.markdown}\n`;
+      case 'pediatrie':
+        return `\n${pedOut.markdown}\n`;
+      case 'perfusion':
+        return `\n${perfOut.markdown}\n`;
       case 'renal':
         return `\n> **Fonction rénale** (${renalSex === 'F' ? 'Femme' : 'Homme'}, ${renalAge} ans, ${renalWeight} kg, Créat ${renalCreat} µmol/L) :\n> - Cockcroft-Gault : **${renalOut.cockcroftMlMin} mL/min**\n> - CKD-EPI 2021 : **${renalOut.ckdEpi2021} mL/min/1,73m²** (*${renalOut.stage}*)\n`;
       case 'iono':
@@ -337,9 +427,10 @@ export const MedicalStudioModal: React.FC<MedicalStudioModalProps> = ({
           style={{ borderColor: theme.border, background: theme.appBg }}
         >
           {[
-            { id: 'scores' as StudioTab, label: 'Calculateurs & Scores Cliniques (13)', icon: Calculator },
+            { id: 'scores' as StudioTab, label: 'Calculateurs & Scores Cliniques (15)', icon: Calculator },
             { id: 'gds' as StudioTab, label: 'Analyseur Gaz du Sang (Winter)', icon: Activity },
             { id: 'bio' as StudioTab, label: 'Constantes Biologiques Normales', icon: FlaskConical },
+            { id: 'imagerie' as StudioTab, label: 'Comparateur & Mesures Radio/ECG', icon: SplitSquareHorizontal },
             { id: 'dp_builder' as StudioTab, label: 'Générateur Visuel DP', icon: FileText },
             { id: 'shortcuts' as StudioTab, label: 'Image Occlusion', icon: HeartPulse },
           ].map((t) => {
@@ -871,6 +962,81 @@ export const MedicalStudioModal: React.FC<MedicalStudioModalProps> = ({
                 </div>
               )}
 
+              {tool === 'pediatrie' && (
+                <div className="space-y-3">
+                  <div className="font-bold text-sm" style={{ color: theme.heading }}>Calculateur de Posologie Pédiatrique (mg/kg/j)</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="space-y-1">
+                      <label className="font-semibold">Poids (kg)</label>
+                      <input type="number" step="0.5" value={pedWeight} onChange={(e) => setPedWeight(Math.max(0.5, Number(e.target.value) || 0.5))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-semibold">Posologie (mg/kg/j)</label>
+                      <input type="number" value={pedMgKgDay} onChange={(e) => setPedMgKgDay(Math.max(0, Number(e.target.value) || 0))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-semibold">Prises / 24h</label>
+                      <input type="number" min={1} max={6} value={pedDoses} onChange={(e) => setPedDoses(Math.max(1, Number(e.target.value) || 1))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-semibold">Concentration (mg/mL)</label>
+                      <input type="number" step="1" value={pedConc} onChange={(e) => setPedConc(Math.max(0.1, Number(e.target.value) || 1))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl border space-y-1" style={{ background: theme.appBg, borderColor: theme.accent }}>
+                    <div>Dose totale / 24h : <strong className="font-mono text-sm" style={{ color: theme.accent }}>{pedOut.dailyMg} mg/j</strong> ({pedOut.dailyMl} mL/j)</div>
+                    <div>Par prise ({pedDoses}×/j) : <strong className="font-mono text-sm" style={{ color: theme.heading }}>{pedOut.perDoseMg} mg</strong> soit <strong>{pedOut.perDoseMl} mL</strong> par prise</div>
+                  </div>
+                </div>
+              )}
+
+              {tool === 'perfusion' && (
+                <div className="space-y-3">
+                  <div className="font-bold text-sm" style={{ color: theme.heading }}>Débit de Perfusion (mL/h &amp; gouttes/min) &amp; PSE</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="font-semibold">Volume poche / seringue (mL)</label>
+                      <input type="number" value={perfVol} onChange={(e) => setPerfVol(Math.max(1, Number(e.target.value) || 1))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-semibold">Durée (heures)</label>
+                      <input type="number" step="0.5" value={perfHours} onChange={(e) => setPerfHours(Math.max(0.1, Number(e.target.value) || 1))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-semibold">Tubulure (gouttes/mL)</label>
+                      <select value={perfDropFactor} onChange={(e) => setPerfDropFactor(Number(e.target.value))} className="w-full p-2 rounded-lg border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }}>
+                        <option value={20}>20 gtt/mL (Perfusion standard)</option>
+                        <option value={15}>15 gtt/mL (Transfusion sang)</option>
+                        <option value={60}>60 gtt/mL (Micro-gouttes pédia)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl border space-y-2" style={{ background: theme.sidebarBg, borderColor: theme.border }}>
+                    <div className="font-semibold text-[11px]" style={{ color: theme.heading }}>Option PSE (µg/kg/min — laisser 0 mg si perfusion simple)</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="space-y-0.5 text-[11px]">
+                        <span>Ampoule totale (mg)</span>
+                        <input type="number" value={perfSyringeMg} onChange={(e) => setPerfSyringeMg(Math.max(0, Number(e.target.value) || 0))} className="w-full p-1.5 rounded border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                      </label>
+                      <label className="space-y-0.5 text-[11px]">
+                        <span>Cible (µg/kg/min)</span>
+                        <input type="number" step="0.05" value={perfMcgKgMin} onChange={(e) => setPerfMcgKgMin(Math.max(0, Number(e.target.value) || 0))} className="w-full p-1.5 rounded border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                      </label>
+                      <label className="space-y-0.5 text-[11px]">
+                        <span>Poids patient (kg)</span>
+                        <input type="number" value={perfWeightKg} onChange={(e) => setPerfWeightKg(Math.max(1, Number(e.target.value) || 1))} className="w-full p-1.5 rounded border bg-transparent" style={{ borderColor: theme.border, background: theme.appBg }} />
+                      </label>
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl border space-y-1" style={{ background: theme.appBg, borderColor: theme.accent }}>
+                    <div>Pompe volumétrique : <strong className="font-mono text-sm" style={{ color: theme.accent }}>{perfOut.mlPerHour} mL/h</strong> · Gravité : <strong className="font-mono text-sm">{perfOut.dropsPerMin} gouttes/min</strong></div>
+                    {perfOut.pseMlPerHour !== undefined && (
+                      <div>Débit PSE : <strong className="font-mono text-sm" style={{ color: '#10b981' }}>{perfOut.pseMlPerHour} mL/h</strong></div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Insert Action */}
               <div className="pt-2 flex justify-end">
                 <button
@@ -1221,6 +1387,196 @@ export const MedicalStudioModal: React.FC<MedicalStudioModalProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" /> Ajouter une question Q{dpQuestions.length + 1}
               </button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'imagerie' && (
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-6">
+            {/* 1. Comparateur Normal vs Pathologique */}
+            <div className="p-4 rounded-xl border space-y-3" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-sm" style={{ color: theme.heading }}>
+                    Comparateur « Normal vs Pathologique » (Curseur / Côte à côte)
+                  </div>
+                  <div className="text-[11px] opacity-75">
+                    Importez 2 clichés ou coupes pour générer un bloc interactif <code className="font-mono">```compare</code> dans votre note.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!activeNoteWritable || !cmpLeftImg || !cmpRightImg}
+                  onClick={() =>
+                    emitInsert(
+                      `\n${serializeImageCompareBlock({
+                        title: cmpTitle,
+                        leftLabel: cmpLeftLabel,
+                        rightLabel: cmpRightLabel,
+                        leftImage: cmpLeftImg,
+                        rightImage: cmpRightImg,
+                        caption: cmpCaption,
+                      })}\n`,
+                      'Comparateur inséré ✓',
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white font-semibold cursor-pointer disabled:opacity-40"
+                  style={{ background: theme.accent }}
+                >
+                  <Plus className="w-3.5 h-3.5" /> Insérer dans la note
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input type="text" value={cmpTitle} onChange={(e) => setCmpTitle(e.target.value)} placeholder="Titre" className="px-2.5 py-1.5 rounded border bg-transparent" style={{ borderColor: theme.border }} />
+                <input type="text" value={cmpLeftLabel} onChange={(e) => setCmpLeftLabel(e.target.value)} placeholder="Étiquette gauche" className="px-2.5 py-1.5 rounded border bg-transparent" style={{ borderColor: theme.border }} />
+                <input type="text" value={cmpRightLabel} onChange={(e) => setCmpRightLabel(e.target.value)} placeholder="Étiquette droite" className="px-2.5 py-1.5 rounded border bg-transparent" style={{ borderColor: theme.border }} />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="p-3 rounded-lg border border-dashed flex items-center justify-between cursor-pointer hover:opacity-85" style={{ borderColor: theme.border, background: theme.cardBg }}>
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                    <Upload className="w-4 h-4" style={{ color: '#10b981' }} /> {cmpLeftImg ? `Image « ${cmpLeftLabel} » chargée ✓` : `Importer image ${cmpLeftLabel}`}
+                  </span>
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) readFileAsDataUrl(f, setCmpLeftImg); }} />
+                </label>
+                <label className="p-3 rounded-lg border border-dashed flex items-center justify-between cursor-pointer hover:opacity-85" style={{ borderColor: theme.border, background: theme.cardBg }}>
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                    <Upload className="w-4 h-4" style={{ color: '#ef4444' }} /> {cmpRightImg ? `Image « ${cmpRightLabel} » chargée ✓` : `Importer image ${cmpRightLabel}`}
+                  </span>
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) readFileAsDataUrl(f, setCmpRightImg); }} />
+                </label>
+              </div>
+              <input type="text" value={cmpCaption} onChange={(e) => setCmpCaption(e.target.value)} placeholder="Légende / points clés sémiologiques (optionnel)" className="w-full px-2.5 py-1.5 rounded border bg-transparent" style={{ borderColor: theme.border }} />
+            </div>
+
+            {/* 2. Outil de mesure sur Radio (ICT) & ECG (RR / QTc) */}
+            <div className="p-4 rounded-xl border space-y-3" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-sm flex items-center gap-1.5" style={{ color: theme.heading }}>
+                    <Ruler className="w-4 h-4" style={{ color: theme.accent }} />
+                    Mesure sur Radio Thorax (ICT) ou Tracé ECG
+                  </div>
+                  <div className="text-[11px] opacity-75">
+                    {measMode === 'ict'
+                      ? 'Cliquez 3 segments (2 clics chacun) : ① Bord droit cœur (A), ② Bord gauche cœur (B), ③ Largeur thoracique interne (C).'
+                      : 'Cliquez 2 ou 3 segments : ① Étalon 5 grands carreaux (= 1,00 s), ② Intervalle RR, ③ Intervalle QT (optionnel).'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setMeasMode('ict'); setMeasSegments([]); setMeasStartPt(null); }}
+                    className="px-2.5 py-1 rounded border text-[11px] font-bold cursor-pointer"
+                    style={{ background: measMode === 'ict' ? theme.accentSoft : theme.cardBg, borderColor: measMode === 'ict' ? theme.accent : theme.border, color: measMode === 'ict' ? theme.accent : theme.text }}
+                  >
+                    Index Cardiothoracique (ICT)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setMeasMode('ecg'); setMeasSegments([]); setMeasStartPt(null); }}
+                    className="px-2.5 py-1 rounded border text-[11px] font-bold cursor-pointer"
+                    style={{ background: measMode === 'ecg' ? theme.accentSoft : theme.cardBg, borderColor: measMode === 'ecg' ? theme.accent : theme.border, color: measMode === 'ecg' ? theme.accent : theme.text }}
+                  >
+                    Règle ECG (RR / QTc)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setMeasSegments([]); setMeasStartPt(null); }}
+                    className="px-2.5 py-1 rounded border text-[11px] cursor-pointer"
+                    style={{ borderColor: theme.border }}
+                  >
+                    Effacer ({measSegments.length}/3)
+                  </button>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer font-semibold" style={{ background: theme.cardBg, borderColor: theme.border }}>
+                <Upload className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+                Importer une Radio ou un ECG à mesurer
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      readFileAsDataUrl(f, (u) => {
+                        setMeasImgSrc(u);
+                        setMeasSegments([]);
+                        setMeasStartPt(null);
+                      });
+                    }
+                  }}
+                />
+              </label>
+
+              {measImgSrc && (
+                <div
+                  className="relative inline-block max-w-full rounded-lg overflow-hidden border cursor-crosshair select-none"
+                  style={{ borderColor: theme.border }}
+                  onClick={(e) => {
+                    if (measSegments.length >= 3) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = ((e.clientX - rect.left) / rect.width) * 100;
+                    const y = ((e.clientY - rect.top) / rect.height) * 100;
+                    if (!measStartPt) {
+                      setMeasStartPt({ x, y });
+                    } else {
+                      setMeasSegments((prev) => [...prev, { x1: measStartPt.x, y1: measStartPt.y, x2: x, y2: y }]);
+                      setMeasStartPt(null);
+                    }
+                  }}
+                >
+                  <img src={measImgSrc} alt="Imagerie médicale" className="max-h-72 object-contain block pointer-events-none" />
+                  <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
+                    {measSegments.map((seg, i) => {
+                      const colors = ['#10b981', '#3b82f6', '#f59e0b'];
+                      const labels = measMode === 'ict' ? ['A', 'B', 'C'] : ['1s', 'RR', 'QT'];
+                      return (
+                        <g key={i}>
+                          <line x1={seg.x1} y1={seg.y1} x2={seg.x2} y2={seg.y2} stroke={colors[i % 3]} strokeWidth="0.9" />
+                          <circle cx={seg.x1} cy={seg.y1} r="1.2" fill={colors[i % 3]} />
+                          <circle cx={seg.x2} cy={seg.y2} r="1.2" fill={colors[i % 3]} />
+                          <text x={(seg.x1 + seg.x2) / 2} y={(seg.y1 + seg.y2) / 2 - 1.5} fontSize="3.5" fill={colors[i % 3]} fontWeight="bold">
+                            {labels[i]}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {measStartPt && <circle cx={measStartPt.x} cy={measStartPt.y} r="1.4" fill="#ef4444" />}
+                  </svg>
+                </div>
+              )}
+
+              {measAnalysis && (
+                <div className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2" style={{ background: theme.cardBg, borderColor: theme.accent }}>
+                  <div className="font-semibold">
+                    {measAnalysis.kind === 'ict' ? (
+                      <>Index Cardiothoracique mesuré : <strong style={{ color: theme.accent }}>{measAnalysis.interpretation}</strong></>
+                    ) : (
+                      <>
+                        FC = <strong style={{ color: theme.accent }}>{measAnalysis.bpm} bpm</strong> · RR = <strong>{measAnalysis.rrSec} s</strong>
+                        {measAnalysis.qtMs > 0 && ` · QT = ${measAnalysis.qtMs} ms · QTc Bazett = ${measAnalysis.qtcBazett} ms`}
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!activeNoteWritable}
+                    onClick={() => {
+                      const md =
+                        measAnalysis.kind === 'ict'
+                          ? `\n> **Mesure Radio Thorax** : **${measAnalysis.interpretation}**\n`
+                          : `\n> **Mesure sur tracé ECG** : FC = **${measAnalysis.bpm} /min**, RR = ${measAnalysis.rrSec} s${measAnalysis.qtMs > 0 ? `, QT = ${measAnalysis.qtMs} ms, **QTc Bazett = ${measAnalysis.qtcBazett} ms**` : ''}\n`;
+                      emitInsert(md, 'Mesure insérée ✓');
+                    }}
+                    className="px-3 py-1 rounded-lg text-white font-semibold cursor-pointer disabled:opacity-40"
+                    style={{ background: theme.accent }}
+                  >
+                    Insérer la mesure
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

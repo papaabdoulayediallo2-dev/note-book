@@ -60,6 +60,20 @@ import {
   fuzzyMatchCandidate,
 } from './wordAutocomplete.ts';
 import {
+  createDefaultMermaidBuilderState,
+  generateMermaidCodeFromState,
+  MERMAID_DIAGRAM_CATALOG,
+} from './mermaidBuilderEngine.ts';
+import {
+  computeCodeBlockAutoIndentEnter,
+  detectFencedCodeContextAtOffset,
+  getCodeAutocompleteSuggestions,
+  normalizeCodeLanguage,
+  toggleCodeBlockComments,
+  tokenizeCodeBlockLines,
+} from './codeMirrorLanguages.ts';
+import { DEVOPS_LESSONS_CATALOG } from './devopsLessonsCatalog.ts';
+import {
   extractWordSpanAtOffset,
   mergeSpellSuggestions,
   transformTextCase,
@@ -92,16 +106,52 @@ import { MEDICAL_TERMS_CATALOG } from './medicalDictionary.ts';
 import {
   analyzeArterialBloodGas,
   BIOLOGICAL_CONSTANTS_CATALOG,
+  calcCardiothoracicIndex,
   calcCorrectedSodiumAndAnionGap,
   calcEcgAnalysis,
   calcGlasgow,
+  calcPediatricDose,
+  calcPerfusionRate,
   calcRenalClearance,
   computeConcoursDiscordanceScore,
   parseDossierProgressifBlock,
+  parseImageCompareBlock,
   parseOcclusionBlock,
   serializeDossierProgressifBlock,
+  serializeImageCompareBlock,
   serializeOcclusionBlock,
 } from './medicalSuiteEngine.ts';
+import {
+  analyzeBinaryNumber,
+  buildTruthTableAndKarnaugh,
+  computeCacheGeometry,
+  evaluateInteractiveCircuit,
+  simulateCpuPipeline,
+} from './compArchEngine.ts';
+import { computeVirtualWindow } from './listVirtualization.ts';
+import {
+  computeLinesPerPage,
+  getPaperSurfaceCss,
+  NOTEBOOK_COVERS_CATALOG,
+  PAGE_FORMATS_CATALOG,
+  PAPER_TEMPLATES_CATALOG,
+  PAPER_TINTS_CATALOG,
+  parseNotePageDirective,
+  resolveEffectiveNotePageDirective,
+  splitEditorLinesIntoWordPages,
+  splitMarkdownIntoPages,
+  stripNotePageDirective,
+  upsertNotePageDirective,
+} from './inkNotebookEngine.ts';
+import { findStrokeIdsInsideLasso, snapStrokeToStraightLine, translateInkStrokes } from './inkEngine.ts';
+import { INK_ELEMENTS_LIBRARY } from './elementsLibraryEngine.ts';
+import { buildMultiPagePdfFromJpegs } from './pdfExportBuilder.ts';
+import {
+  BODY_FONT_OPTIONS,
+  findBodyFontPreset,
+  resolveBodyFontValue,
+  resolveNotesTheme,
+} from './tagIconsCatalog.ts';
 import {
   balanceChemicalEquation,
   computeMolarMass,
@@ -112,21 +162,33 @@ import { TAG_ICON_CATALOG } from './tagIconsCatalog.ts';
 import { CODE_LANGUAGES_CATALOG } from './codeLanguagesCatalog.ts';
 import {
   analyzeFunctionVariation,
+  applyColorToMarkdownRange,
+  applyFontToMarkdownRange,
   applyMultiCursorInput,
   buildEditorSegments,
+  buildEditorSegmentsForRange,
   computeAutoIndentEnter,
+  computeFenceStateBeforeLine,
+  computeFoldableBlocks,
   computeFoldableSections,
   computeLcsDiff,
   evalSafeMathExpression,
+  extractSelectionColorPayload,
   extractWeeklyAgenda,
   findNextOccurrence,
   mathExprToLatex,
   findWordAtOffset,
   handleAutoPairBackspace,
   handleAutoPairKey,
+  hasInlineColorSyntax,
   MERMAID_TEMPLATES,
+  pruneEmptyColorTags,
+  pruneEmptyFontTags,
   spliceOpenSegment,
+  stripColorInMarkdownRange,
+  stripFontInMarkdownRange,
   stripMarkdownForSpeech,
+  tokenizeColorBackdropSegments,
 } from './editorHelpers.ts';
 import { EXTRA_MATH_FORMULAS, SUPERIEUR_MATH_FORMULAS } from './mathFormulasCatalog.ts';
 import { LATEX_SYMBOLS_CATALOG, LATEX_SYMBOL_CATEGORIES } from './latexSymbolsCatalog.ts';
@@ -351,7 +413,24 @@ test('Supérieur (Prépa / Fac) visual formula catalog has >= 25 valid interacti
 
 test('All Notes themes are exposed globally across Note-Book themes with valid mapping', () => {
   const themeIds = new Set(APP_THEMES.map((t) => t.id));
-  for (const expected of ['obsidian-crimson', 'windows-dark', 'windows-light', 'bear-dark', 'paper-light', 'sepia', 'nord', 'oled-contrast']) {
+  for (const expected of [
+    'obsidian-crimson',
+    'windows-dark',
+    'windows-light',
+    'bear-dark',
+    'paper-light',
+    'sepia',
+    'nord',
+    'oled-contrast',
+    'darcula',
+    'dracula',
+    'monokai',
+    'one-dark',
+    'tokyo-night',
+    'gruvbox-dark',
+    'catppuccin-mocha',
+    'solarized-light',
+  ]) {
     assert.ok(themeIds.has(expected as any), `Missing global AppThemeId '${expected}'`);
     assert.equal(isValidAppTheme(expected), true);
   }
@@ -360,10 +439,17 @@ test('All Notes themes are exposed globally across Note-Book themes with valid m
   assert.equal(notesThemeToAppTheme('sepia'), 'sepia');
   assert.equal(notesThemeToAppTheme('nord'), 'nord');
   assert.equal(notesThemeToAppTheme('oled_contrast'), 'oled-contrast');
+  assert.equal(notesThemeToAppTheme('darcula'), 'darcula');
+  assert.equal(notesThemeToAppTheme('dracula'), 'dracula');
+  assert.equal(notesThemeToAppTheme('monokai'), 'monokai');
+  assert.equal(notesThemeToAppTheme('solarized_light'), 'solarized-light');
 
   assert.equal(isLightAppTheme('paper-light'), true);
   assert.equal(isLightAppTheme('sepia'), true);
   assert.equal(isLightAppTheme('windows-light'), true);
+  assert.equal(isLightAppTheme('solarized-light'), true);
+  assert.equal(isLightAppTheme('darcula'), false);
+  assert.equal(isLightAppTheme('dracula'), false);
   assert.equal(isLightAppTheme('bear-dark'), false);
   assert.equal(isLightAppTheme('nord'), false);
   assert.equal(isLightAppTheme('oled-contrast'), false);
@@ -1386,12 +1472,12 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
   );
   assert.ok(
     rustDocsViewerSrc.includes('get_managed_soffice_path') &&
-      rustDocsViewerSrc.includes('-env:UserInstallation=file:///') &&
-      rustDocsViewerSrc.includes('impress_pdf_Export') &&
-      rustDocsViewerSrc.includes('ExportNotesPages') &&
-      rustDocsViewerSrc.includes('ExportOnlyNotesPages') &&
-      rustDocsViewerSrc.includes('sanitize_impress_odp_notes_file') &&
-      rustDocsViewerSrc.includes('v7_'),
+    rustDocsViewerSrc.includes('-env:UserInstallation=file:///') &&
+    rustDocsViewerSrc.includes('impress_pdf_Export') &&
+    rustDocsViewerSrc.includes('ExportNotesPages') &&
+    rustDocsViewerSrc.includes('ExportOnlyNotesPages') &&
+    rustDocsViewerSrc.includes('sanitize_impress_odp_notes_file') &&
+    rustDocsViewerSrc.includes('v7_'),
     'docs_viewer.rs must prioritize managed portable soffice with isolated profile, impress_pdf_Export notes flags, and ODP notes sanitizer',
   );
 
@@ -1401,10 +1487,10 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
   );
   assert.ok(
     mermaidSrc.includes('data-mermaid-pan-viewport="1"') &&
-      mermaidSrc.includes('dragStartRef') &&
-      mermaidSrc.includes("from 'mermaid'") &&
-      mermaidSrc.includes('.render(renderId') &&
-      mermaidSrc.includes('preRenderMermaidSvgs'),
+    mermaidSrc.includes('dragStartRef') &&
+    mermaidSrc.includes("from 'mermaid'") &&
+    mermaidSrc.includes('.render(renderId') &&
+    mermaidSrc.includes('preRenderMermaidSvgs'),
     'MermaidBlockView must use official mermaid engine with interactive drag-to-pan, zoom controls, and pre-rendered export support',
   );
 
@@ -1418,9 +1504,9 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
   );
   assert.ok(
     interactiveExportSrc.includes('build_interactive_html_with_mermaids') &&
-      interactiveExportSrc.includes('highlight_code_to_html') &&
-      interactiveExportSrc.includes('tok-kw') &&
-      mathMermaidHtmlSrc.includes('wrap_rendered_mermaid_svg'),
+    interactiveExportSrc.includes('highlight_code_to_html') &&
+    interactiveExportSrc.includes('tok-kw') &&
+    mathMermaidHtmlSrc.includes('wrap_rendered_mermaid_svg'),
     'PDF/HTML export must embed pre-rendered official Mermaid SVGs and syntax-highlight fenced code blocks',
   );
 
@@ -1432,10 +1518,15 @@ test('Managed autonomous LibreOffice engine installer is wired end-to-end across
     path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSettingsModal.tsx'),
     'utf8',
   );
+  const cmSurfaceSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/CodeMirrorSurface.tsx'),
+    'utf8',
+  );
   assert.ok(
-    editorSrcLineNums.includes('data-line-number-gutter={showLineNumbers') &&
-      editorSrcLineNums.includes('data-line-numbers-toggle="1"') &&
-      settingsSrcLineNums.includes('show_line_numbers'),
+    (editorSrcLineNums.includes('data-line-number-gutter={showLineNumbers') ||
+      cmSurfaceSrc.includes('data-line-number-gutter={showLineNumbers')) &&
+    editorSrcLineNums.includes('data-line-numbers-toggle="1"') &&
+    settingsSrcLineNums.includes('show_line_numbers'),
     'NoteEditorPane and NotesSettingsModal must support toggleable line numbers',
   );
 
@@ -1498,6 +1589,38 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
     const spliced = spliceOpenSegment(sampleLines.join('\n'), segs[1].startIdx, segs[1].lineCount, '# Chapitre 2\nFin Modifiée');
     assert.ok(spliced.includes('Détail B') && spliced.includes('Fin Modifiée'));
   }
+
+  // Fold fenced blocks (algo, mermaid, plot, code) & LaTeX blocks with concise VS Code style summaries
+  const blockFoldLines = [
+    '# Cours Graphes',
+    '```algo',
+    '{"kind":"graph","algo":"dijkstra","sourceId":"A","targetId":"G"}',
+    '```',
+    'Texte normal',
+    '```mermaid',
+    'flowchart LR',
+    '  A --> B',
+    '```',
+  ];
+  const fBlocks = computeFoldableBlocks(blockFoldLines);
+  assert.equal(fBlocks.length, 2);
+  assert.equal(fBlocks[0].lang, 'algo');
+  assert.ok(fBlocks[0].summary.includes('dijkstra') && fBlocks[0].summary.includes('A → G'));
+  assert.equal(fBlocks[1].lang, 'mermaid');
+  assert.equal(fBlocks[1].summary, 'flowchart LR');
+  const foldedAlgoSegs = buildEditorSegments(blockFoldLines, new Set([1, 5]));
+  assert.ok(foldedAlgoSegs.some((s) => s.kind === 'folded' && s.isBlock && s.blockLang === 'algo'));
+  assert.ok(foldedAlgoSegs.some((s) => s.kind === 'folded' && s.isBlock && s.blockLang === 'mermaid'));
+
+  // Per-page range folding keeps multi-page cards intact when a block/heading is collapsed inside a page
+  const page1Segs = buildEditorSegmentsForRange(blockFoldLines, 0, 4, new Set([1]));
+  assert.equal(page1Segs.length, 3);
+  assert.equal(page1Segs[0].kind, 'open');
+  assert.equal(page1Segs[1].kind, 'folded');
+  assert.equal(page1Segs[2].kind, 'open');
+  const page2Segs = buildEditorSegmentsForRange(blockFoldLines, 5, 8, new Set([1]));
+  assert.equal(page2Segs.length, 1);
+  assert.equal(page2Segs[0].kind, 'open');
 
   // 2. Auto-pairs, smart backspace & auto-indent
   const wrapped = handleAutoPairKey('hello world', 6, 11, '"');
@@ -1569,12 +1692,12 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const viewSrcStatus = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'), 'utf8');
   assert.ok(
     editorSrc.includes('data-goto-line-bar="1"') &&
-      viewSrcStatus.includes('data-editor-statusbar="1"') &&
-      viewSrcStatus.includes('useState(false)') &&
-      editorSrc.includes('highlightActiveLine') &&
-      editorSrc.includes('data-column-guide="80"') &&
-      editorSrc.includes('data-mermaid-templates-popover="1"') &&
-      editorSrc.includes('typewriterMode'),
+    viewSrcStatus.includes('data-editor-statusbar="1"') &&
+    viewSrcStatus.includes('useState(false)') &&
+    editorSrc.includes('highlightActiveLine') &&
+    editorSrc.includes('data-column-guide="80"') &&
+    editorSrc.includes('MermaidBuilderModal') &&
+    editorSrc.includes('typewriterMode'),
     'NoteEditorPane and NotesStudioView missing Ctrl+G, unified status bar, optional active line highlight, column guide, typewriter mode, or Mermaid templates',
   );
 
@@ -1584,21 +1707,21 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const formulaModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/MathFormulaBuilderModal.tsx'), 'utf8');
   assert.ok(
     rendererSrc.includes('MathPlotBlockView') &&
-      rendererSrc.includes('VariationTableBlockView') &&
-      rendererSrc.includes('CircuitDiagramBlockView') &&
-      sciSrc.includes('evalSafeMathExpression') &&
-      sciSrc.includes('markerEnd=') &&
-      mmdSrc.includes('\\ce') &&
-      mmdSrc.includes('image/svg+xml') &&
-      formulaModalSrc.includes('data-formula-science-tab="1"') &&
-      formulaModalSrc.includes('data-auto-variation-panel="1"') &&
-      formulaModalSrc.includes('data-variation-symbol-bar="1"') &&
-      formulaModalSrc.includes('data-fx-math-keyboard="1"') &&
-      formulaModalSrc.includes('data-function-preview-card="1"') &&
-      formulaModalSrc.includes('data-calculus-solver-panel="1"') &&
-      formulaModalSrc.includes('data-calculus-steps-preview="1"') &&
-      formulaModalSrc.includes('data-calculus-full-keyboard="1"') &&
-      formulaModalSrc.includes('SafeMathPreviewBoundary'),
+    rendererSrc.includes('VariationTableBlockView') &&
+    rendererSrc.includes('CircuitDiagramBlockView') &&
+    sciSrc.includes('evalSafeMathExpression') &&
+    sciSrc.includes('markerEnd=') &&
+    mmdSrc.includes('\\ce') &&
+    mmdSrc.includes('image/svg+xml') &&
+    formulaModalSrc.includes('data-formula-science-tab="1"') &&
+    formulaModalSrc.includes('data-auto-variation-panel="1"') &&
+    formulaModalSrc.includes('data-variation-symbol-bar="1"') &&
+    formulaModalSrc.includes('data-fx-math-keyboard="1"') &&
+    formulaModalSrc.includes('data-function-preview-card="1"') &&
+    formulaModalSrc.includes('data-calculus-solver-panel="1"') &&
+    formulaModalSrc.includes('data-calculus-steps-preview="1"') &&
+    formulaModalSrc.includes('data-calculus-full-keyboard="1"') &&
+    formulaModalSrc.includes('SafeMathPreviewBoundary'),
     'Science renderers, textbook SVG variation table, mhchem \\ce, Mermaid SVG/PNG export, and formula science tab must be wired',
   );
 
@@ -1658,11 +1781,11 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const drvCubic = computeDerivativeWithSteps('x^3 - 3*x', 3, '1');
   assert.ok(
     drvCubic &&
-      drvCubic.secondDerivativeText === '6*x' &&
-      drvCubic.nthDerivativeText === '6' &&
-      drvCubic.criticalPointsLatex?.includes('1') &&
-      drvCubic.inflectionPointsLatex === '0' &&
-      drvCubic.tangentLineLatex?.includes('y ='),
+    drvCubic.secondDerivativeText === '6*x' &&
+    drvCubic.nthDerivativeText === '6' &&
+    drvCubic.criticalPointsLatex?.includes('1') &&
+    drvCubic.inflectionPointsLatex === '0' &&
+    drvCubic.tangentLineLatex?.includes('y ='),
   );
 
   const drvQuot = computeDerivativeWithSteps('(x^2+1)/(x-1)', 2, '0');
@@ -1671,10 +1794,10 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const fullStudy = computeFullStudyWithSteps('x^3 - 3*x');
   assert.ok(
     fullStudy &&
-      fullStudy.domainLabel === 'ℝ' &&
-      fullStudy.secondDerivativeLatex.includes('6') &&
-      fullStudy.variationCode?.includes('↗') &&
-      fullStudy.markdownSnippet.includes('Étude complète'),
+    fullStudy.domainLabel === 'ℝ' &&
+    fullStudy.secondDerivativeLatex.includes('6') &&
+    fullStudy.variationCode?.includes('↗') &&
+    fullStudy.markdownSnippet.includes('Étude complète'),
   );
 
   // Incomplete syntax safety (e.g. typing '^', 'x^', 'x^(' live must never throw)
@@ -1717,11 +1840,11 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const webStoreSrc2 = fs.readFileSync(path.join(ROOT_DIR, 'src/api/webStore.ts'), 'utf8');
   assert.ok(
     sciSrc.includes('preRenderScienceSvgs') &&
-      sciSrc.includes('parsePlotSpec') &&
-      interactiveExportSrc2.includes('__sci_') &&
-      viewSrcStatus.includes('preRenderScienceSvgs') &&
-      viewSrcStatus.includes('NotesPaneSafeBoundary') &&
-      viewSrcStatus.includes('React.lazy'),
+    sciSrc.includes('parsePlotSpec') &&
+    interactiveExportSrc2.includes('__sci_') &&
+    viewSrcStatus.includes('preRenderScienceSvgs') &&
+    viewSrcStatus.includes('NotesPaneSafeBoundary') &&
+    viewSrcStatus.includes('React.lazy'),
   );
   const nativeDocSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NativeDocViewer.tsx'), 'utf8');
   const cmdPalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesCommandPalette.tsx'), 'utf8');
@@ -1732,16 +1855,16 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const appRootSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
   assert.ok(
     nativeDocSrc.includes('data-cite-doc-page-btn="1"') &&
-      cmdPalSrc.includes('searchExternalDocs') &&
-      docsRsSrc.includes('search_external_documents') &&
-      libSrc2.includes('notes_search_external_docs') &&
-      apiSrc2.includes('notes_search_external_docs') &&
-      webStoreSrc2.includes('notes_search_external_docs') &&
-      expImpSrc.includes('write_rich_docx_from_markdown') &&
-      modRsSrc.includes('tpl-math-physics') &&
-      modRsSrc.includes('tpl-sql-oracle') &&
-      viteCfgSrc.includes('codeSplitting') &&
-      appRootSrc.includes('GlobalAppErrorBoundary'),
+    cmdPalSrc.includes('searchExternalDocs') &&
+    docsRsSrc.includes('search_external_documents') &&
+    libSrc2.includes('notes_search_external_docs') &&
+    apiSrc2.includes('notes_search_external_docs') &&
+    webStoreSrc2.includes('notes_search_external_docs') &&
+    expImpSrc.includes('write_rich_docx_from_markdown') &&
+    modRsSrc.includes('tpl-math-physics') &&
+    modRsSrc.includes('tpl-sql-oracle') &&
+    viteCfgSrc.includes('codeSplitting') &&
+    appRootSrc.includes('GlobalAppErrorBoundary'),
   );
 
   const ttsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteAudioReaderModal.tsx'), 'utf8');
@@ -1749,8 +1872,8 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const histSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/VersionHistoryModal.tsx'), 'utf8');
   assert.ok(
     ttsSrc.includes('speechSynthesis') &&
-      tasksSrc.includes('extractWeeklyAgenda') &&
-      histSrc.includes('computeLcsDiff'),
+    tasksSrc.includes('extractWeeklyAgenda') &&
+    histSrc.includes('computeLcsDiff'),
     'TTS Audio Reader, Weekly Agenda Tasks, and LCS Diff Version History must be wired',
   );
 
@@ -1760,9 +1883,9 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const absStudy = computeFullStudyWithSteps('|x^2 - 4|', 'x', { xmin: -4, xmax: 4 });
   assert.ok(
     absStudy &&
-      absStudy.differentiabilitySummary.includes('anguleux') &&
-      absStudy.valueTable.length >= 9 &&
-      absStudy.detailedDerivativeSteps.length >= 1,
+    absStudy.differentiabilitySummary.includes('anguleux') &&
+    absStudy.valueTable.length >= 9 &&
+    absStudy.detailedDerivativeSteps.length >= 1,
     'Full study must compute differentiability details and value table',
   );
 
@@ -1798,8 +1921,8 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const presenterSlides = splitNoteIntoSlides('## Intro\nContenu visible\n<!-- note: Parler du théorème ici -->', 'Titre');
   assert.ok(
     presenterSlides.length === 1 &&
-      presenterSlides[0].speakerNotes?.includes('théorème') &&
-      !presenterSlides[0].markdown.includes('Parler du théorème'),
+    presenterSlides[0].speakerNotes?.includes('théorème') &&
+    !presenterSlides[0].markdown.includes('Parler du théorème'),
   );
 
   // Check Science 3D/Chart, PDF Annotator, Excel/CSV DB Import, and Canvas SVG/PNG/Outline
@@ -1809,15 +1932,15 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const slideModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteSlideshowModal.tsx'), 'utf8');
   assert.ok(
     sciSrc.includes('Plot3DBlockView') &&
-      sciSrc.includes('DataChartBlockView') &&
-      sciSrc.includes('__sci_plot3d__') &&
-      sciSrc.includes('__sci_chart__') &&
-      dbModalSrc.includes('parseSpreadsheetBytes') &&
-      dbModalSrc.includes('buildDatabaseFromSheet') &&
-      canvasModalSrc.includes('buildCanvasSvgExport') &&
-      canvasModalSrc.includes('buildCanvasMarkdownOutline') &&
-      pdfAnnSrc.includes('pdfjs-dist') &&
-      slideModalSrc.includes('speakerNotes'),
+    sciSrc.includes('DataChartBlockView') &&
+    sciSrc.includes('__sci_plot3d__') &&
+    sciSrc.includes('__sci_chart__') &&
+    dbModalSrc.includes('parseSpreadsheetBytes') &&
+    dbModalSrc.includes('buildDatabaseFromSheet') &&
+    canvasModalSrc.includes('buildCanvasSvgExport') &&
+    canvasModalSrc.includes('buildCanvasMarkdownOutline') &&
+    pdfAnnSrc.includes('pdfjs-dist') &&
+    slideModalSrc.includes('speakerNotes'),
   );
 
   // Custom-step value table, continuity & differentiability at x0, complex numbers, sequences, ODEs & lessons
@@ -1829,9 +1952,9 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const contAbs = analyzeContinuityAndDiffAtPoint('|x^2 - 4|', '2', 'x');
   assert.ok(
     contAbs &&
-      contAbs.isContinuous &&
-      !contAbs.isDifferentiable &&
-      contAbs.geometricInterpretation.includes('anguleux'),
+    contAbs.isContinuous &&
+    !contAbs.isDifferentiable &&
+    contAbs.geometricInterpretation.includes('anguleux'),
   );
   const contSq = analyzeContinuityAndDiffAtPoint('x^2', '1', 'x');
   assert.ok(contSq && contSq.isContinuous && contSq.isDifferentiable && contSq.tangentLatex);
@@ -1881,12 +2004,12 @@ test('Pro editor helpers (Ctrl+G, folding, auto-pairs, multi-cursor Ctrl+D), sci
   const mathHtmlRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/math_mermaid_html.rs'), 'utf8');
   assert.ok(
     mathRendererSrc.includes("'\\\\dfrac'") &&
-      mathRendererSrc.includes("'\\\\displaystyle'") &&
-      mathRendererSrc.includes("'\\\\operatorname'") &&
-      mathHtmlRsSrc.includes('"\\\\dfrac"') &&
-      mathHtmlRsSrc.includes('"\\\\displaystyle"') &&
-      viewSrcStatus.includes('MathLessonsModal') &&
-      fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesRightToolsDrawer.tsx'), 'utf8').includes('onOpenLessons'),
+    mathRendererSrc.includes("'\\\\displaystyle'") &&
+    mathRendererSrc.includes("'\\\\operatorname'") &&
+    mathHtmlRsSrc.includes('"\\\\dfrac"') &&
+    mathHtmlRsSrc.includes('"\\\\displaystyle"') &&
+    viewSrcStatus.includes('MathLessonsModal') &&
+    fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesRightToolsDrawer.tsx'), 'utf8').includes('onOpenLessons'),
   );
 });
 
@@ -2129,10 +2252,10 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   assert.ok(sidebarSrc.includes('data-sidebar-lessons-btn') && sidebarSrc.includes('data-sidebar-algo-btn') && rightDrawerSrc.includes('PomodoroStudyWidget'));
   assert.ok(
     editorPaneSrc.includes('notebook:open-algo-studio') &&
-      wysiwygSrc.includes('notebook:open-algo-studio') &&
-      notesViewSrc.includes('AlgoStudioView') &&
-      algoViewSrc.includes('algoThemeAdapt.css') &&
-      algoViewSrc.includes('notebook:insert-algo-markdown'),
+    wysiwygSrc.includes('notebook:open-algo-studio') &&
+    notesViewSrc.includes('AlgoStudioView') &&
+    algoViewSrc.includes('algoThemeAdapt.css') &&
+    algoViewSrc.includes('notebook:insert-algo-markdown'),
   );
 
   // 8. Blocs ```algo interactifs (pas d'image PNG statique) dans les notes
@@ -2154,12 +2277,12 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     rendererSrc.includes("langLc === 'algo'") &&
-      rendererSrc.includes('<AlgoBlockView') &&
-      blockViewSrc.includes('renderStepperControls') &&
-      blockViewSrc.includes("payload.kind === 'system_design'") &&
-      snapshotStoreSrc.includes("kind: 'system_design'") &&
-      sdTabSrc.includes("setLiveAlgoSnapshot('system_design'") &&
-      !algoViewSrc.includes("canvas.toDataURL('image/png')"),
+    rendererSrc.includes('<AlgoBlockView') &&
+    blockViewSrc.includes('renderStepperControls') &&
+    blockViewSrc.includes("payload.kind === 'system_design'") &&
+    snapshotStoreSrc.includes("kind: 'system_design'") &&
+    sdTabSrc.includes("setLiveAlgoSnapshot('system_design'") &&
+    !algoViewSrc.includes("canvas.toDataURL('image/png')"),
   );
 
   const sampleAlgoMd = [
@@ -2185,13 +2308,15 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   assert.ok(
     popoversSrc.includes('createPortal') && popoversSrc.includes('data-toolbar-popover'),
   );
-  assert.ok(
-    editorPaneSrc.includes('createPortal') && editorPaneSrc.includes('data-mermaid-templates-popover'),
+  const mermaidBuilderModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/MermaidBuilderModal.tsx'),
+    'utf8',
   );
   assert.ok(
-    wysiwygSrc.includes('createPortal') &&
-      wysiwygSrc.includes('data-mermaid-templates-popover') &&
-      wysiwygSrc.includes('MERMAID_TEMPLATES'),
+    editorPaneSrc.includes('MermaidBuilderModal') &&
+    wysiwygSrc.includes('MermaidBuilderModal') &&
+    mermaidBuilderModalSrc.includes('data-mermaid-builder-modal="1"') &&
+    mermaidBuilderModalSrc.includes('MERMAID_TEMPLATES'),
   );
 
   // 10. Studio Vidéo FFmpeg 1-clic, combinaison thème logiciel & déplacement réel des tris dans les notes
@@ -2202,8 +2327,8 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   const libRsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/lib.rs'), 'utf8');
   assert.ok(
     rustFfmpegSrc.includes('algo_video_ffmpeg_install') &&
-      rustFfmpegSrc.includes('algo_video_ffmpeg_start') &&
-      libRsSrc.includes('commands::algo_video_studio::algo_video_ffmpeg_install'),
+    rustFfmpegSrc.includes('algo_video_ffmpeg_start') &&
+    libRsSrc.includes('commands::algo_video_studio::algo_video_ffmpeg_install'),
   );
 
   const uniModalSrc = fs.readFileSync(
@@ -2216,9 +2341,9 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     uniModalSrc.includes('data-install-ffmpeg-btn') &&
-      uniModalSrc.includes('data-combine-theme-btn') &&
-      sortModalSrc.includes('data-install-ffmpeg-btn') &&
-      sortModalSrc.includes('data-combine-theme-btn'),
+    uniModalSrc.includes('data-combine-theme-btn') &&
+    sortModalSrc.includes('data-install-ffmpeg-btn') &&
+    sortModalSrc.includes('data-combine-theme-btn'),
   );
 
   // Vérification combinaison thème vidéo + thème Note-Book actif (clair/sombre)
@@ -2246,10 +2371,10 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     snapshotStoreSrc.includes("motionMode?: 'physical' | 'instant'") &&
-      sortTabSrc.includes('motionMode: barMotionMode') &&
-      blockViewSrc.includes('buildTrackedSortFrames') &&
-      blockViewSrc.includes('data-sort-stage="physical"') &&
-      blockViewSrc.includes('data-sort-motion-btn="physical"'),
+    sortTabSrc.includes('motionMode: barMotionMode') &&
+    blockViewSrc.includes('buildTrackedSortFrames') &&
+    blockViewSrc.includes('data-sort-stage="physical"') &&
+    blockViewSrc.includes('data-sort-motion-btn="physical"'),
   );
 
   // 11. Modales Export Vidéo thématisées Note-Book + Édition directe & glisser-déposer par nœud/composant dans AlgoBlockView
@@ -2263,8 +2388,8 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     uniModalSrc.includes('data-algo-studio-root="1"') &&
-      sortModalSrc.includes('data-algo-studio-root="1"') &&
-      battleModalSrc.includes('data-algo-studio-root="1"'),
+    sortModalSrc.includes('data-algo-studio-root="1"') &&
+    battleModalSrc.includes('data-algo-studio-root="1"'),
   );
 
   const sampleWithAlgo = ['# Cours Graphes', '', '```algo', '{"kind":"graph","algo":"dijkstra"}', '```', '', 'Fin'].join('\n');
@@ -2275,17 +2400,17 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     replacedAlgo.includes('# Cours Graphes') &&
-      replacedAlgo.includes('{"kind":"graph","algo":"dijkstra","edited":true}') &&
-      replacedAlgo.endsWith('Fin'),
+    replacedAlgo.includes('{"kind":"graph","algo":"dijkstra","edited":true}') &&
+    replacedAlgo.endsWith('Fin'),
   );
   assert.ok(
     blockViewSrc.includes('data-graph-add-node') &&
-      blockViewSrc.includes('data-graph-add-edge') &&
-      blockViewSrc.includes('data-sd-editor-bar') &&
-      blockViewSrc.includes('nodeDragRef') &&
-      blockViewSrc.includes('sdNodeDragRef') &&
-      rendererSrc.includes('onUpdateCodeBlock') &&
-      notesViewSrc.includes('updateFencedCodeBlockAtLine'),
+    blockViewSrc.includes('data-graph-add-edge') &&
+    blockViewSrc.includes('data-sd-editor-bar') &&
+    blockViewSrc.includes('nodeDragRef') &&
+    blockViewSrc.includes('sdNodeDragRef') &&
+    rendererSrc.includes('onUpdateCodeBlock') &&
+    notesViewSrc.includes('updateFencedCodeBlockAtLine'),
   );
 
   // 12. Bouton Plein écran dans la barre supérieure + permissions Tauri
@@ -2294,11 +2419,11 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   ) as { permissions: string[] };
   assert.ok(
     capDefault.permissions.includes('core:window:allow-set-fullscreen') &&
-      capDefault.permissions.includes('core:window:allow-is-fullscreen') &&
-      notesViewSrc.includes('data-fullscreen-toggle') &&
-      notesViewSrc.includes('data-sidebar-toggle') &&
-      notesViewSrc.includes('prevPanelsBeforeFsRef') &&
-      notesViewSrc.includes('setAppWindowFullscreen'),
+    capDefault.permissions.includes('core:window:allow-is-fullscreen') &&
+    notesViewSrc.includes('data-fullscreen-toggle') &&
+    notesViewSrc.includes('data-sidebar-toggle') &&
+    notesViewSrc.includes('prevPanelsBeforeFsRef') &&
+    notesViewSrc.includes('setAppWindowFullscreen'),
   );
 
   // 13. Aucune mention visible de concurrents / autres marques dans l'interface utilisateur
@@ -2316,11 +2441,11 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     !editorPaneSrc.includes('Bear Hide') &&
-      !settingsSrc.includes('Masquage intelligent Bear') &&
-      !notesViewSrc.includes('Mode Blocs Notion') &&
-      !rendererSrc.includes('Vue liée Notion') &&
-      !flashModalSrc.includes('Import Anki') &&
-      !vaultModalSrc.includes('façon Obsidian'),
+    !settingsSrc.includes('Masquage intelligent Bear') &&
+    !notesViewSrc.includes('Mode Blocs Notion') &&
+    !rendererSrc.includes('Vue liée Notion') &&
+    !flashModalSrc.includes('Import Anki') &&
+    !vaultModalSrc.includes('façon Obsidian'),
   );
 
   // 14. Formulaire flottant translucide pour raccourcis à champs ({{Nom}}, {{iso_date}}, Opacité, Aperçu formaté)
@@ -2346,10 +2471,10 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     snippetModalSrc.includes('data-snippet-form-hud') &&
-      !snippetModalSrc.includes('data-snippet-opacity-slider') &&
-      snippetModalSrc.includes('data-snippet-live-preview') &&
-      snippetModalSrc.includes('Aperçu formaté') &&
-      rustSnippetsSrc.includes('extract_form_fields_from_template'),
+    !snippetModalSrc.includes('data-snippet-opacity-slider') &&
+    snippetModalSrc.includes('data-snippet-live-preview') &&
+    snippetModalSrc.includes('Aperçu formaté') &&
+    rustSnippetsSrc.includes('extract_form_fields_from_template'),
   );
 
   // 15. Auto-complétion inline des mots déjà écrits et raccourcis (prefix + fuzzy + popup au curseur)
@@ -2403,12 +2528,12 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     acPopupSrc.includes('data-notes-autocomplete-popup') &&
-      editorPaneSrc.includes('triggerManualWordAutocomplete') &&
-      editorPaneSrc.includes('applyWordSuggestion') &&
-      wysiwygAcSrc.includes('detectWysiwygWord') &&
-      wysiwygAcSrc.includes('applyWysiwygWordSuggestion') &&
-      settingsSrc.includes('word_autocomplete') &&
-      notesModRsSrc.includes('word_autocomplete'),
+    editorPaneSrc.includes('triggerManualWordAutocomplete') &&
+    editorPaneSrc.includes('applyWordSuggestion') &&
+    wysiwygAcSrc.includes('detectWysiwygWord') &&
+    wysiwygAcSrc.includes('applyWysiwygWordSuggestion') &&
+    settingsSrc.includes('word_autocomplete') &&
+    notesModRsSrc.includes('word_autocomplete'),
   );
 
   // 16. Menu contextuel clic droit : orthographe native, casse MAJ/min/Titre et sélection CSS sans bleu
@@ -2438,11 +2563,11 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     ctxMenuSrc.includes('data-spell-suggestion') &&
-      ctxMenuSrc.includes('data-case-transform') &&
-      ctxMenuSrc.includes('handleIgnoreOrAddSpellWord') &&
-      indexCssSrc.includes('::selection') &&
-      spellRsSrc.includes('spellcheck_word_suggestions') &&
-      spellRsSrc.includes('ISpellCheckerFactory'),
+    ctxMenuSrc.includes('data-case-transform') &&
+    ctxMenuSrc.includes('handleIgnoreOrAddSpellWord') &&
+    indexCssSrc.includes('::selection') &&
+    spellRsSrc.includes('spellcheck_word_suggestions') &&
+    spellRsSrc.includes('ISpellCheckerFactory'),
   );
 
   // 17. Améliorations globales Note-Book : WikiLink Rename, Livret Dossier, Scroll Sync, Parité Repli, Drag & Drop, Config persistée & CAS
@@ -2478,9 +2603,9 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   const bookletMd = buildFolderBookletMarkdown('Mathématiques', notesSrcSample, true);
   assert.ok(
     bookletMd.includes('# Mathématiques') &&
-      bookletMd.includes('## Table des matières') &&
-      bookletMd.includes('## 1. Cours Algèbre') &&
-      bookletMd.includes('## 2. Analyse Réelle'),
+    bookletMd.includes('## Table des matières') &&
+    bookletMd.includes('## 1. Cours Algèbre') &&
+    bookletMd.includes('## 2. Analyse Réelle'),
   );
 
   // Dedicated calculusStepsEngine unit checks
@@ -2511,16 +2636,16 @@ test('Primitive.pdf lesson, area between two curves, probability/arithmetic CAS,
   );
   assert.ok(
     notesViewSrc.includes('data-split-scroll-sync') &&
-      notesViewSrc.includes('data-wikilink-rename-banner') &&
-      notesViewSrc.includes('handleDropFilesToActiveNote') &&
-      notesViewSrc.includes('handleExportFolderBooklet') &&
-      editorPaneSrc.includes('handleSharedKeyDown') &&
-      editorPaneSrc.includes('useDeferredValue') &&
-      editorPaneSrc.includes('data-editor-drop-overlay') &&
-      rendererLazySrc.includes('React.lazy') &&
-      itemCtxSrc.includes('data-export-folder-booklet') &&
-      vaultRsSrc.includes('is_external_disk_conflict') &&
-      settingsSrc.includes('split_scroll_sync'),
+    notesViewSrc.includes('data-wikilink-rename-banner') &&
+    notesViewSrc.includes('handleDropFilesToActiveNote') &&
+    notesViewSrc.includes('handleExportFolderBooklet') &&
+    editorPaneSrc.includes('handleSharedKeyDown') &&
+    editorPaneSrc.includes('useDeferredValue') &&
+    editorPaneSrc.includes('data-editor-drop-overlay') &&
+    rendererLazySrc.includes('React.lazy') &&
+    itemCtxSrc.includes('data-export-folder-booklet') &&
+    vaultRsSrc.includes('is_external_disk_conflict') &&
+    settingsSrc.includes('split_scroll_sync'),
   );
 });
 
@@ -2642,14 +2767,14 @@ test('Suite Médecine : Image Occlusion SM-2, Discordances, Dossiers Progressifs
   const pdfCanvasSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/PdfAnnotatorCanvas.tsx'), 'utf8');
   assert.ok(
     modRsSrc.includes('tpl-med-item') &&
-      modRsSrc.includes('tpl-med-pharma') &&
-      modRsSrc.includes('tpl-med-soap') &&
-      modRsSrc.includes('tpl-med-dp') &&
-      viewSrc.includes('MedicalStudioModal') &&
-      viewSrc.includes('ImageOcclusionModal') &&
-      rendererSrc.includes('OcclusionBlockView') &&
-      rendererSrc.includes('DossierProgressifBlockView') &&
-      pdfCanvasSrc.includes('onSendCaptureToOcclusion'),
+    modRsSrc.includes('tpl-med-pharma') &&
+    modRsSrc.includes('tpl-med-soap') &&
+    modRsSrc.includes('tpl-med-dp') &&
+    viewSrc.includes('MedicalStudioModal') &&
+    viewSrc.includes('ImageOcclusionModal') &&
+    rendererSrc.includes('OcclusionBlockView') &&
+    rendererSrc.includes('DossierProgressifBlockView') &&
+    pdfCanvasSrc.includes('onSendCaptureToOcclusion'),
   );
 
   // 18. Fichiers réels du PC dans les dossiers créés (Sidebar + Context Menu + Drag & Drop)
@@ -2667,13 +2792,13 @@ test('Suite Médecine : Image Occlusion SM-2, Discordances, Dossiers Progressifs
   );
   assert.ok(
     sidebarSrc.includes('data-folder-drop-id') &&
-      sidebarSrc.includes('data-folder-upload-btn') &&
-      sidebarSrc.includes('renderFolderPcFileRow') &&
-      itemCtxMenuSrc.includes('data-add-pc-files-folder') &&
-      itemCtxMenuSrc.includes("target.kind === 'pc_file'") &&
-      viewSrc.includes('handleAddPcFilesToFolder') &&
-      viewSrc.includes('onDragDropEvent') &&
-      apiSrc.includes('notes_add_pc_files_to_folder'),
+    sidebarSrc.includes('data-folder-upload-btn') &&
+    sidebarSrc.includes('renderFolderPcFileRow') &&
+    itemCtxMenuSrc.includes('data-add-pc-files-folder') &&
+    itemCtxMenuSrc.includes("target.kind === 'pc_file'") &&
+    viewSrc.includes('handleAddPcFilesToFolder') &&
+    viewSrc.includes('onDragDropEvent') &&
+    apiSrc.includes('notes_add_pc_files_to_folder'),
   );
 
   // 19. Compléments Médecine v1.2.3 : Générateur DP + ECG, Occlusion ré-éditable & groupes, Heatmap SM-2, Audio horodaté, Annexe PDF/DOCX & Atelier Chimie
@@ -2734,11 +2859,572 @@ test('Suite Médecine : Image Occlusion SM-2, Discordances, Dossiers Progressifs
   );
   assert.ok(
     occViewSrc.includes('data-edit-occlusion-btn') &&
-      flashSrc.includes('data-weak-cards-btn') &&
-      flashSrc.includes('heatmapMap') &&
-      voiceSrc.includes('data-add-audio-marker') &&
-      rendererSrc.includes('data-audio-timestamp-btn') &&
-      viewSrc.includes('data-audio-timestamp-player'),
+    flashSrc.includes('data-weak-cards-btn') &&
+    flashSrc.includes('heatmapMap') &&
+    voiceSrc.includes('data-add-audio-marker') &&
+    rendererSrc.includes('data-audio-timestamp-btn') &&
+    viewSrc.includes('data-audio-timestamp-player'),
+  );
+
+  // 20. Médecine Examen Blanc /20, Pédiatrie/Perfusion, Comparateur Radio/ECG, CompArch & Virtualisation
+  const circuitRes = evaluateInteractiveCircuit(
+    [
+      { kind: 'IN', val: 'A=1' },
+      { kind: 'IN', val: 'B=0' },
+      { kind: 'XOR', val: '' },
+      { kind: 'LED', val: '' },
+    ],
+    {},
+  );
+  assert.equal(circuitRes.nodeStates[2], 1);
+  const toggledCircuit = evaluateInteractiveCircuit(
+    [
+      { kind: 'IN', val: 'A=1' },
+      { kind: 'IN', val: 'B=0' },
+      { kind: 'XOR', val: '' },
+      { kind: 'LED', val: '' },
+    ],
+    { '1:B=0': 1 },
+  );
+  assert.equal(toggledCircuit.nodeStates[2], 0);
+
+  const rcEval = evaluateInteractiveCircuit(
+    [
+      { kind: 'V', val: '12V' },
+      { kind: 'R', val: '1kΩ' },
+      { kind: 'C', val: '10µF' },
+      { kind: 'GND', val: '' },
+    ],
+    {},
+  );
+  assert.ok(rcEval.analogSummary.some((s) => s.includes('τ =')) && rcEval.analogSummary.some((s) => s.includes('f_c =')));
+
+  const binRes = analyzeBinaryNumber('-42', 8);
+  assert.equal(binRes.twosComplementBin, '11010110');
+  assert.ok(binRes.ieee754 && binRes.ieee754.signBit === '1');
+
+  const kmapRes = buildTruthTableAndKarnaugh(3, undefined, '(A AND B) OR (NOT A AND C)');
+  assert.ok(kmapRes.rows.length === 8 && kmapRes.simplifiedSop.length > 0 && kmapRes.mintermIds.length === 4);
+
+  const pipeFwd = simulateCpuPipeline(['LW R1, 0(R2)', 'ADD R3, R1, R4', 'SUB R5, R3, R6'], true);
+  const pipeNoFwd = simulateCpuPipeline(['LW R1, 0(R2)', 'ADD R3, R1, R4', 'SUB R5, R3, R6'], false);
+  assert.ok(pipeFwd.totalCycles < pipeNoFwd.totalCycles && pipeFwd.hazardsCount >= 1);
+
+  const cacheGeo = computeCacheGeometry({
+    addressBits: 32,
+    cacheBytes: 4096,
+    blockBytes: 64,
+    ways: 4,
+    hitTimeNs: 1,
+    missRatePct: 5,
+    missPenaltyNs: 40,
+  });
+  assert.equal(cacheGeo.tagBits + cacheGeo.indexBits + cacheGeo.offsetBits, 32);
+  assert.equal(cacheGeo.amatNs, 3);
+
+  const ped = calcPediatricDose({ weightKg: 14, mgPerKgPerDay: 80, dosesPerDay: 3, concMgPerMl: 50 });
+  assert.equal(ped.dailyMg, 1120);
+  const perf = calcPerfusionRate({
+    volumeMl: 50,
+    durationHours: 10,
+    dropFactorGttPerMl: 20,
+    syringeTotalMg: 50,
+    targetDoseMcgKgMin: 0.2,
+    weightKg: 70,
+  });
+  assert.equal(perf.mlPerHour, 5);
+  assert.ok(perf.pseMlPerHour && Math.abs(perf.pseMlPerHour - 0.84) < 0.02);
+
+  const ict = calcCardiothoracicIndex({ mlRightPx: 40, mlLeftPx: 90, thoracicWidthPx: 250 });
+  assert.equal(ict.ict, 0.52);
+  assert.equal(ict.cardiomegaly, true);
+
+  const cmpMd = serializeImageCompareBlock({
+    title: 'Radio Thorax',
+    leftLabel: 'Normal',
+    rightLabel: 'OAP',
+    leftImage: 'attachment:norm',
+    rightImage: 'attachment:oap',
+    caption: 'Surcharge vasculaire hilaire',
+  });
+  const cmpParsed = parseImageCompareBlock(cmpMd.replace(/^```compare\n/, '').replace(/\n```$/, ''));
+  assert.ok(cmpParsed && cmpParsed.leftImage === 'attachment:norm' && cmpParsed.rightLabel === 'OAP');
+
+  const wikiSug = buildWordAutocompleteSuggestions({
+    query: 'insuf',
+    noteWords: new Map(),
+    noteLinks: [{ id: 'n1', title: 'Insuffisance rénale aiguë', aliases: ['IRA'] }],
+  });
+  assert.ok(wikiSug.some((item) => item.kind === 'wikilink' && item.insertText === '[[Insuffisance rénale aiguë]]'));
+
+  const smallWin = computeVirtualWindow({ totalCount: 30, itemHeight: 94, scrollTop: 0, viewportHeight: 560 });
+  assert.equal(smallWin.isVirtualized, false);
+  const bigWin = computeVirtualWindow({ totalCount: 1200, itemHeight: 94, scrollTop: 4700, viewportHeight: 560 });
+  assert.ok(bigWin.isVirtualized && bigWin.startIdx > 40 && bigWin.endIdx - bigWin.startIdx < 25 && bigWin.topSpacerPx > 0);
+
+  const formulaModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/MathFormulaBuilderModal.tsx'),
+    'utf8',
+  );
+  const medicalModalSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/MedicalStudioModal.tsx'),
+    'utf8',
+  );
+  const listColSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesListColumn.tsx'),
+    'utf8',
+  );
+  const sidebarSrcVirt = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSidebar.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    formulaModalSrc.includes('Pipeline CPU (IF..WB)') &&
+    formulaModalSrc.includes('Mémoire Cache & AMAT') &&
+    medicalModalSrc.includes('calcCardiothoracicIndex') &&
+    medicalModalSrc.includes('calcPediatricDose') &&
+    medicalModalSrc.includes('calcPerfusionRate') &&
+    flashSrc.includes('availableExamFolders') &&
+    flashSrc.includes('audioLoopActive') &&
+    rendererSrc.includes('ImageCompareBlockView') &&
+    listColSrc.includes('computeVirtualWindow') &&
+    sidebarSrcVirt.includes('computeVirtualWindow'),
+  );
+});
+
+test('Paged Mode, 14 Page Types Panoply, Ink Notebook Engines & Multi-Page PDF Builder work cleanly', () => {
+  assert.ok(PAPER_TEMPLATES_CATALOG.length >= 14);
+  assert.equal(PAGE_FORMATS_CATALOG.length, 5);
+  assert.equal(PAPER_TINTS_CATALOG.length, 5);
+
+  const darkTheme = resolveNotesTheme('bear_dark');
+  const seyesCss = getPaperSurfaceCss('seyes', 'cream', darkTheme);
+  assert.equal(seyesCss.backgroundColor, '#fbf6e8');
+  assert.ok(seyesCss.backgroundImage.includes('linear-gradient'));
+  assert.equal(seyesCss.isLightPaper, true);
+
+  const cornellCss = getPaperSurfaceCss('cornell', 'white', darkTheme);
+  assert.equal(cornellCss.backgroundColor, '#ffffff');
+  assert.ok(cornellCss.backgroundImage.includes('176px'));
+
+  const withDir = upsertNotePageDirective('# Cours Cardio\nContenu', {
+    mode: 'paged',
+    format: 'a4_portrait',
+    template: 'seyes',
+    tint: 'cream',
+  });
+  const parsedDir = parseNotePageDirective(withDir);
+  assert.equal(parsedDir.mode, 'paged');
+  assert.equal(parsedDir.format, 'a4_portrait');
+  assert.equal(parsedDir.template, 'seyes');
+  assert.equal(parsedDir.tint, 'cream');
+
+  const paged = splitMarkdownIntoPages(
+    `${withDir}\n<!-- pagebreak -->\n## Deuxième feuille\nSuite du cours.`,
+    'a4_portrait',
+  );
+  assert.equal(paged.length, 2);
+  assert.ok(paged[0].includes('Cours Cardio') && paged[1].includes('Deuxième feuille'));
+
+  // Atomic fence preservation: ```plot, ```variation, ```mermaid, and $$ math blocks must never split across pages
+  const fenceBugReproMd = [
+    ...Array.from({ length: 24 }, (_, i) => `Ligne intro ${i + 1}`),
+    '```mermaid',
+    'flowchart TD',
+    '  A --> B',
+    '  B --> C',
+    '  C --> D',
+    '  D --> E',
+    '```',
+    '',
+    '```plot',
+    'xmin=-6',
+    'xmax=7',
+    'ymax=7',
+    'cos(x)',
+    '0.2*x^2 - 1',
+    '```',
+    '',
+    '```variation',
+    'x: -∞, 0, +∞',
+    "f'(x): -, 0, +",
+    'f(x): +∞, ↘, 0, ↗, +∞',
+    '```',
+  ].join('\n');
+  const fenceSafePages = splitMarkdownIntoPages(fenceBugReproMd, 'a4_portrait', true, 36, 80);
+  assert.ok(fenceSafePages.length >= 2);
+  for (const pgMd of fenceSafePages) {
+    const parsedPg = parseMarkdownBlocks(pgMd);
+    // No orphaned empty closing fence should create a stray empty code block
+    const emptyTextCode = parsedPg.filter((b) => b.type === 'code' && b.lang === '' && b.code.trim() === '');
+    assert.equal(emptyTextCode.length, 0);
+  }
+  const combinedParsed = fenceSafePages.flatMap((pgMd) => parseMarkdownBlocks(pgMd));
+  assert.ok(combinedParsed.some((b) => b.type === 'mermaid'));
+  assert.ok(combinedParsed.some((b) => b.type === 'code' && b.lang === 'plot' && b.code.includes('cos(x)')));
+  assert.ok(combinedParsed.some((b) => b.type === 'code' && b.lang === 'variation' && b.code.includes('f(x)')));
+
+  // Word-style automatic pagination (default true) splits evenly across fixed-capacity pages; manual mode (false) keeps 1 page
+  const longLines = Array.from({ length: 95 }, (_, i) => `Ligne de cours numéro ${i + 1}\n`).join('\n');
+  const manualPaged = splitMarkdownIntoPages(longLines, 'a5_notebook', false);
+  assert.equal(manualPaged.length, 1);
+  const autoPaged = splitMarkdownIntoPages(longLines, 'a5_notebook');
+  assert.ok(autoPaged.length >= 3);
+  assert.ok(Math.abs(autoPaged[0].split(/\r?\n/).length - autoPaged[1].split(/\r?\n/).length) <= 18);
+
+  // Word-style editor slices match linesPerPage cap and round-trip faithfully
+  const raw95 = Array.from({ length: 95 }, (_, i) => `Ligne éditeur ${i + 1}`).join('\n');
+  const capPerPage = computeLinesPerPage('a5_notebook', 24);
+  const edWordPages = splitEditorLinesIntoWordPages({
+    content: raw95,
+    formatId: 'a5_notebook',
+    exactLineHeightPx: 24,
+    fontSizePx: 15,
+    leftPadPx: 24,
+  });
+  assert.ok(edWordPages.length >= 3);
+  assert.ok(edWordPages[1].endLine - edWordPages[1].startLine + 1 <= capPerPage);
+  assert.equal(edWordPages.map((p) => p.text).join('\n'), raw95);
+
+  // 3 blank lines between Ligne A and Ligne B => 1 from <p> marginBottom + 2 from spacer block
+  const blankParsed = parseMarkdownBlocks('Ligne A\n\n\n\nLigne B');
+  assert.ok(blankParsed.some((b) => b.type === 'spacer' && b.lines === 2));
+
+  // Expanded page types (22+), realistic covers (8), and handwriting fonts (9+ cursive/pen styles)
+  assert.ok(PAPER_TEMPLATES_CATALOG.length >= 22);
+  assert.ok(NOTEBOOK_COVERS_CATALOG.length >= 8);
+  assert.ok(BODY_FONT_OPTIONS.filter((f) => f.isHandwriting).length >= 9);
+  assert.ok(resolveBodyFontValue('hand_ink').includes('Ink Free'));
+
+  const dirWithCover = upsertNotePageDirective('# Cours', {
+    mode: 'paged',
+    font: 'hand_bille',
+    size: 17,
+    cover: 'leather_bordeaux',
+    coverSub: 'Cardiologie S2',
+  });
+  const parsedCov = parseNotePageDirective(dirWithCover);
+  assert.equal(parsedCov.font, 'hand_bille');
+  assert.equal(parsedCov.size, 17);
+  assert.equal(parsedCov.cover, 'leather_bordeaux');
+  assert.equal(parsedCov.coverSub, 'Cardiologie S2');
+  assert.equal(stripNotePageDirective(dirWithCover), '# Cours');
+  assert.equal(resolveEffectiveNotePageDirective('missing-id', dirWithCover).font, 'hand_bille');
+
+  // Ink Engine helpers (lasso, line snap, translate)
+  const strokes = [
+    { id: 's1', tool: 'pen' as const, color: '#2563eb', width: 3, points: [{ x: 20, y: 20 }, { x: 40, y: 40 }] },
+    { id: 's2', tool: 'pen' as const, color: '#2563eb', width: 3, points: [{ x: 300, y: 300 }, { x: 320, y: 320 }] },
+  ];
+  const lassoHits = findStrokeIdsInsideLasso(strokes, [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 0, y: 100 },
+  ]);
+  assert.deepEqual(lassoHits, ['s1']);
+  const snapped = snapStrokeToStraightLine([{ x: 0, y: 0 }, { x: 10, y: 5 }, { x: 50, y: 50 }]);
+  assert.equal(snapped.length, 2);
+  const moved = translateInkStrokes(strokes, new Set(['s1']), 15, -5);
+  assert.equal(moved[0].points[0].x, 35);
+  assert.equal(moved[1].points[0].x, 300);
+
+  assert.ok(INK_ELEMENTS_LIBRARY.length >= 9);
+
+  // Offline multi-page PDF generator
+  const dummyJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const pdfOut = buildMultiPagePdfFromJpegs([
+    { jpegBytes: dummyJpg, widthPt: 595, heightPt: 842, pixelWidth: 794, pixelHeight: 1123 },
+    { jpegBytes: dummyJpg, widthPt: 595, heightPt: 842, pixelWidth: 794, pixelHeight: 1123 },
+  ]);
+  const pdfText = new TextDecoder().decode(pdfOut);
+  assert.ok(pdfText.startsWith('%PDF-1.4') && pdfText.includes('/Count 2') && pdfText.trim().endsWith('%%EOF'));
+
+  // Styled Bic Pen ultra-short syntax ({r:...}, {#hex:...}) + legacy [color:#hex]...[/color] support
+  const selColorRes = applyColorToMarkdownRange('Un mot important ici', 7, 16, '#dc2626');
+  assert.equal(selColorRes.mode, 'wrapped');
+  assert.equal(selColorRes.content, 'Un mot {r:important} ici');
+  const wordColorRes = applyColorToMarkdownRange('Bonjour monde', 3, 3, '#2563eb');
+  assert.equal(wordColorRes.mode, 'word');
+  assert.equal(wordColorRes.content, '{b:Bonjour} monde');
+  const replaceColorRes = applyColorToMarkdownRange(wordColorRes.content, 3, 10, '#16a34a');
+  assert.equal(replaceColorRes.content, '{v:Bonjour} monde');
+  const splitColorRes = applyColorToMarkdownRange(wordColorRes.content, 5, 8, '#16a34a');
+  assert.equal(splitColorRes.content, '{b:Bo}{v:njo}{b:ur} monde');
+  const strippedRes = stripColorInMarkdownRange(replaceColorRes.content, 6, 6);
+  assert.equal(strippedRes.content, 'Bonjour monde');
+
+  const customHexRes = applyColorToMarkdownRange('Cœur', 2, 2, '#e11d48');
+  assert.equal(customHexRes.content, '{#e11d48:Cœur}');
+  const parsedShortInline = parseInlineMarkdown('{r:important} et {#e11d48:libre} et [color:#2563eb]ancien[/color]');
+  assert.ok(parsedShortInline.some((s) => s.kind === 'color' && s.hex === '#dc2626'));
+  assert.ok(parsedShortInline.some((s) => s.kind === 'color' && s.hex === '#e11d48'));
+  assert.ok(parsedShortInline.some((s) => s.kind === 'color' && s.hex === '#2563eb'));
+
+  assert.equal(hasInlineColorSyntax('Bonjour {r:rouge}'), true);
+  const backdropLine = 'Un {r:mot} et [color:#2563eb]bleu[/color]';
+  const backdropSegs = tokenizeColorBackdropSegments(backdropLine);
+  assert.equal(backdropSegs.map((s) => s.text).join(''), backdropLine);
+  assert.ok(backdropSegs.some((s) => s.kind === 'colored' && s.color === '#dc2626' && s.text === 'mot'));
+  assert.ok(backdropSegs.some((s) => s.kind === 'colored' && s.color === '#2563eb' && s.text === 'bleu'));
+
+  // Wiring checks across UI & Rust
+  const viewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/views/NotesStudioView.tsx'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteMarkdownRenderer.tsx'), 'utf8');
+  const wysiwygSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteWysiwygEditor.tsx'), 'utf8');
+  const inkModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/InkNotebookModal.tsx'), 'utf8');
+  const pagePickerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/PageStylePickerModal.tsx'), 'utf8');
+  const editorPaneSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NoteEditorPane.tsx'), 'utf8');
+  const rustModSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri/src/notes_studio/mod.rs'), 'utf8');
+  assert.ok(
+    viewSrc.includes('data-page-mode-toggle="1"') &&
+    viewSrc.includes('data-page-style-btn="1"') &&
+    viewSrc.includes('data-quick-font-select="1"') &&
+    viewSrc.includes('data-ink-notebook-btn="1"') &&
+    rendererSrc.includes('data-notes-paged-container="1"') &&
+    rendererSrc.includes('RuledGridSnapBlock') &&
+    rendererSrc.includes('NotebookCoverCard') &&
+    wysiwygSrc.includes('effectiveLayoutMode') &&
+    editorPaneSrc.includes('data-editor-page-sheet') &&
+    editorPaneSrc.includes('data-editor-page-card') &&
+    editorPaneSrc.includes('data-editor-page-end') &&
+    editorPaneSrc.includes('getPaperSurfaceCss') &&
+    inkModalSrc.includes('data-ink-notebook-modal="1"') &&
+    pagePickerSrc.includes('data-page-style-modal="1"') &&
+    rustModSrc.includes('paper_template'),
+  );
+
+  // Stylo Bic multi-page targeting, zero-tag CodeMirror 6 Decorations, color picker selection preservation & theme sync
+  const cmSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/CodeMirrorSurface.tsx'), 'utf8');
+  const midFenceState = computeFenceStateBeforeLine(
+    ['# H', '```rust', 'let x = 1;', '```', 'let prose = 2; {r:rouge}'],
+    3,
+  );
+  assert.equal(midFenceState.inFence, true);
+  assert.equal(midFenceState.fenceLang, 'rust');
+  const afterFenceState = computeFenceStateBeforeLine(
+    ['# H', '```rust', 'let x = 1;', '```', 'let prose = 2; {r:rouge}'],
+    4,
+  );
+  assert.equal(afterFenceState.inFence, false);
+
+  // Colored selection copy/paste preservation + empty {r:} auto-pruning
+  const copySample = 'Texte {r:important rouge} fin';
+  const subCopy = extractSelectionColorPayload(copySample, 9, 18); // 'important' inside {r:important rouge}
+  assert.equal(subCopy.markdown, '{r:important}');
+  assert.equal(subCopy.plain, 'important');
+  assert.ok(subCopy.html.includes('data-bic-color="#dc2626"'));
+  assert.equal(pruneEmptyColorTags('a\n{r:}\n{b:}\n[color:#dc2626][/color]\nb'), 'a\n\n\n\nb');
+  assert.equal(parseInlineMarkdown('A {r:} B').some((s) => s.kind === 'text' && s.text.includes('{r:}')), false);
+
+  assert.ok(
+    editorPaneSrc.includes('capturePreservedBicSelection') &&
+    editorPaneSrc.includes('CodeMirrorSurface') &&
+    editorPaneSrc.includes('computeFenceStateBeforeLine') &&
+    !editorPaneSrc.includes('foldedHeadings.size === 0') &&
+    editorPaneSrc.includes('data-fold-blocks-btn="1"') &&
+    cmSrc.includes('Decoration.replace({})') &&
+    cmSrc.includes('initialFenceState') &&
+    cmSrc.includes('data-fold-gutter-btn') &&
+    editorPaneSrc.includes('if (activeFoldSegRef.current?.el?.isConnected)') &&
+    !editorPaneSrc.includes('if (foldedHeadings.size > 0 && activeFoldSegRef.current?.el?.isConnected)') &&
+    wysiwygSrc.includes('if (!inner.trim()) return inner;') &&
+    wysiwygSrc.includes('return `{${shortMap[hexLower] ?? hexLower}:${inner}}`;') &&
+    viewSrc.includes('setAppTheme(notesThemeToAppTheme(snapshot.config.theme))'),
+  );
+
+  // Éditeur visuel Mermaid complet : génération pour les 31 types de diagrammes + câblage Workflow
+  assert.equal(MERMAID_DIAGRAM_CATALOG.length, 31);
+  const expectedHeaders: Record<string, string> = {
+    flowchart: 'flowchart ',
+    sequence: 'sequenceDiagram',
+    er: 'erDiagram',
+    class: 'classDiagram',
+    state: 'stateDiagram-v2',
+    gantt: 'gantt',
+    mindmap: 'mindmap',
+    pie: 'pie',
+    journey: 'journey',
+    timeline: 'timeline',
+    quadrant: 'quadrantChart',
+    git: 'gitGraph',
+    kanban: 'kanban',
+    xychart: 'xychart-beta',
+    radar: 'radar-beta',
+    sankey: 'sankey-beta',
+    architecture: 'architecture-beta',
+    c4: 'C4Context',
+    block: 'block-beta',
+    packet: 'packet-beta',
+    requirement: 'requirementDiagram',
+    treemap: 'treemap-beta',
+    venn: 'venn-beta',
+    ishikawa: 'ishikawa-beta',
+    treeview: 'treeView-beta',
+    usecase: 'usecase',
+    agentflow: 'agentflow ',
+    eventmodeling: 'eventmodeling',
+    wardley: 'wardley-beta',
+    cynefin: 'cynefin',
+    railroad: 'railroad',
+  };
+  for (const meta of MERMAID_DIAGRAM_CATALOG) {
+    const st = createDefaultMermaidBuilderState(meta.kind);
+    const code = generateMermaidCodeFromState(st);
+    assert.ok(
+      code.startsWith(expectedHeaders[meta.kind]),
+      `Generated Mermaid code for ${meta.kind} should start with ${expectedHeaders[meta.kind]}`,
+    );
+  }
+  const mermaidModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/MermaidBuilderModal.tsx'), 'utf8');
+  assert.ok(
+    mermaidModalSrc.includes('data-mermaid-builder-modal="1"') &&
+    mermaidModalSrc.includes('data-mermaid-insert-btn="1"') &&
+    mermaidModalSrc.includes('MermaidBlockView') &&
+    editorPaneSrc.includes('MermaidBuilderModal') &&
+    editorPaneSrc.includes('setShowMermaidBuilder(true)') &&
+    wysiwygSrc.includes('MermaidBuilderModal') &&
+    wysiwygSrc.includes('setShowMermaidBuilder(true)'),
+  );
+
+  // CodeMirror multi-langages (Oracle SQL/PLSQL, Python, Rust, C++, etc.) + IDE Modal
+  assert.equal(normalizeCodeLanguage('py'), 'python');
+  assert.equal(normalizeCodeLanguage('Oracle-SQL'), 'oracle');
+  assert.equal(normalizeCodeLanguage('pl/sql'), 'plsql');
+  assert.equal(normalizeCodeLanguage('rs'), 'rust');
+
+  const oracleTokens = tokenizeCodeBlockLines(
+    ['/* multi', 'line comment */', 'SELECT NVL(v_total, 0) FROM dual WHERE :NEW.id = 1;'],
+    'oracle',
+  );
+  assert.equal(oracleTokens[0][0]?.type, 'comment');
+  assert.equal(oracleTokens[1][0]?.type, 'comment');
+  assert.ok(oracleTokens[2].some((t) => t.type === 'keyword' && t.value === 'SELECT'));
+  assert.ok(oracleTokens[2].some((t) => t.type === 'builtin' && t.value === 'NVL'));
+  assert.ok(oracleTokens[2].some((t) => t.type === 'meta' && t.value === ':NEW'));
+
+  const pyTokens = tokenizeCodeBlockLines(
+    ['"""doc', 'end"""', '@dataclass', 'def calc(x: int):', '    return enumerate(x)'],
+    'python',
+  );
+  assert.equal(pyTokens[0][0]?.type, 'string');
+  assert.equal(pyTokens[1][0]?.type, 'string');
+  assert.ok(pyTokens[2].some((t) => t.type === 'meta' && t.value === '@dataclass'));
+  assert.ok(pyTokens[3].some((t) => t.type === 'keyword' && t.value === 'def'));
+  assert.ok(pyTokens[4].some((t) => t.type === 'builtin' && t.value === 'enumerate'));
+
+  const fencedDoc = '# Note\n```oracle\nDECLARE\n  v_emp_count NUMBER := 0;\nBEGIN\n  DBMS\nEND;\n```\nFin';
+  const insideIdx = fencedDoc.indexOf('DBMS') + 4;
+  const ctxOracle = detectFencedCodeContextAtOffset(fencedDoc, insideIdx);
+  assert.ok(ctxOracle && ctxOracle.canonicalLang === 'oracle');
+  assert.equal(detectFencedCodeContextAtOffset(fencedDoc, fencedDoc.length - 1), null);
+  assert.equal(detectFencedCodeContextAtOffset('```mermaid\nflowchart TD\nA-->B\n```', 18), null);
+
+  const oraComps = getCodeAutocompleteSuggestions('oracle', 'DBMS', ctxOracle!.blockCode);
+  assert.ok(oraComps.some((c) => c.label.includes('DBMS_OUTPUT')));
+  const oraLocal = getCodeAutocompleteSuggestions('oracle', 'v_emp', ctxOracle!.blockCode);
+  assert.ok(oraLocal.some((c) => c.kindBadge === 'VAR' && c.label === 'v_emp_count'));
+
+  const oraCommented = toggleCodeBlockComments('SELECT 1 FROM dual;', 0, 6, 'oracle');
+  assert.equal(oraCommented.content, '-- SELECT 1 FROM dual;');
+  assert.equal(toggleCodeBlockComments(oraCommented.content, 0, 6, 'oracle').content, 'SELECT 1 FROM dual;');
+  const pyCommented = toggleCodeBlockComments('print(1)', 0, 4, 'python');
+  assert.equal(pyCommented.content, '# print(1)');
+
+  const pyEnter = computeCodeBlockAutoIndentEnter('def f():', 8, 8, 'python');
+  assert.equal(pyEnter.content, 'def f():\n  ');
+  const oraEnter = computeCodeBlockAutoIndentEnter('BEGIN', 5, 5, 'plsql');
+  assert.equal(oraEnter.content, 'BEGIN\n  ');
+
+  const updatedBlock = updateFencedCodeBlockAtLine('Texte\n```sql\nSELECT 1;\n```\nFin', 1, 'SELECT 2 FROM dual;', 'oracle');
+  assert.equal(updatedBlock, 'Texte\n```oracle\nSELECT 2 FROM dual;\n```\nFin');
+
+  const codeModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/CodeBlockEditorModal.tsx'), 'utf8');
+  assert.ok(
+    codeModalSrc.includes('data-codemirror-ide-modal="1"') &&
+    codeModalSrc.includes('createCodeMirrorLanguageSupport') &&
+    cmSrc.includes('bracketMatching') &&
+    cmSrc.includes('tokenizeCodeBlockLines') &&
+    rendererSrc.includes('data-open-codemirror-btn="1"') &&
+    editorPaneSrc.includes('data-editor-codemirror-pill="1"') &&
+    editorPaneSrc.includes('CodeBlockEditorModal'),
+  );
+
+  // Alignement cases à cocher sur papier ligné + Formation complète Docker & CI/CD (12 modules)
+  assert.ok(
+    rendererSrc.includes("className={isRuledPaper ? '' : 'space-y-1.5'}") &&
+    rendererSrc.includes('minHeight: `${exactLineHeightPx}px`, lineHeight: `${exactLineHeightPx}px`') &&
+    !rustModSrc.includes('\n  - [ ] Ouvrir une note dans une fenêtre détachée séparée'),
+  );
+
+  assert.equal(DEVOPS_LESSONS_CATALOG.length, 12);
+  assert.equal(DEVOPS_LESSONS_CATALOG.filter((l) => l.track === 'docker').length, 5);
+  assert.equal(DEVOPS_LESSONS_CATALOG.filter((l) => l.track === 'cicd').length, 7);
+  for (const lesson of DEVOPS_LESSONS_CATALOG) {
+    assert.ok(lesson.markdown.length > 2500, `Lesson ${lesson.id} must be exhaustive, not a summary`);
+    assert.ok(lesson.tags.length >= 3);
+  }
+  const allDevopsMd = DEVOPS_LESSONS_CATALOG.map((l) => l.markdown).join('\n');
+  assert.ok(
+    allDevopsMd.includes('docker run') &&
+    allDevopsMd.includes('docker compose up') &&
+    allDevopsMd.includes('docker buildx build') &&
+    allDevopsMd.includes('HEALTHCHECK') &&
+    allDevopsMd.includes('actions/checkout') &&
+    allDevopsMd.includes('gitlab-runner') &&
+    allDevopsMd.includes('kubectl rollout undo') &&
+    allDevopsMd.includes('trivy image'),
+  );
+
+  const devopsModalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/DevopsLessonsModal.tsx'), 'utf8');
+  const sidebarSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/NotesSidebar.tsx'), 'utf8');
+  const actionsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/utils/notesStudioActions.ts'), 'utf8');
+  assert.ok(
+    devopsModalSrc.includes('data-devops-lessons-modal="1"') &&
+    devopsModalSrc.includes('data-devops-import-all-btn="1"') &&
+    sidebarSrc.includes('data-sidebar-devops-lessons-btn="1"') &&
+    actionsSrc.includes('importAllDevopsLessonsToFolder') &&
+    viewSrc.includes('DevopsLessonsModal') &&
+    viewSrc.includes('setShowDevopsLessonsModal(true)'),
+  );
+
+  // Catalogue élargi de 35+ polices + changement de police par mot/sélection sans changer toute la note
+  assert.ok(BODY_FONT_OPTIONS.length >= 35);
+  assert.ok(findBodyFontPreset('hand_pacifico')?.value.includes('Pacifico'));
+  assert.ok(findBodyFontPreset('playfair')?.category === 'serif');
+
+  const fontSelRes = applyFontToMarkdownRange('Un mot stylé ici', 3, 6, 'hand_pacifico');
+  assert.equal(fontSelRes.mode, 'wrapped');
+  assert.equal(fontSelRes.content, 'Un [font:hand_pacifico]mot[/font] stylé ici');
+
+  // Curseur dans un mot sans sélection explicite -> cible tout le mot automatiquement
+  const fontWordRes = applyFontToMarkdownRange('Bonjour monde', 3, 3, 'hand_caveat');
+  assert.equal(fontWordRes.mode, 'word');
+  assert.equal(fontWordRes.content, '[font:hand_caveat]Bonjour[/font] monde');
+
+  // Re-styler ou retirer la police d'un mot
+  const fontStripRes = stripFontInMarkdownRange(fontWordRes.content, 22, 22);
+  assert.equal(fontStripRes.content, 'Bonjour monde');
+  assert.equal(pruneEmptyFontTags('a[font:playfair][/font]b{f:lora:}c'), 'abc');
+
+  // Parsing Markdown + combinaison Couleur Bic + Police locale sur un même mot
+  const inlineFontSegs = parseInlineMarkdown('[font:hand_pacifico]Salut[/font] {r:[font:hand_caveat]Urgent[/font]}');
+  assert.ok(inlineFontSegs.some((s) => s.kind === 'font' && s.fontId === 'hand_pacifico'));
+  const comboSeg = inlineFontSegs.find((s) => s.kind === 'color');
+  assert.ok(comboSeg && comboSeg.kind === 'color' && comboSeg.children.some((c) => c.kind === 'font' && c.fontId === 'hand_caveat'));
+
+  const fontHtml = markdownToWysiwygHtml('Texte [font:playfair]Titre[/font] normal');
+  assert.ok(fontHtml.includes('data-font-id="playfair"') && fontHtml.includes('Playfair Display'));
+
+  const wordFontSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/modules/notes-studio/components/WordFontToolbar.tsx'), 'utf8');
+  assert.ok(
+    wordFontSrc.includes('data-word-font-toolbar="1"') &&
+    wordFontSrc.includes('data-word-font-popover="1"') &&
+    cmSrc.includes('collectLineFontMatches') &&
+    rendererSrc.includes('data-font-id={seg.fontId}') &&
+    editorPaneSrc.includes('WordFontToolbar') &&
+    wysiwygSrc.includes('WordFontToolbar') &&
+    wysiwygSrc.includes('el.dataset.fontId'),
   );
 });
 

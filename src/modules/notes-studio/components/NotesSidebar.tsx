@@ -23,6 +23,7 @@ import {
   RefreshCw,
   Settings,
   SlidersHorizontal,
+  Terminal,
   Trash2,
   Upload,
   X,
@@ -38,6 +39,7 @@ import type {
   TagMeta,
 } from '../types';
 import type { TagTreeNode } from '../utils/markdownEngine';
+import { computeVirtualWindow } from '../utils/listVirtualization';
 import { getTagGlyph, type NotesThemePreset } from '../utils/tagIconsCatalog';
 import { ItemContextMenu, type SidebarListContextTarget } from './ItemContextMenu';
 
@@ -85,6 +87,7 @@ interface NotesSidebarProps {
   onOpenSettings: () => void;
   onOpenJournalToday: () => void;
   onOpenLessons?: () => void;
+  onOpenDevopsLessons?: () => void;
   onEmptyTrash: () => void;
   mountedFolders?: MountedFolderTree[];
   mountedFiles?: MountedFileItem[];
@@ -156,6 +159,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   onOpenSettings,
   onOpenJournalToday,
   onOpenLessons,
+  onOpenDevopsLessons,
   onEmptyTrash,
   mountedFolders = [],
   mountedFiles = [],
@@ -173,6 +177,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   const [newFolderDraft, setNewFolderDraft] = useState('');
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
+  const [searchListScrollTop, setSearchListScrollTop] = useState(0);
   const [dragTargetFolder, setDragTargetFolder] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<SidebarListContextTarget | null>(null);
 
@@ -896,6 +901,23 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
               Leçons Maths (6 PDF)
             </button>
           )}
+          {onOpenDevopsLessons && (
+            <button
+              type="button"
+              data-sidebar-devops-lessons-btn="1"
+              onClick={onOpenDevopsLessons}
+              className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85"
+              style={{
+                background: theme.cardBg,
+                borderColor: theme.border,
+                color: theme.heading,
+              }}
+              title="Formation complète Docker, Compose, Git, GitHub Actions, GitLab CI, Déploiement & DevSecOps (12 cours complets)"
+            >
+              <Terminal className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+              Cours Docker &amp; CI/CD (12)
+            </button>
+          )}
           <button
             type="button"
             data-sidebar-algo-btn="1"
@@ -971,9 +993,27 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             {visibleNotes.length === 0 ? (
               <div className="px-2 text-[11px] opacity-60">Aucune note correspondante.</div>
             ) : (
-              <div className="space-y-0.5 max-h-56 overflow-y-auto">
-                {visibleNotes.slice(0, 60).map((n) => renderNoteItemRow(n, 0))}
-              </div>
+              (() => {
+                const swin = computeVirtualWindow({
+                  totalCount: visibleNotes.length,
+                  itemHeight: 30,
+                  scrollTop: searchListScrollTop,
+                  viewportHeight: 224,
+                  overscan: 6,
+                  threshold: 45,
+                });
+                return (
+                  <div
+                    data-sidebar-virtual-list="1"
+                    className="space-y-0.5 max-h-56 overflow-y-auto"
+                    onScroll={(e) => setSearchListScrollTop(e.currentTarget.scrollTop)}
+                  >
+                    {swin.topSpacerPx > 0 && <div style={{ height: swin.topSpacerPx }} aria-hidden="true" />}
+                    {visibleNotes.slice(swin.startIdx, swin.endIdx).map((n) => renderNoteItemRow(n, 0))}
+                    {swin.bottomSpacerPx > 0 && <div style={{ height: swin.bottomSpacerPx }} aria-hidden="true" />}
+                  </div>
+                );
+              })()
             )}
           </div>
         )}

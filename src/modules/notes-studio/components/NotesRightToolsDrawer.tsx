@@ -16,7 +16,9 @@ import {
   Maximize2,
   Minimize2,
   PanelRightClose,
+  Pen,
   Stethoscope,
+  Terminal,
   Volume2,
   X,
 } from 'lucide-react';
@@ -41,8 +43,11 @@ interface NotesRightToolsDrawerProps {
   onOpenVaultSync: () => void;
   onOpenFlashcards: () => void;
   onOpenLessons: () => void;
+  onOpenDevopsLessons?: () => void;
   onOpenMedicalStudio: () => void;
   onOpenImageOcclusion: () => void;
+  onOpenPageStyle?: () => void;
+  onOpenInkNotebook?: () => void;
   onOpenAudioReader: () => void;
   onOpenCommandPalette: () => void;
   onLockAll: () => void;
@@ -68,8 +73,11 @@ export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
   onOpenVaultSync,
   onOpenFlashcards,
   onOpenLessons,
+  onOpenDevopsLessons,
   onOpenMedicalStudio,
   onOpenImageOcclusion,
+  onOpenPageStyle,
+  onOpenInkNotebook,
   onOpenAudioReader,
   onOpenCommandPalette,
   onLockAll,
@@ -232,6 +240,19 @@ export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
             <span className="truncate">Leçons &amp; Fiches Maths</span>
           </button>
 
+          {onOpenDevopsLessons && (
+            <button
+              type="button"
+              onClick={onOpenDevopsLessons}
+              className={itemClass}
+              style={{ borderColor: theme.border, background: theme.cardBg }}
+              title="Formation exhaustive Docker, Dockerfile, Compose, Git, GitHub Actions, GitLab CI, Zero-Downtime & DevSecOps"
+            >
+              <Terminal className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+              <span className="truncate">Cours Docker &amp; CI/CD (12)</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenMedicalStudio}
@@ -253,6 +274,32 @@ export const NotesRightToolsDrawer: React.FC<NotesRightToolsDrawerProps> = ({
             <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
             <span className="truncate">Image Occlusion (Anat.)</span>
           </button>
+
+          {onOpenPageStyle && (
+            <button
+              type="button"
+              onClick={onOpenPageStyle}
+              className={itemClass}
+              style={{ borderColor: theme.border, background: theme.cardBg }}
+              title="Basculer Continu / Mode Pages & choisir le type de papier (Séyès, Cornell, A4...)"
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+              <span className="truncate">Types de Pages &amp; Formats</span>
+            </button>
+          )}
+
+          {onOpenInkNotebook && (
+            <button
+              type="button"
+              onClick={onOpenInkNotebook}
+              className={itemClass}
+              style={{ borderColor: theme.border, background: theme.cardBg }}
+              title="Cahier Manuscrit multi-pages au stylet / souris avec export PDF"
+            >
+              <Pen className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+              <span className="truncate">Cahier Stylet Multi-Pages</span>
+            </button>
+          )}
 
           <button
             type="button"

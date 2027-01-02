@@ -720,6 +720,82 @@ function normalizeMermaidSvgForExport(svgMarkup: string): string {
   });
 }
 
+const MERMAID_HEADER_RE =
+  /^(?:flowchart|graph|sequenceDiagram|erDiagram|gantt|pie|mindmap|gitGraph|stateDiagram(?:-v2)?|classDiagram|journey|quadrantChart|timeline|sankey-beta|xychart-beta)\b/i;
+
+let mermaidRenderQueue: Promise<void> = Promise.resolve();
+
+function enqueueMermaidTask<T>(fn: () => Promise<T>): Promise<T> {
+  const next = mermaidRenderQueue.then(fn, fn);
+  mermaidRenderQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function cleanMermaidSource(src: string): string {
+  return src
+    .replace(/[\u200B\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .trim();
+}
+
+function splitConcatenatedMermaidDiagrams(src: string): string[] {
+  const lines = src.split(/\r?\n/);
+  const chunks: string[][] = [];
+  let cur: string[] = [];
+  for (const ln of lines) {
+    const t = ln.trim();
+    if (MERMAID_HEADER_RE.test(t) && cur.some((l) => l.trim() && !l.trim().startsWith('%%'))) {
+      chunks.push(cur);
+      cur = [ln];
+    } else {
+      cur.push(ln);
+    }
+  }
+  if (cur.some((l) => l.trim())) chunks.push(cur);
+  return chunks.map((c) => c.join('\n').trim()).filter(Boolean);
+}
+
+async function renderMermaidSvgResilient(
+  renderId: string,
+  source: string,
+  initConfig: Parameters<typeof mermaid.initialize>[0],
+): Promise<string> {
+  const cleaned = cleanMermaidSource(source);
+  return enqueueMermaidTask(async () => {
+    mermaid.initialize(initConfig);
+    try {
+      const { svg } = await mermaid.render(renderId, cleaned);
+      return svg;
+    } catch (primaryErr) {
+      if (typeof document !== 'undefined') {
+        document.getElementById(`d${renderId}`)?.remove();
+      }
+      const subDiagrams = splitConcatenatedMermaidDiagrams(cleaned);
+      if (subDiagrams.length > 1) {
+        const svgs: string[] = [];
+        for (let si = 0; si < subDiagrams.length; si += 1) {
+          const subId = `${renderId}_sub${si}`;
+          try {
+            const { svg } = await mermaid.render(subId, subDiagrams[si]);
+            svgs.push(svg);
+          } catch {
+            if (typeof document !== 'undefined') {
+              document.getElementById(`d${subId}`)?.remove();
+            }
+          }
+        }
+        if (svgs.length > 0) {
+          return `<div class="flex flex-col gap-3">${svgs.join('')}</div>`;
+        }
+      }
+      throw primaryErr;
+    }
+  });
+}
+
 export async function preRenderMermaidSvgs(mdTexts: string[]): Promise<Record<string, string>> {
   const blocks = new Set<string>();
   for (const md of mdTexts) {
@@ -727,12 +803,25 @@ export async function preRenderMermaidSvgs(mdTexts: string[]): Promise<Record<st
     let i = 0;
     while (i < lines.length) {
       const trimmed = lines[i].trimStart();
-      const fence = trimmed.startsWith('```') ? '```' : trimmed.startsWith('~~~') ? '~~~' : null;
-      if (fence) {
-        const lang = trimmed.slice(fence.length).trim().toLowerCase();
+      const fm = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
+      if (fm) {
+        const fChar = fm[1][0];
+        const fLen = fm[1].length;
+        const lang = fm[2].trim().toLowerCase();
         i += 1;
         const buf: string[] = [];
-        while (i < lines.length && !lines[i].trimStart().startsWith(fence)) {
+        while (i < lines.length) {
+          const ct = lines[i].trim();
+          let isClose = ct.length >= fLen;
+          if (isClose) {
+            for (let ci = 0; ci < ct.length; ci += 1) {
+              if (ct[ci] !== fChar) {
+                isClose = false;
+                break;
+              }
+            }
+          }
+          if (isClose) break;
           buf.push(lines[i]);
           i += 1;
         }
@@ -750,23 +839,23 @@ export async function preRenderMermaidSvgs(mdTexts: string[]): Promise<Record<st
   const out: Record<string, string> = {};
   if (blocks.size === 0 || typeof document === 'undefined') return out;
 
-  mermaid.initialize({
+  const exportInitConfig = {
     startOnLoad: false,
-    securityLevel: 'loose',
-    theme: 'default',
-    flowchart: { curve: 'basis', useMaxWidth: false },
+    securityLevel: 'loose' as const,
+    theme: 'default' as const,
+    flowchart: { curve: 'basis' as const, useMaxWidth: false },
     sequence: { useMaxWidth: false },
     er: { useMaxWidth: false },
     gantt: { useMaxWidth: false },
-  });
+  };
 
   let idx = 0;
   for (const code of blocks) {
     idx += 1;
     const renderId = `nb_exp_mmd_${idx}_${Date.now().toString(36)}`;
     try {
-      const { svg } = await mermaid.render(renderId, code);
-      out[code] = normalizeMermaidSvgForExport(svg);
+      const svg = await renderMermaidSvgResilient(renderId, code, exportInitConfig);
+      out[code] = svg.startsWith('<div') ? svg : normalizeMermaidSvgForExport(svg);
     } catch {
       document.getElementById(`d${renderId}`)?.remove();
     }
@@ -799,7 +888,7 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
     let cancelled = false;
     const renderId = `nb_mmd_${reactUid.replace(/[^a-zA-Z0-9_-]/g, '')}_${Date.now().toString(36)}`;
     try {
-      mermaid.initialize({
+      void renderMermaidSvgResilient(renderId, trimmed, {
         startOnLoad: false,
         securityLevel: 'loose',
         theme: theme.isDark ? 'dark' : 'default',
@@ -831,10 +920,8 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
         gantt: {
           useMaxWidth: false,
         },
-      });
-      void mermaid
-        .render(renderId, trimmed)
-        .then(({ svg }) => {
+      })
+        .then((svg) => {
           if (cancelled) return;
           setRenderedSvg(svg);
           setMermaidError(null);
@@ -1084,7 +1171,8 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
                 onClick={() => {
                   const rawSvg = renderedSvg;
                   if (!rawSvg) return;
-                  const blob = new Blob([rawSvg], { type: 'image/svg+xml;charset=utf-8' });
+                  const firstSvg = rawSvg.match(/<svg[\s\S]*?<\/svg>/i)?.[0] ?? rawSvg;
+                  const blob = new Blob([firstSvg], { type: 'image/svg+xml;charset=utf-8' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
@@ -1104,7 +1192,8 @@ export const MermaidBlockView: React.FC<{ code: string; theme: NotesThemePreset 
                 onClick={() => {
                   const rawSvg = renderedSvg;
                   if (!rawSvg) return;
-                  const normalized = normalizeMermaidSvgForExport(rawSvg);
+                  const firstSvg = rawSvg.match(/<svg[\s\S]*?<\/svg>/i)?.[0] ?? rawSvg;
+                  const normalized = normalizeMermaidSvgForExport(firstSvg);
                   const wM = normalized.match(/width=["'](\d+)["']/i);
                   const hM = normalized.match(/height=["'](\d+)["']/i);
                   const w = wM ? parseInt(wM[1], 10) : 800;

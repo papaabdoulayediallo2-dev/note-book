@@ -8,6 +8,14 @@ export interface FoldableSection {
   endLine: number;
 }
 
+export interface FoldableBlock {
+  startLine: number;
+  endLine: number;
+  kind: 'fence' | 'math';
+  lang: string;
+  summary: string;
+}
+
 export type EditorSegment =
   | { kind: 'open'; startIdx: number; lineCount: number; text: string }
   | {
@@ -17,7 +25,131 @@ export type EditorSegment =
       headingText: string;
       hiddenCount: number;
       endIdx: number;
+      isBlock?: boolean;
+      blockKind?: 'fence' | 'math';
+      blockLang?: string;
+      blockSummary?: string;
     };
+
+function summarizeFoldableBlock(lang: string, bodyLines: string[]): string {
+  const firstNonEmpty = bodyLines.map((l) => l.trim()).find((l) => l.length > 0) ?? '';
+  const cleanLang = lang.trim().toLowerCase();
+  if (cleanLang === 'algo') {
+    try {
+      const raw = bodyLines.join('\n').trim();
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const kind = typeof parsed.kind === 'string' ? parsed.kind : '';
+      const algo = typeof parsed.algo === 'string' ? parsed.algo : '';
+      const src = typeof parsed.sourceId === 'string' ? parsed.sourceId : '';
+      const tgt = typeof parsed.targetId === 'string' ? parsed.targetId : '';
+      const route = src && tgt ? ` (${src} → ${tgt})` : '';
+      if (kind || algo) {
+        return `${[kind, algo].filter(Boolean).join(' · ')}${route}`;
+      }
+    } catch {
+      // fall back to first line preview
+    }
+  }
+  if (cleanLang === 'math') {
+    return firstNonEmpty ? firstNonEmpty.slice(0, 72) : 'Formule LaTeX';
+  }
+  if (firstNonEmpty) {
+    return firstNonEmpty.length > 72 ? `${firstNonEmpty.slice(0, 72)}…` : firstNonEmpty;
+  }
+  return cleanLang || 'bloc';
+}
+
+export interface FenceState {
+  inFence: boolean;
+  fenceChar: string;
+  fenceLen: number;
+  fenceLang: string;
+}
+
+export function computeFenceStateBeforeLine(
+  lines: string[],
+  targetLineIdx: number,
+): FenceState {
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceLang = '';
+  const limit = Math.max(0, Math.min(targetLineIdx, lines.length));
+  for (let i = 0; i < limit; i += 1) {
+    const trimmed = lines[i].trimStart();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
+    if (!fenceMatch) continue;
+    if (!inFence) {
+      inFence = true;
+      fenceChar = fenceMatch[1][0];
+      fenceLen = fenceMatch[1].length;
+      fenceLang = fenceMatch[2].trim().split(/\s+/)[0]?.toLowerCase() || '';
+    } else if (
+      fenceMatch[1][0] === fenceChar &&
+      fenceMatch[1].length >= fenceLen &&
+      trimmed.slice(fenceMatch[1].length).trim() === ''
+    ) {
+      inFence = false;
+      fenceChar = '';
+      fenceLen = 0;
+      fenceLang = '';
+    }
+  }
+  return { inFence, fenceChar, fenceLen, fenceLang };
+}
+
+export function computeFoldableBlocks(lines: string[]): FoldableBlock[] {
+  const blocks: FoldableBlock[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = lines[i].trimStart();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1][0];
+      const fenceLen = fenceMatch[1].length;
+      const lang = fenceMatch[2].trim().split(/\s+/)[0] || 'code';
+      let j = i + 1;
+      while (j < lines.length) {
+        const t = lines[j].trimStart();
+        const closeMatch = t.match(/^(`{3,}|~{3,})\s*$/);
+        if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+          break;
+        }
+        j += 1;
+      }
+      if (j < lines.length && j > i) {
+        blocks.push({
+          startLine: i,
+          endLine: j,
+          kind: 'fence',
+          lang,
+          summary: summarizeFoldableBlock(lang, lines.slice(i + 1, j)),
+        });
+        i = j + 1;
+        continue;
+      }
+    }
+    if (lines[i].trim() === '$$') {
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() !== '$$') {
+        j += 1;
+      }
+      if (j < lines.length && j > i) {
+        blocks.push({
+          startLine: i,
+          endLine: j,
+          kind: 'math',
+          lang: 'math',
+          summary: summarizeFoldableBlock('math', lines.slice(i + 1, j)),
+        });
+        i = j + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return blocks;
+}
 
 export function computeFoldableSections(lines: string[]): FoldableSection[] {
   const sections: FoldableSection[] = [];
@@ -69,22 +201,70 @@ export function computeFoldableSections(lines: string[]): FoldableSection[] {
   return sections;
 }
 
-export function buildEditorSegments(
+export function buildEditorSegmentsForRange(
   lines: string[],
+  rangeStartLine: number,
+  rangeEndLine: number,
   foldedHeadings: Set<number>,
 ): EditorSegment[] {
+  const clampStart = Math.max(0, Math.min(lines.length, rangeStartLine));
+  const clampEnd = Math.max(clampStart - 1, Math.min(lines.length - 1, rangeEndLine));
+  if (clampEnd < clampStart) return [];
   if (foldedHeadings.size === 0) {
-    return [{ kind: 'open', startIdx: 0, lineCount: lines.length, text: lines.join('\n') }];
+    return [
+      {
+        kind: 'open',
+        startIdx: clampStart,
+        lineCount: clampEnd - clampStart + 1,
+        text: lines.slice(clampStart, clampEnd + 1).join('\n'),
+      },
+    ];
   }
+
   const foldable = computeFoldableSections(lines);
   const byStart = new Map<number, FoldableSection>();
   for (const s of foldable) byStart.set(s.headingLine, s);
 
-  const segments: EditorSegment[] = [];
-  let i = 0;
-  let openStart = 0;
+  const blockMap = new Map<number, FoldableBlock>();
+  for (const b of computeFoldableBlocks(lines)) blockMap.set(b.startLine, b);
 
-  while (i < lines.length) {
+  const segments: EditorSegment[] = [];
+  let i = clampStart;
+  let openStart = clampStart;
+
+  // Handle any folded section or block that started on an earlier page/slice and overlaps clampStart
+  const priorFoldStarts = Array.from(foldedHeadings)
+    .filter((idx) => idx < clampStart)
+    .sort((a, b) => a - b);
+  for (const prevStart of priorFoldStarts) {
+    const sec = byStart.get(prevStart);
+    const blk = blockMap.get(prevStart);
+    const endLine = sec ? sec.endLine : blk ? blk.endLine : -1;
+    if (endLine >= clampStart) {
+      const visibleEnd = Math.min(endLine, clampEnd);
+      segments.push({
+        kind: 'folded',
+        headingIdx: prevStart,
+        level: sec ? sec.level : 3,
+        headingText: lines[prevStart],
+        hiddenCount: visibleEnd - clampStart + 1,
+        endIdx: visibleEnd,
+        ...(blk
+          ? {
+              isBlock: true,
+              blockKind: blk.kind,
+              blockLang: blk.lang,
+              blockSummary: blk.summary,
+            }
+          : {}),
+      });
+      i = visibleEnd + 1;
+      openStart = i;
+      break;
+    }
+  }
+
+  while (i <= clampEnd) {
     const sec = byStart.get(i);
     if (sec && foldedHeadings.has(i)) {
       if (i > openStart) {
@@ -95,30 +275,65 @@ export function buildEditorSegments(
           text: lines.slice(openStart, i).join('\n'),
         });
       }
+      const visibleEnd = Math.min(sec.endLine, clampEnd);
       segments.push({
         kind: 'folded',
         headingIdx: i,
         level: sec.level,
         headingText: lines[i],
         hiddenCount: sec.endLine - i,
-        endIdx: sec.endLine,
+        endIdx: visibleEnd,
       });
-      i = sec.endLine + 1;
+      i = visibleEnd + 1;
+      openStart = i;
+      continue;
+    }
+    const blk = blockMap.get(i);
+    if (blk && foldedHeadings.has(i)) {
+      if (i > openStart) {
+        segments.push({
+          kind: 'open',
+          startIdx: openStart,
+          lineCount: i - openStart,
+          text: lines.slice(openStart, i).join('\n'),
+        });
+      }
+      const visibleEnd = Math.min(blk.endLine, clampEnd);
+      segments.push({
+        kind: 'folded',
+        headingIdx: i,
+        level: 3,
+        headingText: lines[i],
+        hiddenCount: blk.endLine - i,
+        endIdx: visibleEnd,
+        isBlock: true,
+        blockKind: blk.kind,
+        blockLang: blk.lang,
+        blockSummary: blk.summary,
+      });
+      i = visibleEnd + 1;
       openStart = i;
       continue;
     }
     i += 1;
   }
 
-  if (openStart < lines.length) {
+  if (openStart <= clampEnd) {
     segments.push({
       kind: 'open',
       startIdx: openStart,
-      lineCount: lines.length - openStart,
-      text: lines.slice(openStart).join('\n'),
+      lineCount: clampEnd - openStart + 1,
+      text: lines.slice(openStart, clampEnd + 1).join('\n'),
     });
   }
   return segments;
+}
+
+export function buildEditorSegments(
+  lines: string[],
+  foldedHeadings: Set<number>,
+): EditorSegment[] {
+  return buildEditorSegmentsForRange(lines, 0, lines.length - 1, foldedHeadings);
 }
 
 export function spliceOpenSegment(
@@ -142,7 +357,7 @@ export interface TextRange {
   end: number;
 }
 
-const WORD_CHAR_RE = /[A-Za-z0-9À-ÖØ-öø-ÿ_-]/;
+const WORD_CHAR_RE = /[A-Za-z0-9À-ÖØ-öø-ÿ\u0152\u0153\u0178_-]/;
 
 export function findWordAtOffset(text: string, offset: number): TextRange | null {
   if (!text) return null;
@@ -1730,3 +1945,545 @@ export const MERMAID_TEMPLATES: MermaidTemplateItem[] = [
   R2 -->|Oui| M`,
   },
 ];
+
+export const BIC_SHORT_COLOR_TO_HEX: Record<string, string> = {
+  r: '#dc2626',
+  b: '#2563eb',
+  v: '#16a34a',
+  p: '#9333ea',
+  o: '#ea580c',
+};
+
+export const HEX_TO_BIC_SHORT_COLOR: Record<string, string> = {
+  '#dc2626': 'r',
+  '#2563eb': 'b',
+  '#16a34a': 'v',
+  '#9333ea': 'p',
+  '#ea580c': 'o',
+};
+
+export function normalizeBicHex(rawHex: string): string {
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawHex.trim())
+    ? rawHex.trim().toLowerCase()
+    : '#dc2626';
+}
+
+export function resolveColorCodeToHex(code: string): string | null {
+  const lower = code.trim().toLowerCase();
+  if (BIC_SHORT_COLOR_TO_HEX[lower]) return BIC_SHORT_COLOR_TO_HEX[lower];
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(lower)) return lower;
+  return null;
+}
+
+export function formatShortColorOpenTag(rawHex: string): string {
+  const hex = normalizeBicHex(rawHex);
+  return `{${HEX_TO_BIC_SHORT_COLOR[hex] ?? hex}:`;
+}
+
+export function wrapColorMarkdownToken(inner: string, rawHex: string): {
+  wrapped: string;
+  openLen: number;
+  closeLen: number;
+} {
+  const hex = normalizeBicHex(rawHex);
+  if (!inner.includes('{') && !inner.includes('}') && !inner.includes('\n')) {
+    const open = formatShortColorOpenTag(hex);
+    return { wrapped: `${open}${inner}}`, openLen: open.length, closeLen: 1 };
+  }
+  const open = `[color:${hex}]`;
+  const close = '[/color]';
+  return { wrapped: `${open}${inner}${close}`, openLen: open.length, closeLen: close.length };
+}
+
+export function hasInlineColorSyntax(text: string): boolean {
+  return /\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]|\{(?:[rbvpo]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):/i.test(
+    text,
+  );
+}
+
+export type ColorBackdropSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'marker'; text: string }
+  | { kind: 'colored'; text: string; color: string };
+
+/** Splits a single Markdown editor line into segments whose text concatenates identically to `line`. */
+export function tokenizeColorBackdropSegments(line: string): ColorBackdropSegment[] {
+  if (!line) return [];
+  const re =
+    /(\[color:(#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}))\])([^\n]*?)(\[\/color\])|(\{(r|b|v|p|o|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):)([^\n{}]*?)(\})/gi;
+  const out: ColorBackdropSegment[] = [];
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line)) !== null) {
+    if (m.index > lastIdx) {
+      out.push({ kind: 'text', text: line.slice(lastIdx, m.index) });
+    }
+    if (m[1] !== undefined) {
+      out.push({ kind: 'marker', text: m[1] });
+      if (m[3]) out.push({ kind: 'colored', text: m[3], color: m[2].toLowerCase() });
+      out.push({ kind: 'marker', text: m[4] });
+    } else if (m[5] !== undefined) {
+      const resolved = resolveColorCodeToHex(m[6]) ?? '#dc2626';
+      out.push({ kind: 'marker', text: m[5] });
+      if (m[7]) out.push({ kind: 'colored', text: m[7], color: resolved });
+      out.push({ kind: 'marker', text: m[8] });
+    }
+    lastIdx = re.lastIndex;
+  }
+  if (lastIdx < line.length) {
+    out.push({ kind: 'text', text: line.slice(lastIdx) });
+  }
+  return out;
+}
+
+export function findEnclosingColorSpan(
+  content: string,
+  offset: number,
+): {
+  kind: 'short' | 'legacy';
+  hex: string;
+  openStart: number;
+  contentStart: number;
+  contentEnd: number;
+  closeEnd: number;
+} | null {
+  const shortRe = /\{(r|b|v|p|o|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):([^\n{}]*)\}/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = shortRe.exec(content)) !== null) {
+    const openStart = sm.index;
+    const contentStart = openStart + sm[1].length + 2; // `{` + code + `:`
+    const contentEnd = contentStart + sm[2].length;
+    const closeEnd = shortRe.lastIndex;
+    if (offset >= contentStart && offset <= contentEnd) {
+      return {
+        kind: 'short',
+        hex: resolveColorCodeToHex(sm[1]) ?? '#dc2626',
+        openStart,
+        contentStart,
+        contentEnd,
+        closeEnd,
+      };
+    }
+  }
+  const openBefore = content.lastIndexOf('[color:', offset);
+  const closeBefore = content.lastIndexOf('[/color]', offset);
+  if (openBefore !== -1 && openBefore > closeBefore) {
+    const closeTagEnd = content.indexOf(']', openBefore);
+    const closeAfter = content.indexOf('[/color]', offset);
+    if (closeTagEnd !== -1 && closeAfter !== -1) {
+      const tagHex = content.slice(openBefore + 7, closeTagEnd).toLowerCase();
+      return {
+        kind: 'legacy',
+        hex: normalizeBicHex(tagHex),
+        openStart: openBefore,
+        contentStart: closeTagEnd + 1,
+        contentEnd: closeAfter,
+        closeEnd: closeAfter + '[/color]'.length,
+      };
+    }
+  }
+  return null;
+}
+
+const INLINE_COLOR_OPEN_AT_END_RE =
+  /(?:\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]|\{(?:[rbvpo]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):)$/i;
+const INLINE_COLOR_CLOSE_AT_START_RE = /^(?:\[\/color\]|\})/i;
+
+function stripInlineColorTags(text: string): string {
+  return text
+    .replace(/\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]([\s\S]*?)\[\/color\]/gi, '$1')
+    .replace(/\{(?:[rbvpo]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):([^\n{}]*)\}/gi, '$1')
+    .replace(/\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]/gi, '')
+    .replace(/\[\/color\]/gi, '');
+}
+
+export function applyColorToMarkdownRange(
+  content: string,
+  selStart: number,
+  selEnd: number,
+  rawHex: string,
+): {
+  content: string;
+  nextStart: number;
+  nextEnd: number;
+  mode: 'wrapped' | 'word' | 'pen_open';
+} {
+  const hex = normalizeBicHex(rawHex);
+
+  if (selStart < selEnd) {
+    let before = content.slice(0, selStart);
+    let after = content.slice(selEnd);
+    const inner = stripInlineColorTags(content.slice(selStart, selEnd));
+    const mOpenBefore = before.match(INLINE_COLOR_OPEN_AT_END_RE);
+    const mCloseAfter = after.match(INLINE_COLOR_CLOSE_AT_START_RE);
+    if (mOpenBefore && mCloseAfter) {
+      before = before.slice(0, before.length - mOpenBefore[0].length);
+      after = after.slice(mCloseAfter[0].length);
+    } else {
+      const enclosed = findEnclosingColorSpan(content, selStart);
+      if (enclosed && selEnd <= enclosed.contentEnd) {
+        const leftText = content.slice(enclosed.contentStart, selStart);
+        const rightText = content.slice(selEnd, enclosed.contentEnd);
+        const prefix = leftText ? wrapColorMarkdownToken(leftText, enclosed.hex).wrapped : '';
+        const midTok = wrapColorMarkdownToken(inner, hex);
+        const suffix = rightText ? wrapColorMarkdownToken(rightText, enclosed.hex).wrapped : '';
+        const head = content.slice(0, enclosed.openStart);
+        const tail = content.slice(enclosed.closeEnd);
+        const next = `${head}${prefix}${midTok.wrapped}${suffix}${tail}`;
+        const ns = head.length + prefix.length + midTok.openLen;
+        return { content: next, nextStart: ns, nextEnd: ns + inner.length, mode: 'wrapped' };
+      }
+    }
+    const tok = wrapColorMarkdownToken(inner, hex);
+    const next = `${before}${tok.wrapped}${after}`;
+    const ns = before.length + tok.openLen;
+    return { content: next, nextStart: ns, nextEnd: ns + inner.length, mode: 'wrapped' };
+  }
+
+  const wordRange = findWordAtOffset(content, selStart);
+  if (wordRange && wordRange.start < selStart && selStart < wordRange.end) {
+    let before = content.slice(0, wordRange.start);
+    const wordText = content.slice(wordRange.start, wordRange.end);
+    let after = content.slice(wordRange.end);
+    const mOpenBefore = before.match(INLINE_COLOR_OPEN_AT_END_RE);
+    const mCloseAfter = after.match(INLINE_COLOR_CLOSE_AT_START_RE);
+    if (mOpenBefore && mCloseAfter) {
+      before = before.slice(0, before.length - mOpenBefore[0].length);
+      after = after.slice(mCloseAfter[0].length);
+    }
+    const tok = wrapColorMarkdownToken(wordText, hex);
+    const next = `${before}${tok.wrapped}${after}`;
+    const ns = before.length + tok.openLen;
+    return { content: next, nextStart: ns, nextEnd: ns + wordText.length, mode: 'word' };
+  }
+
+  const before = content.slice(0, selStart);
+  const after = content.slice(selStart);
+  const openTag = formatShortColorOpenTag(hex);
+  const closeTag = '}';
+  const next = `${before}${openTag}${closeTag}${after}`;
+  const caret = before.length + openTag.length;
+  return { content: next, nextStart: caret, nextEnd: caret, mode: 'pen_open' };
+}
+
+export function pruneEmptyColorTags(text: string): string {
+  return text.replace(
+    /\{(?:[rbvpo]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):\}|\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]\[\/color\]/gi,
+    '',
+  );
+}
+
+function escapeClipboardHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Extracts colored Markdown, stripped plain text (for external apps), and colored HTML
+ * for a selection range `[from, to]`, expanding partial slices of `{r:...}` / `[color:#...]`.
+ */
+export function extractSelectionColorPayload(
+  docText: string,
+  from: number,
+  to: number,
+): { markdown: string; plain: string; html: string } {
+  const a = Math.max(0, Math.min(docText.length, from));
+  const b = Math.max(a, Math.min(docText.length, to));
+  if (a === b) return { markdown: '', plain: '', html: '' };
+
+  let rawSlice = docText.slice(a, b);
+  const leftSpan = findEnclosingColorSpan(docText, a);
+  if (leftSpan && a >= leftSpan.contentStart && b <= leftSpan.contentEnd) {
+    const wrapped = wrapColorMarkdownToken(rawSlice, leftSpan.hex).wrapped;
+    return {
+      markdown: wrapped,
+      plain: rawSlice,
+      html: `<span data-bic-color="${leftSpan.hex}" style="color:${leftSpan.hex}">${escapeClipboardHtml(rawSlice)}</span>`,
+    };
+  }
+  const rightSpan = findEnclosingColorSpan(docText, b);
+  const hasLeftCut =
+    Boolean(leftSpan && a >= leftSpan.contentStart && a < leftSpan.contentEnd && b >= leftSpan.closeEnd);
+  const hasRightCut =
+    Boolean(rightSpan && b > rightSpan.contentStart && b <= rightSpan.contentEnd && a <= rightSpan.openStart);
+  if (hasLeftCut && leftSpan) {
+    const headText = docText.slice(a, leftSpan.contentEnd);
+    const midEnd = hasRightCut && rightSpan ? rightSpan.openStart : b;
+    const mid = docText.slice(leftSpan.closeEnd, midEnd);
+    const tail =
+      hasRightCut && rightSpan
+        ? wrapColorMarkdownToken(docText.slice(rightSpan.contentStart, b), rightSpan.hex).wrapped
+        : '';
+    rawSlice = `${wrapColorMarkdownToken(headText, leftSpan.hex).wrapped}${mid}${tail}`;
+  } else if (hasRightCut && rightSpan) {
+    const before = docText.slice(a, rightSpan.openStart);
+    const tailText = docText.slice(rightSpan.contentStart, b);
+    rawSlice = `${before}${wrapColorMarkdownToken(tailText, rightSpan.hex).wrapped}`;
+  }
+
+  // Normalize any trailing/unclosed edges and build plain + html across lines
+  const lines = rawSlice.split('\n');
+  const mdOutLines: string[] = [];
+  const plainOutLines: string[] = [];
+  const htmlOutLines: string[] = [];
+  for (const ln of lines) {
+    const segs = tokenizeColorBackdropSegments(ln);
+    let mdLn = '';
+    let plLn = '';
+    let htLn = '';
+    for (const seg of segs) {
+      if (seg.kind === 'colored') {
+        if (!seg.text) continue;
+        mdLn += wrapColorMarkdownToken(seg.text, seg.color).wrapped;
+        plLn += seg.text;
+        htLn += `<span data-bic-color="${seg.color}" style="color:${seg.color}">${escapeClipboardHtml(seg.text)}</span>`;
+      } else if (seg.kind === 'text') {
+        mdLn += seg.text;
+        plLn += seg.text;
+        htLn += escapeClipboardHtml(seg.text);
+      }
+    }
+    mdOutLines.push(mdLn);
+    plainOutLines.push(plLn);
+    htmlOutLines.push(htLn || '<br>');
+  }
+
+  return {
+    markdown: mdOutLines.join('\n'),
+    plain: plainOutLines.join('\n'),
+    html: htmlOutLines.length > 1 ? htmlOutLines.map((h) => `<div>${h}</div>`).join('') : htmlOutLines[0] || '',
+  };
+}
+
+/**
+ * Converts HTML copied from Note-Book's Result / Direct Editor (containing `data-color-hex`
+ * or `data-bic-color`) back into short `{r:...}` / `{#hex:...}` Markdown.
+ */
+export function htmlClipboardToColoredMarkdown(html: string): string | null {
+  if (!html || (!html.includes('data-color-hex') && !html.includes('data-bic-color'))) {
+    return null;
+  }
+  if (typeof DOMParser === 'undefined') return null;
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const walk = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      const el = node as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'br') return '\n';
+      const inner = Array.from(el.childNodes).map(walk).join('');
+      const hexAttr = el.getAttribute('data-color-hex') || el.getAttribute('data-bic-color');
+      if (hexAttr && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/i.test(hexAttr.trim())) {
+        return inner ? wrapColorMarkdownToken(inner, hexAttr.trim()).wrapped : '';
+      }
+      if (tag === 'p' || tag === 'div' || tag === 'li') {
+        return inner ? `${inner}\n` : '';
+      }
+      return inner;
+    };
+    const out = Array.from(doc.body.childNodes).map(walk).join('').replace(/\n+$/, '');
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+export function stripColorInMarkdownRange(
+  content: string,
+  selStart: number,
+  selEnd: number,
+): { content: string; nextStart: number; nextEnd: number } {
+  if (selStart < selEnd) {
+    let before = content.slice(0, selStart);
+    let after = content.slice(selEnd);
+    const inner = stripInlineColorTags(content.slice(selStart, selEnd));
+    const mOpen = before.match(INLINE_COLOR_OPEN_AT_END_RE);
+    const mClose = after.match(INLINE_COLOR_CLOSE_AT_START_RE);
+    if (mOpen && mClose) {
+      before = before.slice(0, before.length - mOpen[0].length);
+      after = after.slice(mClose[0].length);
+    }
+    const next = `${before}${inner}${after}`;
+    return { content: next, nextStart: before.length, nextEnd: before.length + inner.length };
+  }
+
+  const enclosed = findEnclosingColorSpan(content, selStart);
+  if (enclosed) {
+    const openLen = enclosed.contentStart - enclosed.openStart;
+    const beforeTag = content.slice(0, enclosed.openStart);
+    const inner = content.slice(enclosed.contentStart, enclosed.contentEnd);
+    const afterTag = content.slice(enclosed.closeEnd);
+    const next = `${beforeTag}${inner}${afterTag}`;
+    const pos = Math.max(enclosed.openStart, selStart - openLen);
+    return { content: next, nextStart: pos, nextEnd: pos };
+  }
+  return { content, nextStart: selStart, nextEnd: selEnd };
+}
+
+export function findEnclosingFontSpan(
+  content: string,
+  offset: number,
+): {
+  fontId: string;
+  openStart: number;
+  contentStart: number;
+  contentEnd: number;
+  closeEnd: number;
+} | null {
+  const shortRe = /\{f:([A-Za-z0-9_-]+):([^\n{}]*)\}/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = shortRe.exec(content)) !== null) {
+    const openStart = sm.index;
+    const contentStart = openStart + sm[1].length + 4; // `{f:` + id + `:`
+    const contentEnd = contentStart + sm[2].length;
+    const closeEnd = shortRe.lastIndex;
+    if (offset >= contentStart && offset <= contentEnd) {
+      return {
+        fontId: sm[1],
+        openStart,
+        contentStart,
+        contentEnd,
+        closeEnd,
+      };
+    }
+  }
+  const openBefore = content.lastIndexOf('[font:', offset);
+  const closeBefore = content.lastIndexOf('[/font]', offset);
+  if (openBefore !== -1 && openBefore > closeBefore) {
+    const closeTagEnd = content.indexOf(']', openBefore);
+    const closeAfter = content.indexOf('[/font]', offset);
+    if (closeTagEnd !== -1 && closeAfter !== -1) {
+      const fontId = content.slice(openBefore + 6, closeTagEnd).trim();
+      return {
+        fontId,
+        openStart: openBefore,
+        contentStart: closeTagEnd + 1,
+        contentEnd: closeAfter,
+        closeEnd: closeAfter + '[/font]'.length,
+      };
+    }
+  }
+  return null;
+}
+
+const INLINE_FONT_OPEN_AT_END_RE = /(?:\[font:[A-Za-z0-9_-]+\]|\{f:[A-Za-z0-9_-]+:)$/i;
+const INLINE_FONT_CLOSE_AT_START_RE = /^(?:\[\/font\]|\})/i;
+
+function stripInlineFontTags(text: string): string {
+  return text
+    .replace(/\[font:[A-Za-z0-9_-]+\]([\s\S]*?)\[\/font\]/gi, '$1')
+    .replace(/\{f:[A-Za-z0-9_-]+:([^\n{}]*)\}/gi, '$1')
+    .replace(/\[font:[A-Za-z0-9_-]+\]/gi, '')
+    .replace(/\[\/font\]/gi, '');
+}
+
+export function applyFontToMarkdownRange(
+  content: string,
+  selStart: number,
+  selEnd: number,
+  fontId: string,
+): {
+  content: string;
+  nextStart: number;
+  nextEnd: number;
+  mode: 'wrapped' | 'word' | 'open';
+} {
+  const cleanId = fontId.trim().replace(/[^A-Za-z0-9_-]/g, '');
+  if (!cleanId) {
+    return { content, nextStart: selStart, nextEnd: selEnd, mode: 'wrapped' };
+  }
+  const wrapTok = (innerText: string) => {
+    const open = `[font:${cleanId}]`;
+    const close = '[/font]';
+    return { wrapped: `${open}${innerText}${close}`, openLen: open.length };
+  };
+
+  if (selStart < selEnd) {
+    let before = content.slice(0, selStart);
+    let after = content.slice(selEnd);
+    const inner = stripInlineFontTags(content.slice(selStart, selEnd));
+    const mOpen = before.match(INLINE_FONT_OPEN_AT_END_RE);
+    const mClose = after.match(INLINE_FONT_CLOSE_AT_START_RE);
+    if (mOpen && mClose) {
+      before = before.slice(0, before.length - mOpen[0].length);
+      after = after.slice(mClose[0].length);
+    } else {
+      const enclosed = findEnclosingFontSpan(content, selStart);
+      if (enclosed && selEnd <= enclosed.contentEnd) {
+        const leftText = content.slice(enclosed.contentStart, selStart);
+        const rightText = content.slice(selEnd, enclosed.contentEnd);
+        const prefix = leftText ? `[font:${enclosed.fontId}]${leftText}[/font]` : '';
+        const midTok = wrapTok(inner);
+        const suffix = rightText ? `[font:${enclosed.fontId}]${rightText}[/font]` : '';
+        const head = content.slice(0, enclosed.openStart);
+        const tail = content.slice(enclosed.closeEnd);
+        const next = `${head}${prefix}${midTok.wrapped}${suffix}${tail}`;
+        const ns = head.length + prefix.length + midTok.openLen;
+        return { content: next, nextStart: ns, nextEnd: ns + inner.length, mode: 'wrapped' };
+      }
+    }
+    const tok = wrapTok(inner);
+    const next = `${before}${tok.wrapped}${after}`;
+    const ns = before.length + tok.openLen;
+    return { content: next, nextStart: ns, nextEnd: ns + inner.length, mode: 'wrapped' };
+  }
+
+  const wordRange = findWordAtOffset(content, selStart);
+  if (wordRange && wordRange.start < selStart && selStart < wordRange.end) {
+    let before = content.slice(0, wordRange.start);
+    const wordText = content.slice(wordRange.start, wordRange.end);
+    let after = content.slice(wordRange.end);
+    const mOpen = before.match(INLINE_FONT_OPEN_AT_END_RE);
+    const mClose = after.match(INLINE_FONT_CLOSE_AT_START_RE);
+    if (mOpen && mClose) {
+      before = before.slice(0, before.length - mOpen[0].length);
+      after = after.slice(mClose[0].length);
+    }
+    const tok = wrapTok(wordText);
+    const next = `${before}${tok.wrapped}${after}`;
+    const ns = before.length + tok.openLen;
+    return { content: next, nextStart: ns, nextEnd: ns + wordText.length, mode: 'word' };
+  }
+
+  const openTag = `[font:${cleanId}]`;
+  const next = `${content.slice(0, selStart)}${openTag}[/font]${content.slice(selStart)}`;
+  const caret = selStart + openTag.length;
+  return { content: next, nextStart: caret, nextEnd: caret, mode: 'open' };
+}
+
+export function stripFontInMarkdownRange(
+  content: string,
+  selStart: number,
+  selEnd: number,
+): { content: string; nextStart: number; nextEnd: number } {
+  if (selStart < selEnd) {
+    let before = content.slice(0, selStart);
+    let after = content.slice(selEnd);
+    const inner = stripInlineFontTags(content.slice(selStart, selEnd));
+    const mOpen = before.match(INLINE_FONT_OPEN_AT_END_RE);
+    const mClose = after.match(INLINE_FONT_CLOSE_AT_START_RE);
+    if (mOpen && mClose) {
+      before = before.slice(0, before.length - mOpen[0].length);
+      after = after.slice(mClose[0].length);
+    }
+    const next = `${before}${inner}${after}`;
+    return { content: next, nextStart: before.length, nextEnd: before.length + inner.length };
+  }
+
+  const enclosed = findEnclosingFontSpan(content, selStart);
+  if (enclosed) {
+    const openLen = enclosed.contentStart - enclosed.openStart;
+    const next = `${content.slice(0, enclosed.openStart)}${content.slice(enclosed.contentStart, enclosed.contentEnd)}${content.slice(enclosed.closeEnd)}`;
+    const pos = Math.max(enclosed.openStart, selStart - openLen);
+    return { content: next, nextStart: pos, nextEnd: pos };
+  }
+  return { content, nextStart: selStart, nextEnd: selEnd };
+}
+
+export function pruneEmptyFontTags(text: string): string {
+  return text.replace(/\[font:[A-Za-z0-9_-]+\]\[\/font\]|\{f:[A-Za-z0-9_-]+:\}/gi, '');
+}

@@ -31,6 +31,7 @@ export async function renderNoteToJpgDataUrl(
 
   const prepared: DrawLine[] = [];
   let inCode = false;
+  let codeFenceChar = '';
 
   const wrapPush = (text: string, font: string, color: string, lineH: number, indent = 0, isCode = false) => {
     ctx.font = font;
@@ -50,9 +51,18 @@ export async function renderNoteToJpgDataUrl(
 
   for (const raw of lines) {
     const trimmed = raw.trimStart();
-    if (trimmed.startsWith('```')) {
-      inCode = !inCode;
-      continue;
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      const fc = trimmed[0];
+      if (!inCode) {
+        inCode = true;
+        codeFenceChar = fc;
+        continue;
+      }
+      if (fc === codeFenceChar && trimmed.trim().split('').every((c) => c === fc)) {
+        inCode = false;
+        codeFenceChar = '';
+        continue;
+      }
     }
     if (inCode) {
       wrapPush(raw || ' ', '14px Consolas, monospace', theme.accent, 22, 14, true);

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { CornerDownLeft, Zap } from 'lucide-react';
+import { Code2, CornerDownLeft, Link2, Zap } from 'lucide-react';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import type { CodeCompletionCandidate } from '../utils/codeMirrorLanguages';
 import type { WordSuggestionItem } from '../utils/wordAutocomplete';
 import type { SlashCommandItem } from '../utils/wikiFeatures';
 
@@ -17,7 +18,7 @@ export interface SimpleCompletionItem {
 }
 
 interface AutocompletePopupProps {
-  kind: 'word' | 'wiki' | 'tag' | 'slash';
+  kind: 'word' | 'wiki' | 'tag' | 'slash' | 'code';
   theme: NotesThemePreset;
   anchor: CaretPopupAnchor | null;
   activeIndex: number;
@@ -26,9 +27,12 @@ interface AutocompletePopupProps {
   wordSuggestions?: WordSuggestionItem[];
   simpleSuggestions?: SimpleCompletionItem[];
   slashSuggestions?: SlashCommandItem[];
+  codeSuggestions?: CodeCompletionCandidate[];
+  codeLangLabel?: string;
   onSelectWord?: (item: WordSuggestionItem) => void;
   onSelectSimple?: (insert: string) => void;
   onSelectSlash?: (item: SlashCommandItem) => void;
+  onSelectCode?: (item: CodeCompletionCandidate) => void;
 }
 
 function renderHighlightedLabel(
@@ -83,18 +87,23 @@ export const AutocompletePopup: React.FC<AutocompletePopupProps> = ({
   wordSuggestions = [],
   simpleSuggestions = [],
   slashSuggestions = [],
+  codeSuggestions = [],
+  codeLangLabel = 'Code',
   onSelectWord,
   onSelectSimple,
   onSelectSlash,
+  onSelectCode,
 }) => {
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const count =
     kind === 'word'
       ? wordSuggestions.length
-      : kind === 'slash'
-      ? slashSuggestions.length
-      : simpleSuggestions.length;
+      : kind === 'code'
+        ? codeSuggestions.length
+        : kind === 'slash'
+          ? slashSuggestions.length
+          : simpleSuggestions.length;
 
   useEffect(() => {
     const container = listRef.current;
@@ -107,7 +116,7 @@ export const AutocompletePopup: React.FC<AutocompletePopupProps> = ({
 
   if (count === 0 || typeof document === 'undefined') return null;
 
-  const width = kind === 'word' ? 300 : 320;
+  const width = kind === 'word' ? 300 : kind === 'code' ? 340 : 320;
   const estHeight = Math.min(248, count * 29 + (kind === 'word' ? 12 : 34));
 
   let left = anchor ? anchor.left : 80;
@@ -148,16 +157,66 @@ export const AutocompletePopup: React.FC<AutocompletePopupProps> = ({
       }}
     >
       {kind !== 'word' && (
-        <div className="px-2 py-0.5 text-[10px] font-semibold uppercase" style={{ color: theme.muted }}>
-          {kind === 'slash'
-            ? 'Menu / Commandes rapides (↑/↓/Entrée)'
-            : kind === 'wiki'
-            ? isTransclusion
+        <div className="px-2 py-0.5 text-[10px] font-semibold uppercase flex items-center gap-1.5" style={{ color: theme.muted }}>
+          {kind === 'code' ? (
+            <>
+              <Code2 className="w-3 h-3" style={{ color: theme.accent }} />
+              <span>CodeMirror · {codeLangLabel} (Tab/Entrée)</span>
+            </>
+          ) : kind === 'slash' ? (
+            'Menu / Commandes rapides (↑/↓/Entrée)'
+          ) : kind === 'wiki' ? (
+            isTransclusion
               ? 'Transclusion ![[Note#Section]]'
               : 'Lien Wiki [[Note#Section]]'
-            : 'Tags #hiérarchie'}
+          ) : (
+            'Tags #hiérarchie'
+          )}
         </div>
       )}
+
+      {kind === 'code' &&
+        codeSuggestions.map((item, idx) => {
+          const isActive = idx === activeIndex;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-ac-row={idx}
+              onMouseEnter={() => onHoverIndex?.(idx)}
+              onClick={() => onSelectCode?.(item)}
+              className="w-full text-left px-2 py-1 rounded-md text-xs cursor-pointer flex items-center gap-2 transition-colors"
+              style={{
+                color: theme.text,
+                background: isActive ? theme.accentSoft : 'transparent',
+                outline: isActive ? `1px solid ${theme.accent}` : 'none',
+              }}
+            >
+              <span
+                className="text-[9px] font-mono font-bold px-1 py-0.5 rounded shrink-0"
+                style={{ background: theme.appBg, color: theme.accent }}
+              >
+                {item.kindBadge}
+              </span>
+              <span className="font-mono text-[11.5px] truncate flex-1 min-w-0">
+                {renderHighlightedLabel(item.label, item.matchedIndices, theme.accent)}
+              </span>
+              <span
+                className="text-[10px] truncate max-w-[100px] shrink-0"
+                style={{ color: theme.muted }}
+                title={item.detail}
+              >
+                {item.detail}
+              </span>
+              {isActive && (
+                <CornerDownLeft
+                  className="w-3.5 h-3.5 shrink-0 opacity-85"
+                  style={{ color: theme.accent }}
+                />
+              )}
+            </button>
+          );
+        })}
 
       {kind === 'word' &&
         wordSuggestions.map((item, idx) => {
@@ -181,6 +240,11 @@ export const AutocompletePopup: React.FC<AutocompletePopupProps> = ({
                   className="w-3.5 h-3.5 shrink-0"
                   style={{ color: theme.accent }}
                 />
+              ) : item.kind === 'wikilink' ? (
+                <Link2
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: theme.accent }}
+                />
               ) : (
                 <span
                   className="text-[10px] font-mono font-semibold shrink-0 w-5 text-center rounded"
@@ -194,11 +258,11 @@ export const AutocompletePopup: React.FC<AutocompletePopupProps> = ({
                 {renderHighlightedLabel(item.label, item.matchedIndices, theme.accent)}
               </span>
 
-              {item.kind === 'snippet' && item.sourceLabel && (
+              {(item.kind === 'snippet' || item.kind === 'wikilink') && item.sourceLabel && (
                 <span
                   className="text-[10px] truncate max-w-[92px] shrink-0"
                   style={{ color: theme.muted }}
-                  title={item.preview || item.sourceLabel}
+                  title={item.preview || item.insertText || item.sourceLabel}
                 >
                   {item.sourceLabel}
                 </span>

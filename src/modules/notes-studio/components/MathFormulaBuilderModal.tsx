@@ -69,6 +69,13 @@ import {
   solveChemistryEquilibrium,
   type PhMode,
 } from '../utils/chemistryEngine';
+import {
+  analyzeBinaryNumber,
+  buildTruthTableAndKarnaugh,
+  computeCacheGeometry,
+  evaluateInteractiveCircuit,
+  simulateCpuPipeline,
+} from '../utils/compArchEngine';
 import { LatexFreeFormulaEditor } from './LatexFreeFormulaEditor';
 import { MathBlockView, MermaidBlockView } from './MathMermaidRenderer';
 import {
@@ -1163,6 +1170,58 @@ export const MathFormulaBuilderModal: React.FC<MathFormulaBuilderModalProps> = (
   const [activeVarField, setActiveVarField] = useState<'x' | 'sign' | 'fx'>('fx');
   const [chemDraft, setChemDraft] = useState<string>('2H2 + O2 -> 2H2O');
   const [circuitDraft, setCircuitDraft] = useState<string>('[V:5V] -- [R:220Ω] -- [LED] -- [GND]');
+  const [archSubTab, setArchSubTab] = useState<'circuit' | 'binary' | 'kmap' | 'pipeline' | 'cache'>('circuit');
+  const [archToggledInputs, setArchToggledInputs] = useState<Record<string, 0 | 1>>({});
+  const [binInput, setBinInput] = useState<string>('-42');
+  const [binBits, setBinBits] = useState<8 | 16 | 32>(8);
+  const [kmapVars, setKmapVars] = useState<2 | 3 | 4>(3);
+  const [kmapExpr, setKmapExpr] = useState<string>('(A AND B) OR (NOT A AND C)');
+  const [kmapOverrides, setKmapOverrides] = useState<Array<0 | 1> | null>(null);
+  const [pipelineText, setPipelineText] = useState<string>('LW R1, 0(R2)\nADD R3, R1, R4\nSUB R5, R3, R6\nOR R7, R5, R8');
+  const [pipelineForwarding, setPipelineForwarding] = useState<boolean>(true);
+  const [cacheAddrBits, setCacheAddrBits] = useState<number>(32);
+  const [cacheSizeBytes, setCacheSizeBytes] = useState<number>(4096);
+  const [cacheBlockBytes, setCacheBlockBytes] = useState<number>(64);
+  const [cacheWays, setCacheWays] = useState<number>(4);
+  const [cacheHitNs, setCacheHitNs] = useState<number>(1);
+  const [cacheMissPct, setCacheMissPct] = useState<number>(5);
+  const [cacheMissPenaltyNs, setCacheMissPenaltyNs] = useState<number>(40);
+
+  const archBinResult = useMemo(() => analyzeBinaryNumber(binInput, binBits), [binInput, binBits]);
+  const archKmapResult = useMemo(
+    () => buildTruthTableAndKarnaugh(kmapVars, kmapOverrides ?? undefined, kmapExpr),
+    [kmapVars, kmapOverrides, kmapExpr],
+  );
+  const archPipelineResult = useMemo(
+    () => simulateCpuPipeline(pipelineText.split('\n'), pipelineForwarding),
+    [pipelineText, pipelineForwarding],
+  );
+  const archCacheResult = useMemo(
+    () =>
+      computeCacheGeometry({
+        addressBits: cacheAddrBits,
+        cacheBytes: cacheSizeBytes,
+        blockBytes: cacheBlockBytes,
+        ways: cacheWays,
+        hitTimeNs: cacheHitNs,
+        missRatePct: cacheMissPct,
+        missPenaltyNs: cacheMissPenaltyNs,
+      }),
+    [cacheAddrBits, cacheSizeBytes, cacheBlockBytes, cacheWays, cacheHitNs, cacheMissPct, cacheMissPenaltyNs],
+  );
+  const archCircuitEval = useMemo(() => {
+    const tokens = circuitDraft
+      .trim()
+      .split(/\s*--\s*|\s*->\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nodes = tokens.map((raw) => {
+      const m = raw.match(/^\[([A-Za-z0-9_]+)(?::([^\]]+))?\]$/);
+      if (m) return { kind: m[1].toUpperCase(), val: m[2] || '' };
+      return { kind: 'TXT', val: raw.replace(/^\[|\]$/g, '') };
+    });
+    return { nodes, evalState: evaluateInteractiveCircuit(nodes, archToggledInputs) };
+  }, [circuitDraft, archToggledInputs]);
   const [plot3dDraft, setPlot3dDraft] = useState<string>('xmin=-3\nxmax=3\nymin=-3\nymax=3\nz = sin(sqrt(x^2 + y^2))');
   const [chartDraft, setChartDraft] = useState<string>('type=scatter\ntitle=Chute libre (Mesures TP)\nxlabel=Temps (s)\nylabel=Distance (m)\nregression=true\n0, 0\n1, 4.9\n2, 19.6\n3, 44.1\n4, 78.4');
   const plotTaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -3161,50 +3220,515 @@ export const MathFormulaBuilderModal: React.FC<MathFormulaBuilderModalProps> = (
                   </div>
                 )}
                 {scienceTool === 'circuit' && (
-                  <>
-                    <div className="font-bold" style={{ color: theme.heading }}>Composants du circuit / logique</div>
-                    <input
-                      ref={circuitRef}
-                      type="text"
-                      value={circuitDraft}
-                      onChange={(e) => setCircuitDraft(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-lg border font-mono outline-none"
-                      style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
-                    />
-                    <div className="flex flex-wrap gap-1">
-                      {['Ω', 'µF', 'mA', ' -- ', '[R:1kΩ]', '[C:10µF]', '[LED]', '[GND]', '[AND]', '[OR]', '[NOT]'].map((sym) => (
-                        <button
-                          key={sym}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            insertIntoScienceInput(circuitRef.current, circuitDraft, setCircuitDraft, sym);
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-1.5 pb-1.5 border-b" style={{ borderColor: theme.border }}>
+                      {(
+                        [
+                          { id: 'circuit', label: 'Portes & Circuits' },
+                          { id: 'binary', label: 'Binaire / C2 / IEEE 754' },
+                          { id: 'kmap', label: 'Table & Karnaugh' },
+                          { id: 'pipeline', label: 'Pipeline CPU (IF..WB)' },
+                          { id: 'cache', label: 'Mémoire Cache & AMAT' },
+                        ] as const
+                      ).map((tab) => {
+                        const active = archSubTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setArchSubTab(tab.id)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors"
+                            style={{
+                              background: active ? theme.accent : theme.cardBg,
+                              borderColor: active ? theme.accent : theme.border,
+                              color: active ? '#fff' : theme.text,
+                            }}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {archSubTab === 'circuit' && (
+                      <>
+                        <div className="font-bold" style={{ color: theme.heading }}>
+                          Atelier Portes Logiques & Circuits interactifs
+                        </div>
+                        <input
+                          ref={circuitRef}
+                          type="text"
+                          value={circuitDraft}
+                          onChange={(e) => {
+                            setCircuitDraft(e.target.value);
+                            setArchToggledInputs({});
                           }}
-                          className="px-2 py-0.5 rounded border font-mono text-[10.5px] cursor-pointer hover:opacity-85"
-                          style={{ background: theme.cardBg, borderColor: theme.border, color: theme.accent }}
-                        >
-                          {sym.trim()}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        '[V:5V] -- [R:220Ω] -- [LED] -- [GND]',
-                        '[V:12V] -- [R:1kΩ] -- [C:10µF] -- [GND]',
-                        '[IN:A] -- [AND] -- [NOT] -- [OUT:Y]',
-                      ].map((cStr) => (
-                        <button
-                          key={cStr}
-                          type="button"
-                          onClick={() => setCircuitDraft(cStr)}
-                          className="px-2 py-1 rounded-lg border font-mono text-[11px] cursor-pointer hover:opacity-85"
-                          style={{ background: theme.cardBg, borderColor: theme.border }}
-                        >
-                          {cStr}
-                        </button>
-                      ))}
-                    </div>
-                  </>
+                          className="w-full px-2.5 py-2 rounded-lg border font-mono outline-none"
+                          style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            'Ω',
+                            'µF',
+                            'mA',
+                            ' -- ',
+                            '[IN:A=1]',
+                            '[SW:B=0]',
+                            '[AND]',
+                            '[OR]',
+                            '[NAND]',
+                            '[NOR]',
+                            '[XOR]',
+                            '[NOT]',
+                            '[DFF]',
+                            '[MUX]',
+                            '[OUT:S]',
+                            '[R:1kΩ]',
+                            '[C:10µF]',
+                            '[LED]',
+                            '[GND]',
+                          ].map((sym) => (
+                            <button
+                              key={sym}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                insertIntoScienceInput(circuitRef.current, circuitDraft, setCircuitDraft, sym);
+                              }}
+                              className="px-2 py-0.5 rounded border font-mono text-[10.5px] cursor-pointer hover:opacity-85"
+                              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.accent }}
+                            >
+                              {sym.trim()}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            '[IN:A=1] -- [IN:B=0] -- [XOR] -- [LED]',
+                            '[IN:A=1] -- [IN:B=1] -- [NAND] -- [NOT] -- [OUT:Y]',
+                            '[IN:CLK=1] -- [DFF] -- [MUX] -- [OUT:Q]',
+                            '[V:5V] -- [R:220Ω] -- [LED] -- [GND]',
+                            '[V:12V] -- [R1:1kΩ] -- [R2:2kΩ] -- [GND]',
+                            '[V:12V] -- [R:1kΩ] -- [C:10µF] -- [GND]',
+                          ].map((cStr) => (
+                            <button
+                              key={cStr}
+                              type="button"
+                              onClick={() => {
+                                setCircuitDraft(cStr);
+                                setArchToggledInputs({});
+                              }}
+                              className="px-2 py-1 rounded-lg border font-mono text-[11px] cursor-pointer hover:opacity-85"
+                              style={{ background: theme.cardBg, borderColor: theme.border }}
+                            >
+                              {cStr}
+                            </button>
+                          ))}
+                        </div>
+                        {archCircuitEval.nodes.length > 0 && (
+                          <div className="p-2.5 rounded-xl border space-y-2" style={{ background: theme.appBg, borderColor: theme.border }}>
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold" style={{ color: theme.heading }}>
+                                Simulation temps réel (cliquer sur IN / SW pour basculer 0 ↔ 1)
+                              </span>
+                              {archCircuitEval.evalState.outputSummary && (
+                                <span
+                                  className="px-2 py-0.5 rounded font-bold"
+                                  style={{ background: theme.accentSoft, color: theme.accent }}
+                                >
+                                  {archCircuitEval.evalState.outputSummary}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {archCircuitEval.nodes.map((node, idx) => {
+                                const state = archCircuitEval.evalState.nodeStates[idx];
+                                const clickable = node.kind === 'IN' || node.kind === 'SW' || node.kind === 'V';
+                                return (
+                                  <React.Fragment key={`${node.kind}-${idx}`}>
+                                    {idx > 0 && (
+                                      <span
+                                        className="font-mono font-bold text-xs"
+                                        style={{
+                                          color: archCircuitEval.evalState.wireStates[idx - 1] === 1 ? '#10b981' : theme.muted,
+                                        }}
+                                      >
+                                        ━━▶
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={!clickable}
+                                      onClick={() => {
+                                        if (!clickable) return;
+                                        const key = `${idx}:${node.val}`;
+                                        const curBit = state ?? 1;
+                                        setArchToggledInputs((prev) => ({
+                                          ...prev,
+                                          [key]: curBit === 1 ? 0 : 1,
+                                        }));
+                                      }}
+                                      className={`px-2.5 py-1 rounded-lg border font-mono text-[11px] font-bold ${
+                                        clickable ? 'cursor-pointer hover:scale-105 transition-transform' : 'cursor-default'
+                                      }`}
+                                      style={{
+                                        background: state === 1 ? 'rgba(16,185,129,0.16)' : theme.cardBg,
+                                        borderColor: state === 1 ? '#10b981' : theme.border,
+                                        color: state === 1 ? '#10b981' : theme.text,
+                                      }}
+                                    >
+                                      {node.kind}
+                                      {node.val ? `:${node.val}` : ''}
+                                      {state !== null ? ` [${state}]` : ''}
+                                    </button>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                            {archCircuitEval.evalState.analogSummary.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {archCircuitEval.evalState.analogSummary.map((line) => (
+                                  <span
+                                    key={line}
+                                    className="px-2 py-0.5 rounded border font-mono text-[10.5px]"
+                                    style={{ background: theme.cardBg, borderColor: theme.border, color: theme.heading }}
+                                  >
+                                    {line}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {archSubTab === 'binary' && (
+                      <div className="space-y-2.5">
+                        <div className="font-bold" style={{ color: theme.heading }}>
+                          Codage Binaire, Complément à 2 & IEEE 754 (float32)
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={binInput}
+                            onChange={(e) => setBinInput(e.target.value)}
+                            placeholder="Ex: -42, 0xFF, 0b101101, 3.14"
+                            className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none"
+                            style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                          />
+                          {([8, 16, 32] as const).map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => setBinBits(b)}
+                              className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
+                              style={{
+                                background: binBits === b ? theme.accentSoft : theme.cardBg,
+                                borderColor: binBits === b ? theme.accent : theme.border,
+                                color: binBits === b ? theme.accent : theme.text,
+                              }}
+                            >
+                              {b} bits
+                            </button>
+                          ))}
+                        </div>
+                        <div className="p-2.5 rounded-xl border space-y-1.5 font-mono text-[11px]" style={{ background: theme.appBg, borderColor: theme.border }}>
+                          <div>
+                            <span style={{ color: theme.muted }}>Décimal : </span>
+                            <strong style={{ color: theme.heading }}>{archBinResult.decimal}</strong> ·{' '}
+                            <span style={{ color: theme.muted }}>Hex : </span>
+                            <strong style={{ color: theme.accent }}>{archBinResult.hex}</strong> ·{' '}
+                            <span style={{ color: theme.muted }}>Octal : </span>
+                            <strong>{archBinResult.octal}</strong>
+                          </div>
+                          <div>
+                            <span style={{ color: theme.muted }}>Complément à 2 ({archBinResult.bits}b) : </span>
+                            <strong style={{ color: theme.heading }}>
+                              {archBinResult.twosComplementBin.replace(/(.{4})/g, '$1 ').trim()}
+                            </strong>
+                          </div>
+                          {archBinResult.ieee754 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-1">
+                              <span style={{ color: theme.muted }}>IEEE 754 :</span>
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 font-bold" title="Bit de signe">
+                                S={archBinResult.ieee754.signBit}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold" title="Exposant biaisé +127">
+                                E={archBinResult.ieee754.exponentBits} (e={archBinResult.ieee754.exponentVal})
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold" title="Mantisse (23 bits)">
+                                M={archBinResult.ieee754.mantissaBits}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {archSubTab === 'kmap' && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold" style={{ color: theme.heading }}>
+                            Table de vérité & Simplification de Karnaugh
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {([2, 3, 4] as const).map((nv) => (
+                              <button
+                                key={nv}
+                                type="button"
+                                onClick={() => {
+                                  setKmapVars(nv);
+                                  setKmapOverrides(null);
+                                }}
+                                className="px-2 py-0.5 rounded border text-[11px] font-bold cursor-pointer"
+                                style={{
+                                  background: kmapVars === nv ? theme.accentSoft : theme.cardBg,
+                                  borderColor: kmapVars === nv ? theme.accent : theme.border,
+                                  color: kmapVars === nv ? theme.accent : theme.text,
+                                }}
+                              >
+                                {nv} var
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={kmapExpr}
+                          onChange={(e) => {
+                            setKmapExpr(e.target.value);
+                            setKmapOverrides(null);
+                          }}
+                          placeholder="Ex: (A AND B) OR (NOT A AND C)"
+                          className="w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none"
+                          style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                        />
+                        <div className="p-2 rounded-lg border font-mono text-xs" style={{ background: theme.accentSoft, borderColor: theme.accent, color: theme.accent }}>
+                          Forme simplifiée minimale (Quine-McCluskey) : <strong>S = {archKmapResult.simplifiedSop}</strong>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto rounded-lg border" style={{ borderColor: theme.border }}>
+                          <table className="w-full text-center font-mono text-[11px]">
+                            <thead>
+                              <tr style={{ background: theme.cardBg, color: theme.heading }}>
+                                {archKmapResult.varNames.map((vn) => (
+                                  <th key={vn} className="py-1 px-2 border-b" style={{ borderColor: theme.border }}>
+                                    {vn}
+                                  </th>
+                                ))}
+                                <th className="py-1 px-2 border-b" style={{ borderColor: theme.border }}>
+                                  S (cliquer)
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {archKmapResult.rows.map((row, idx) => (
+                                <tr key={idx} className="border-b last:border-b-0" style={{ borderColor: theme.border }}>
+                                  {row.inputs.map((inp, i2) => (
+                                    <td key={i2} className="py-0.5 px-2">
+                                      {inp}
+                                    </td>
+                                  ))}
+                                  <td className="py-0.5 px-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const base = kmapOverrides ?? archKmapResult.rows.map((r) => r.output);
+                                        const next = [...base];
+                                        next[idx] = next[idx] === 1 ? 0 : 1;
+                                        setKmapOverrides(next);
+                                      }}
+                                      className="px-2 py-0.2 rounded font-bold cursor-pointer"
+                                      style={{
+                                        background: row.output === 1 ? 'rgba(16,185,129,0.2)' : theme.cardBg,
+                                        color: row.output === 1 ? '#10b981' : theme.muted,
+                                      }}
+                                    >
+                                      {row.output}
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {archSubTab === 'pipeline' && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold" style={{ color: theme.heading }}>
+                            Simulateur Pipeline CPU 5 étages (IF · ID · EX · MEM · WB)
+                          </span>
+                          <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={pipelineForwarding}
+                              onChange={(e) => setPipelineForwarding(e.target.checked)}
+                            />
+                            Forwarding (Contournement EX/MEM)
+                          </label>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={pipelineText}
+                          onChange={(e) => setPipelineText(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none resize-none"
+                          style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                        />
+                        <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded border" style={{ background: theme.cardBg, borderColor: theme.border }}>
+                            Cycles totaux : <strong style={{ color: theme.accent }}>{archPipelineResult.totalCycles}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded border" style={{ background: theme.cardBg, borderColor: theme.border }}>
+                            CPI : <strong style={{ color: theme.heading }}>{archPipelineResult.cpi}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded border" style={{ background: theme.cardBg, borderColor: theme.border }}>
+                            Aléas RAW : <strong style={{ color: archPipelineResult.hazardsCount > 0 ? '#f59e0b' : '#10b981' }}>{archPipelineResult.hazardsCount}</strong>
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto rounded-lg border p-2" style={{ background: theme.appBg, borderColor: theme.border }}>
+                          <table className="w-full font-mono text-[10.5px]">
+                            <tbody>
+                              {archPipelineResult.rows.map((r, rIdx) => (
+                                <tr key={rIdx}>
+                                  <td className="pr-2 py-0.5 whitespace-nowrap font-bold" style={{ color: theme.heading }}>
+                                    {r.raw}
+                                  </td>
+                                  {Array.from({ length: archPipelineResult.totalCycles }, (_, cIdx) => {
+                                    const cyc = cIdx + 1;
+                                    const stageOffset = cyc - r.startCycle;
+                                    const isStall =
+                                      r.stallCycles > 0 &&
+                                      cyc >= r.startCycle - r.stallCycles &&
+                                      cyc < r.startCycle;
+                                    const label = isStall
+                                      ? 'STL'
+                                      : stageOffset >= 0 && stageOffset < 5
+                                        ? r.stages[stageOffset]
+                                        : '';
+                                    return (
+                                      <td
+                                        key={cIdx}
+                                        className="px-1 py-0.5 text-center border"
+                                        style={{
+                                          borderColor: theme.border,
+                                          background: isStall
+                                            ? 'rgba(245,158,11,0.2)'
+                                            : label
+                                              ? theme.accentSoft
+                                              : 'transparent',
+                                          color: isStall ? '#f59e0b' : label ? theme.accent : theme.muted,
+                                        }}
+                                      >
+                                        {label || '·'}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {archSubTab === 'cache' && (
+                      <div className="space-y-2.5">
+                        <div className="font-bold" style={{ color: theme.heading }}>
+                          Organisation Mémoire Cache (Tag / Index / Offset) & AMAT
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                          <label className="space-y-0.5">
+                            <span style={{ color: theme.muted }}>Bits d'adresse</span>
+                            <input
+                              type="number"
+                              value={cacheAddrBits}
+                              onChange={(e) => setCacheAddrBits(Number(e.target.value) || 32)}
+                              className="w-full px-2 py-1 rounded border font-mono outline-none"
+                              style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span style={{ color: theme.muted }}>Taille Cache (octets)</span>
+                            <input
+                              type="number"
+                              value={cacheSizeBytes}
+                              onChange={(e) => setCacheSizeBytes(Number(e.target.value) || 1024)}
+                              className="w-full px-2 py-1 rounded border font-mono outline-none"
+                              style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span style={{ color: theme.muted }}>Taille Bloc (octets)</span>
+                            <input
+                              type="number"
+                              value={cacheBlockBytes}
+                              onChange={(e) => setCacheBlockBytes(Number(e.target.value) || 64)}
+                              className="w-full px-2 py-1 rounded border font-mono outline-none"
+                              style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span style={{ color: theme.muted }}>Associativité (ways)</span>
+                            <input
+                              type="number"
+                              value={cacheWays}
+                              onChange={(e) => setCacheWays(Number(e.target.value) || 1)}
+                              className="w-full px-2 py-1 rounded border font-mono outline-none"
+                              style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span style={{ color: theme.muted }}>Hit Time (ns)</span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={cacheHitNs}
+                              onChange={(e) => setCacheHitNs(Number(e.target.value) || 0)}
+                              className="w-full px-2 py-1 rounded border font-mono outline-none"
+                              style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span style={{ color: theme.muted }}>Miss Rate (%) / Pénalité (ns)</span>
+                            <div className="flex gap-1">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={cacheMissPct}
+                                onChange={(e) => setCacheMissPct(Number(e.target.value) || 0)}
+                                className="w-1/2 px-1.5 py-1 rounded border font-mono outline-none"
+                                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                              />
+                              <input
+                                type="number"
+                                value={cacheMissPenaltyNs}
+                                onChange={(e) => setCacheMissPenaltyNs(Number(e.target.value) || 0)}
+                                className="w-1/2 px-1.5 py-1 rounded border font-mono outline-none"
+                                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+                              />
+                            </div>
+                          </label>
+                        </div>
+                        <div className="flex rounded-lg overflow-hidden border text-center font-mono text-[11px] font-bold" style={{ borderColor: theme.border }}>
+                          <div className="flex-1 py-1.5 bg-indigo-500/20 text-indigo-300 border-r" style={{ borderColor: theme.border }}>
+                            Tag : {archCacheResult.tagBits} bits
+                          </div>
+                          <div className="px-4 py-1.5 bg-amber-500/20 text-amber-300 border-r" style={{ borderColor: theme.border }}>
+                            Index : {archCacheResult.indexBits} bits ({archCacheResult.numSets} sets)
+                          </div>
+                          <div className="px-4 py-1.5 bg-emerald-500/20 text-emerald-300">
+                            Offset : {archCacheResult.offsetBits} bits
+                          </div>
+                        </div>
+                        <div className="text-xs font-semibold" style={{ color: theme.heading }}>
+                          Temps moyen d'accès mémoire (AMAT) = <span style={{ color: theme.accent }}>{archCacheResult.amatNs} ns</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -3837,6 +4361,18 @@ export const MathFormulaBuilderModal: React.FC<MathFormulaBuilderModalProps> = (
                       }
                     } catch {
                       onInsert(`\n$$\\ce{${chemDraft.trim()}}$$\n`);
+                    }
+                  } else if (scienceTool === 'circuit') {
+                    if (archSubTab === 'binary') {
+                      onInsert(`\n${archBinResult.markdown}\n`);
+                    } else if (archSubTab === 'kmap') {
+                      onInsert(`\n${archKmapResult.markdown}\n`);
+                    } else if (archSubTab === 'pipeline') {
+                      onInsert(`\n${archPipelineResult.markdown}\n`);
+                    } else if (archSubTab === 'cache') {
+                      onInsert(`\n${archCacheResult.markdown}\n`);
+                    } else {
+                      onInsert(`\n\`\`\`circuit\n${circuitDraft.trim()}\n\`\`\`\n`);
                     }
                   } else {
                     onInsert(`\n\`\`\`circuit\n${circuitDraft.trim()}\n\`\`\`\n`);

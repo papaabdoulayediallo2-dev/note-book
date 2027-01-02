@@ -273,6 +273,27 @@ pub struct NotesStudioConfig {
     pub typewriter_mode: bool,
     #[serde(default = "default_true")]
     pub split_scroll_sync: bool,
+    #[serde(default = "default_page_layout_mode")]
+    pub page_layout_mode: String,
+    #[serde(default = "default_page_format")]
+    pub page_format: String,
+    #[serde(default = "default_paper_template")]
+    pub paper_template: String,
+    #[serde(default = "default_paper_tint")]
+    pub paper_tint: String,
+}
+
+fn default_page_layout_mode() -> String {
+    "continuous".to_string()
+}
+fn default_page_format() -> String {
+    "a4_portrait".to_string()
+}
+fn default_paper_template() -> String {
+    "blank".to_string()
+}
+fn default_paper_tint() -> String {
+    "theme".to_string()
 }
 
 impl Default for NotesStudioConfig {
@@ -300,6 +321,10 @@ impl Default for NotesStudioConfig {
             highlight_active_line: false,
             typewriter_mode: false,
             split_scroll_sync: true,
+            page_layout_mode: default_page_layout_mode(),
+            page_format: default_page_format(),
+            paper_template: default_paper_template(),
+            paper_tint: default_paper_tint(),
         }
     }
 }
@@ -2375,8 +2400,8 @@ Note-Book réunit une écriture Markdown fluide, un Wiki personnel, des bases re
 - [x] Créer votre premier espace de notes hors-ligne sans compte
 - [ ] Cliquer sur un hashtag dans la barre latérale ou ajouter `#travail/idees`
 - [ ] Tester le **Mode Lecture Épuré** (masque la syntaxe Markdown)
-  - [ ] Ouvrir une note dans une fenêtre détachée séparée
-  - [ ] Chiffrer une note sensible avec un mot de passe AES-256
+- [ ] Ouvrir une note dans une fenêtre détachée séparée
+- [ ] Chiffrer une note sensible avec un mot de passe AES-256
 
 ## Tableau & Blocs de Code
 | Fonctionnalité | Statut | Export |

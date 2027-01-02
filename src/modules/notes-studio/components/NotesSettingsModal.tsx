@@ -4,6 +4,15 @@ import { isTauriRuntime, notesThemeToAppTheme, setAppTheme } from '@shared';
 import { notesApi } from '../api';
 import type { NotesStudioConfig, OfficeEngineStatus } from '../types';
 import {
+  PAGE_FORMATS_CATALOG,
+  PAPER_TEMPLATES_CATALOG,
+  PAPER_TINTS_CATALOG,
+  type PageFormatId,
+  type PageLayoutMode,
+  type PaperTemplateId,
+  type PaperTintId,
+} from '../utils/inkNotebookEngine';
+import {
   APP_ICON_OPTIONS,
   BODY_FONT_OPTIONS,
   CODE_FONT_OPTIONS,
@@ -124,7 +133,7 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
           {/* Themes */}
           <div>
             <div className="font-semibold mb-2" style={{ color: theme.heading }}>
-              Thème visuel (Clair / Sépia / Sombre / Nord / OLED)
+              Thème visuel (Clair · Sépia · Sombre · Darcula · Dracula · Monokai · Nord · OLED…)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {NOTES_THEME_PRESETS.map((preset) => (
@@ -364,6 +373,61 @@ export const NotesSettingsModal: React.FC<NotesSettingsModalProps> = ({
                 <option value="updated_desc">Modifiées récemment</option>
                 <option value="created_desc">Créées récemment</option>
                 <option value="title_asc">Alphabétique (A-Z)</option>
+              </select>
+            </label>
+          </div>
+
+          {/* Page Layout Mode & Paper Panoply Defaults */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t" style={{ borderColor: theme.border }}>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Affichage par défaut</span>
+              <select
+                value={draft.page_layout_mode ?? 'continuous'}
+                onChange={(e) => setDraft((d) => ({ ...d, page_layout_mode: e.target.value as PageLayoutMode }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                <option value="continuous">Défilement continu</option>
+                <option value="paged">Mode Pages (Feuilles)</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Format de feuille</span>
+              <select
+                value={draft.page_format ?? 'a4_portrait'}
+                onChange={(e) => setDraft((d) => ({ ...d, page_format: e.target.value as PageFormatId }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                {PAGE_FORMATS_CATALOG.map((f) => (
+                  <option key={f.id} value={f.id}>{f.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Type de page par défaut</span>
+              <select
+                value={draft.paper_template ?? 'blank'}
+                onChange={(e) => setDraft((d) => ({ ...d, paper_template: e.target.value as PaperTemplateId }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                {PAPER_TEMPLATES_CATALOG.map((t) => (
+                  <option key={t.id} value={t.id}>{t.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span style={{ color: theme.muted }}>Teinte du papier</span>
+              <select
+                value={draft.paper_tint ?? 'theme'}
+                onChange={(e) => setDraft((d) => ({ ...d, paper_tint: e.target.value as PaperTintId }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{ background: theme.appBg, borderColor: theme.border, color: theme.text }}
+              >
+                {PAPER_TINTS_CATALOG.map((pt) => (
+                  <option key={pt.id} value={pt.id}>{pt.label}</option>
+                ))}
               </select>
             </label>
           </div>

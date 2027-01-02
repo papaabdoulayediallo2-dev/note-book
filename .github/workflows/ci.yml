@@ -10,6 +10,7 @@ jobs:
   verify:
     name: Frontend & Cross-Platform Rust Check
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -23,6 +24,10 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Linux system dependencies (WebKitGTK)
         if: runner.os == 'Linux'
@@ -41,3 +46,6 @@ jobs:
 
       - name: Verify Rust compilation
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: Run Rust library tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib

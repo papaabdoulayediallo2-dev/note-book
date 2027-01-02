@@ -10,7 +10,7 @@ export interface IndexedWordEntry {
 
 export interface WordSuggestionItem {
   id: string;
-  kind: 'word' | 'snippet';
+  kind: 'word' | 'snippet' | 'wikilink';
   label: string;
   insertText: string;
   matchedIndices: number[];
@@ -247,11 +247,18 @@ export function collectVaultWordIndex(
   return map;
 }
 
+export interface WikiLinkSuggestionSource {
+  id: string;
+  title: string;
+  aliases?: string[];
+}
+
 export interface BuildWordSuggestionsParams {
   query: string;
   isSnippetPrefix?: boolean;
   noteWords: Map<string, IndexedWordEntry>;
   vaultWords?: Map<string, IndexedWordEntry>;
+  noteLinks?: WikiLinkSuggestionSource[];
   snippets?: Snippet[];
   maxResults?: number;
 }
@@ -264,6 +271,7 @@ export function buildWordAutocompleteSuggestions({
   isSnippetPrefix = false,
   noteWords,
   vaultWords,
+  noteLinks = [],
   snippets = [],
   maxResults = 10,
 }: BuildWordSuggestionsParams): WordSuggestionItem[] {
@@ -330,7 +338,34 @@ export function buildWordAutocompleteSuggestions({
       }
     }
 
-    // 4. Built-in French medical terminology & clinical abbreviations
+    // 4. Automatic [[WikiLink]] suggestions matching existing note titles & aliases
+    if (query.trim().length >= 3 && noteLinks.length > 0) {
+      for (const link of noteLinks) {
+        const title = (link.title || '').trim();
+        if (!title) continue;
+        const candidates = [title, ...(link.aliases || [])];
+        for (const cand of candidates) {
+          const match = fuzzyMatchCandidate(query, cand, false);
+          if (!match) continue;
+          const wikiKey = `[[${title}]]`;
+          if (seenLabels.has(wikiKey)) break;
+          seenLabels.add(wikiKey);
+          const isExactPrefix = cand.toLowerCase().startsWith(query.toLowerCase());
+          results.push({
+            id: `wiki:${link.id}:${cand}`,
+            kind: 'wikilink',
+            label: cand === title ? title : `${cand} → ${title}`,
+            insertText: wikiKey,
+            matchedIndices: match.matchedIndices,
+            score: match.score + (isExactPrefix ? 125 : 70),
+            sourceLabel: 'Lien [[Wiki]]',
+          });
+          break;
+        }
+      }
+    }
+
+    // 5. Built-in French medical terminology & clinical abbreviations
     if (query.trim().length >= 2) {
       for (const med of MEDICAL_TERMS_CATALOG) {
         if (seenLabels.has(med.term)) continue;

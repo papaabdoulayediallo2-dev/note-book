@@ -524,3 +524,137 @@ export const BIOLOGICAL_CONSTANTS_CATALOG: BioConstantRow[] = [
   { panel: 'Hémostase & Inflamm.', name: 'CRP', normalRange: '< 5', unit: 'mg/L' },
   { panel: 'Hémostase & Inflamm.', name: 'Troponine hs (seuil)', normalRange: '< 14', unit: 'ng/L' },
 ];
+
+// ── Pédiatrie, Perfusion / PSE & Imagerie Médicale ───────────────────────────
+
+export function calcPediatricDose(params: {
+  weightKg: number;
+  mgPerKgPerDay: number;
+  dosesPerDay: number;
+  concMgPerMl: number;
+}): {
+  dailyMg: number;
+  perDoseMg: number;
+  perDoseMl: number;
+  dailyMl: number;
+  markdown: string;
+} {
+  const w = Math.max(0.5, params.weightKg);
+  const mgKgDay = Math.max(0, params.mgPerKgPerDay);
+  const doses = Math.max(1, Math.round(params.dosesPerDay));
+  const conc = Math.max(0.01, params.concMgPerMl);
+  const dailyMg = Math.round(w * mgKgDay * 10) / 10;
+  const perDoseMg = Math.round((dailyMg / doses) * 10) / 10;
+  const perDoseMl = Math.round((perDoseMg / conc) * 100) / 100;
+  const dailyMl = Math.round((dailyMg / conc) * 100) / 100;
+  const markdown = [
+    `> **Posologie Pédiatrique** (${w} kg · ${mgKgDay} mg/kg/j en ${doses} prise(s)/j, dilution ${conc} mg/mL) :`,
+    `> - Dose totale/jour : **${dailyMg} mg/j** (${dailyMl} mL/j)`,
+    `> - Par prise : **${perDoseMg} mg** soit **${perDoseMl} mL/prise**`,
+  ].join('\n');
+  return { dailyMg, perDoseMg, perDoseMl, dailyMl, markdown };
+}
+
+export function calcPerfusionRate(params: {
+  volumeMl: number;
+  durationHours: number;
+  dropFactorGttPerMl: number; // 20 (standard) | 15 (transfusion) | 60 (micro-gouttes/pédia)
+  syringeTotalMg?: number;
+  targetDoseMcgKgMin?: number;
+  weightKg?: number;
+}): {
+  mlPerHour: number;
+  dropsPerMin: number;
+  pseMlPerHour?: number;
+  markdown: string;
+} {
+  const vol = Math.max(1, params.volumeMl);
+  const hrs = Math.max(0.1, params.durationHours);
+  const mlPerHour = Math.round((vol / hrs) * 10) / 10;
+  const dropsPerMin = Math.round((vol * params.dropFactorGttPerMl) / (hrs * 60));
+
+  let pseMlPerHour: number | undefined;
+  const lines = [
+    `> **Débit de Perfusion / PSE** (${vol} mL sur ${hrs} h · tubulure ${params.dropFactorGttPerMl} gtt/mL) :`,
+    `> - Pompe volumétrique : **${mlPerHour} mL/h** · Par gravité : **${dropsPerMin} gouttes/min**`,
+  ];
+
+  if (
+    params.syringeTotalMg &&
+    params.targetDoseMcgKgMin &&
+    params.weightKg &&
+    params.syringeTotalMg > 0
+  ) {
+    // PSE standard sur seringue de volumeMl (souvent 50 mL) :
+    // debit (mL/h) = (dose_mcg_kg_min * poids_kg * 60 / 1000) / (mg_totaux / volume_seringue_ml)
+    const mgPerHourNeeded = (params.targetDoseMcgKgMin * params.weightKg * 60) / 1000;
+    const concMgMl = params.syringeTotalMg / vol;
+    pseMlPerHour = Math.round((mgPerHourNeeded / concMgMl) * 100) / 100;
+    lines.push(
+      `> - **PSE Catécholamine/Sédation** (${params.syringeTotalMg} mg/${vol} mL, ${params.targetDoseMcgKgMin} µg/kg/min, ${params.weightKg} kg) : **${pseMlPerHour} mL/h** (${Math.round(mgPerHourNeeded * 100) / 100} mg/h)`,
+    );
+  }
+
+  return { mlPerHour, dropsPerMin, pseMlPerHour, markdown: lines.join('\n') };
+}
+
+export function calcCardiothoracicIndex(params: {
+  mlRightPx: number;
+  mlLeftPx: number;
+  thoracicWidthPx: number;
+}): {
+  ict: number;
+  cardiomegaly: boolean;
+  interpretation: string;
+} {
+  const c = Math.max(1, params.thoracicWidthPx);
+  const ict = Math.round(((Math.max(0, params.mlRightPx) + Math.max(0, params.mlLeftPx)) / c) * 1000) / 1000;
+  const cardiomegaly = ict >= 0.5;
+  const interpretation = cardiomegaly
+    ? `Cardiomégalie (ICT = ${ict.toFixed(2)} ≥ 0,50)`
+    : `Silhouette cardiaque normale (ICT = ${ict.toFixed(2)} < 0,50)`;
+  return { ict, cardiomegaly, interpretation };
+}
+
+export interface ImageCompareBlockData {
+  title: string;
+  leftImage: string;
+  rightImage: string;
+  leftLabel: string;
+  rightLabel: string;
+  caption?: string;
+}
+
+export function parseImageCompareBlock(code: string): ImageCompareBlockData | null {
+  const lines = code.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let title = 'Comparateur Imagerie Médicale';
+  let leftImage = '';
+  let rightImage = '';
+  let leftLabel = 'Normal';
+  let rightLabel = 'Pathologique';
+  let caption = '';
+
+  for (const line of lines) {
+    if (line.startsWith('title=')) title = line.slice(6).trim();
+    else if (line.startsWith('leftImage=')) leftImage = line.slice(10).trim();
+    else if (line.startsWith('rightImage=')) rightImage = line.slice(11).trim();
+    else if (line.startsWith('leftLabel=')) leftLabel = line.slice(10).trim();
+    else if (line.startsWith('rightLabel=')) rightLabel = line.slice(11).trim();
+    else if (line.startsWith('caption=')) caption = line.slice(8).trim();
+  }
+
+  if (!leftImage || !rightImage) return null;
+  return { title, leftImage, rightImage, leftLabel, rightLabel, caption: caption || undefined };
+}
+
+export function serializeImageCompareBlock(data: ImageCompareBlockData): string {
+  const lines = [
+    `title=${data.title || 'Comparateur Imagerie Médicale'}`,
+    `leftLabel=${data.leftLabel || 'Normal'}`,
+    `rightLabel=${data.rightLabel || 'Pathologique'}`,
+    `leftImage=${data.leftImage}`,
+    `rightImage=${data.rightImage}`,
+  ];
+  if (data.caption?.trim()) lines.push(`caption=${data.caption.trim()}`);
+  return `\`\`\`compare\n${lines.join('\n')}\n\`\`\``;
+}

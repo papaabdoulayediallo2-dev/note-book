@@ -133,7 +133,21 @@ export interface TagMeta {
 }
 
 export interface NotesStudioConfig {
-  theme: 'bear_dark' | 'paper_light' | 'sepia' | 'nord' | 'oled_contrast' | string;
+  theme:
+    | 'bear_dark'
+    | 'paper_light'
+    | 'sepia'
+    | 'nord'
+    | 'oled_contrast'
+    | 'darcula'
+    | 'dracula'
+    | 'monokai'
+    | 'one_dark'
+    | 'tokyo_night'
+    | 'gruvbox_dark'
+    | 'catppuccin_mocha'
+    | 'solarized_light'
+    | string;
   font_body: string;
   font_heading: string;
   font_code: string;
@@ -155,6 +169,10 @@ export interface NotesStudioConfig {
   highlight_active_line?: boolean;
   typewriter_mode?: boolean;
   split_scroll_sync?: boolean;
+  page_layout_mode?: 'continuous' | 'paged';
+  page_format?: 'a4_portrait' | 'a4_landscape' | 'a5_notebook' | 'us_letter' | 'bristol_a5';
+  paper_template?: string;
+  paper_tint?: 'theme' | 'white' | 'cream' | 'kraft' | 'slate';
 }
 
 export interface NotesWorkspaceSnapshot {
@@ -437,13 +455,13 @@ export interface GithubUpdateCheckResult {
 export interface OfficeEngineStatus {
   available: boolean;
   engine_kind:
-    | 'microsoft_office'
-    | 'wps_office'
-    | 'libreoffice_managed'
-    | 'libreoffice_system'
-    | 'keynote'
-    | 'none'
-    | string;
+  | 'microsoft_office'
+  | 'wps_office'
+  | 'libreoffice_managed'
+  | 'libreoffice_system'
+  | 'keynote'
+  | 'none'
+  | string;
   engine_label: string;
   managed_installed: boolean;
   managed_version: string;

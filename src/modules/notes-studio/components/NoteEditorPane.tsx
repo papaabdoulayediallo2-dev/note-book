@@ -1,5 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bold,
   Brush,
@@ -55,20 +54,42 @@ import {
   moveMarkdownLines,
   mutateMarkdownTable,
   setMarkdownTableColAlignment,
+  updateFencedCodeBlockAtLine,
   type MarkdownTableAction,
   type MarkdownTableAlign,
 } from '../utils/markdownEngine';
 import {
+  computeCodeBlockAutoIndentEnter,
+  detectFencedCodeContextAtOffset,
+  extractCodeTokenBeforeCursor,
+  getCodeAutocompleteSuggestions,
+  toggleCodeBlockComments,
+  type CodeCompletionCandidate,
+} from '../utils/codeMirrorLanguages';
+import {
+  applyColorToMarkdownRange,
+  applyFontToMarkdownRange,
   applyMultiCursorInput,
   buildEditorSegments,
+  buildEditorSegmentsForRange,
   computeAutoIndentEnter,
+  computeFenceStateBeforeLine,
+  computeFoldableBlocks,
   computeFoldableSections,
+  findEnclosingColorSpan,
+  findEnclosingFontSpan,
   findNextOccurrence,
   findWordAtOffset,
+  formatShortColorOpenTag,
   handleAutoPairBackspace,
   handleAutoPairKey,
-  MERMAID_TEMPLATES,
+  pruneEmptyColorTags,
+  pruneEmptyFontTags,
   spliceOpenSegment,
+  stripColorInMarkdownRange,
+  stripFontInMarkdownRange,
+  tokenizeColorBackdropSegments,
+  wrapColorMarkdownToken,
   type TextRange,
 } from '../utils/editorHelpers';
 import {
@@ -80,22 +101,50 @@ import {
   collectVaultWordIndex,
   collectWordIndexFromText,
   extractWordTokenBeforeCursor,
-  measureTextareaCaretCoords,
   type WordSuggestionItem,
 } from '../utils/wordAutocomplete';
+import {
+  computeLinesPerPage,
+  EXPLICIT_PAGEBREAK_RE,
+  getPageFormatSpec,
+  getPaperSurfaceCss,
+  getPaperTemplateSpec,
+  NOTE_PAGE_STYLE_EVENT,
+  resolveEffectiveNotePageDirective,
+  saveNotePageStyle,
+  splitEditorLinesIntoWordPages,
+  type PageFormatId,
+  type PageLayoutMode,
+  type PaperTemplateId,
+  type PaperTintId,
+} from '../utils/inkNotebookEngine';
 import type { SnippetMatchResult } from '../utils/snippetExpand';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { resolveBodyFontValue } from '../utils/tagIconsCatalog';
 import { AutocompletePopup, type CaretPopupAnchor } from './AutocompletePopup';
 import { CodeBlockPickerModal } from './CodeBlockPickerModal';
 const MathFormulaBuilderModal = React.lazy(() =>
   import('./MathFormulaBuilderModal').then((m) => ({ default: m.MathFormulaBuilderModal })),
+);
+const MermaidBuilderModal = React.lazy(() =>
+  import('./MermaidBuilderModal').then((m) => ({ default: m.MermaidBuilderModal })),
+);
+const CodeBlockEditorModal = React.lazy(() =>
+  import('./CodeBlockEditorModal').then((m) => ({ default: m.CodeBlockEditorModal })),
 );
 import {
   NoteSnippetFormPromptModal,
   NoteSnippetQuickModal,
 } from './NoteSnippetQuickModal';
 import { StickyNoteModal } from './StickyNoteModal';
+import { BicPenToolbar } from './BicPenToolbar';
+import { WordFontToolbar } from './WordFontToolbar';
 import { ToolbarRichPopovers, type TextTransformKind } from './ToolbarRichPopovers';
+import {
+  CodeMirrorSurface,
+  type CodeMirrorFoldInfo,
+  type MarkdownEditorHandle,
+} from './CodeMirrorSurface';
 
 interface NoteEditorPaneProps {
   note: NoteRecord;
@@ -187,18 +236,29 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   onRemoveAttachment: _onRemoveAttachment,
   onRequestUnlock,
 }) => {
-  const taRef = useRef<HTMLTextAreaElement | null>(null);
-  const activeFoldSegRef = useRef<{ el: HTMLTextAreaElement; segOffset: number } | null>(null);
+  const taRef = useRef<MarkdownEditorHandle | null>(null);
+  const pageTaRefs = useRef<Record<number, MarkdownEditorHandle | null>>({});
+  const pendingCaretGlobalRef = useRef<number | null>(null);
+  const pendingCaretEndRef = useRef<number | null>(null);
+  const activeFoldSegRef = useRef<{ el: MarkdownEditorHandle; segOffset: number } | null>(null);
   const scrollSheetRef = useRef<HTMLDivElement | null>(null);
   const isApplyingExternalScrollRef = useRef(false);
   const [dragFilesOver, setDragFilesOver] = useState(false);
-  const [acKind, setAcKind] = useState<'wiki' | 'tag' | 'slash' | 'word' | null>(null);
+  const [acKind, setAcKind] = useState<'wiki' | 'tag' | 'slash' | 'word' | 'code' | null>(null);
   const [acIsTransclusion, setAcIsTransclusion] = useState(false);
   const [acQuery, setAcQuery] = useState('');
   const [acStartIdx, setAcStartIdx] = useState(0);
   const [acIndex, setAcIndex] = useState(0);
   const [acAnchor, setAcAnchor] = useState<CaretPopupAnchor | null>(null);
   const [acWordItems, setAcWordItems] = useState<WordSuggestionItem[]>([]);
+  const [acCodeItems, setAcCodeItems] = useState<CodeCompletionCandidate[]>([]);
+  const [acCodeLangLabel, setAcCodeLangLabel] = useState<string>('Code');
+  const [codeIdeSession, setCodeIdeSession] = useState<{
+    mode: 'edit' | 'insert';
+    lineIndex?: number;
+    lang: string;
+    code: string;
+  } | null>(null);
   const [showFindReplace, setShowFindReplace] = useState(false);
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
@@ -215,16 +275,22 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   const highlightActiveLine = controlledHighlightActiveLine ?? highlightActiveLineLocal;
   const typewriterMode = controlledTypewriterMode ?? typewriterLocal;
   const [multiCarets, setMultiCarets] = useState<TextRange[]>([]);
-  const [showMermaidTemplates, setShowMermaidTemplates] = useState(false);
-  const [mermaidPos, setMermaidPos] = useState<{ top: number; left: number }>({ top: 80, left: 16 });
-  const mermaidPortalRef = useRef<HTMLDivElement | null>(null);
-  const mermaidBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [showMermaidBuilder, setShowMermaidBuilder] = useState(false);
   const [showMathBuilder, setShowMathBuilder] = useState(false);
   const [showCodePicker, setShowCodePicker] = useState(false);
   const [showStickyModal, setShowStickyModal] = useState(false);
   const [showSnippetModal, setShowSnippetModal] = useState(false);
   const [pendingSnippetForm, setPendingSnippetForm] = useState<PendingEditorSnippetForm | null>(null);
+  const [bicPenColor, setBicPenColor] = useState<string | null>(null);
+  const preservedBicSelRef = useRef<{
+    el: MarkdownEditorHandle;
+    segOffset: number;
+    start: number;
+    end: number;
+  } | null>(null);
   const [cursorOffset, setCursorOffset] = useState(0);
+  const editorGridRef = useRef<HTMLDivElement | null>(null);
+  const [measuredGridHeight, setMeasuredGridHeight] = useState(600);
   const [bearHideLocal, setBearHideLocal] = useState<boolean | null>(null);
   const [lineNumbersLocal, setLineNumbersLocal] = useState<boolean | null>(null);
   const [activeBearLine, setActiveBearLine] = useState<number>(0);
@@ -240,6 +306,207 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     return (seg[seg.length - 1]?.length ?? 0) + 1;
   }, [content, cursorOffset]);
   const editorLines = useMemo(() => content.split(/\r?\n/), [content]);
+  const [pageStyleRev, setPageStyleRev] = useState(0);
+  useEffect(() => {
+    const handler = () => setPageStyleRev((r) => r + 1);
+    window.addEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+    return () => window.removeEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+  }, []);
+
+  const pageDir = useMemo(() => resolveEffectiveNotePageDirective(note.id, content), [note.id, content, pageStyleRev]);
+  const effectiveLayoutMode: PageLayoutMode = pageDir.mode ?? config.page_layout_mode ?? 'continuous';
+  const effectivePageFormat: PageFormatId = (pageDir.format ?? config.page_format ?? 'a4_portrait') as PageFormatId;
+  const effectivePaperTpl: PaperTemplateId = (pageDir.template ?? config.paper_template ?? 'blank') as PaperTemplateId;
+  const effectivePaperTint: PaperTintId = (pageDir.tint ?? config.paper_tint ?? 'theme') as PaperTintId;
+  const effectiveFontFamily = resolveBodyFontValue(pageDir.font, config.font_body);
+  const effectiveFontSizePx = pageDir.size ?? config.font_size_px;
+  const formatSpec = useMemo(() => getPageFormatSpec(effectivePageFormat), [effectivePageFormat]);
+  const templateSpec = useMemo(() => getPaperTemplateSpec(effectivePaperTpl), [effectivePaperTpl]);
+  const exactLineHeightPx = Math.max(16, Math.round(effectiveFontSizePx * config.line_height));
+  const paperCss = useMemo(
+    () => getPaperSurfaceCss(effectivePaperTpl, effectivePaperTint, theme, exactLineHeightPx),
+    [effectivePaperTpl, effectivePaperTint, theme, exactLineHeightPx],
+  );
+  const hasStyledPaper = effectivePaperTpl !== 'blank' || effectivePaperTint !== 'theme';
+  const paperActiveColor = hasStyledPaper ? paperCss.color : theme.text;
+  const hasMarginRule =
+    effectivePaperTpl === 'seyes' ||
+    effectivePaperTpl === 'exam_sheet' ||
+    effectivePaperTpl === 'ecn_item' ||
+    effectivePaperTpl === 'medical_soap' ||
+    effectivePaperTpl === 'prescription';
+  const editorLeftPadPx =
+    effectivePaperTpl === 'cornell' || effectivePaperTpl === 'cornell_grid'
+      ? 196
+      : showLineNumbers
+        ? hasMarginRule
+          ? 84
+          : 76
+        : hasMarginRule
+          ? 80
+          : undefined;
+  const cmContentPadLeftPx =
+    effectivePaperTpl === 'cornell' || effectivePaperTpl === 'cornell_grid'
+      ? showLineNumbers
+        ? 140
+        : 196
+      : hasMarginRule
+        ? showLineNumbers
+          ? 36
+          : 80
+        : showLineNumbers
+          ? 16
+          : 24;
+  const pageBodyHeightPx = Math.max(
+    exactLineHeightPx * 10,
+    Math.floor((formatSpec.heightPx - 140) / exactLineHeightPx) * exactLineHeightPx,
+  );
+  const [scrollPaneWidthPx, setScrollPaneWidthPx] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const sc = scrollSheetRef.current;
+    if (!sc) return;
+    const syncW = () => {
+      const cw = sc.clientWidth;
+      if (cw > 200) {
+        setScrollPaneWidthPx((prev) => (prev !== undefined && Math.abs(prev - cw) < 12 ? prev : cw));
+      }
+    };
+    syncW();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncW);
+    ro.observe(sc);
+    return () => ro.disconnect();
+  }, [effectiveLayoutMode]);
+  const effectiveSheetWidthPx =
+    effectivePageFormat === 'a5_notebook' || effectivePageFormat === 'bristol_a5'
+      ? formatSpec.widthPx
+      : scrollPaneWidthPx
+        ? Math.max(360, scrollPaneWidthPx - 16)
+        : formatSpec.widthPx;
+  const wordLinesPerPage = useMemo(
+    () => computeLinesPerPage(effectivePageFormat, exactLineHeightPx, 82),
+    [effectivePageFormat, exactLineHeightPx],
+  );
+  const wordPages = useMemo(
+    () =>
+      effectiveLayoutMode === 'paged' && !bearSmartHide
+        ? splitEditorLinesIntoWordPages({
+            content,
+            formatId: effectivePageFormat,
+            exactLineHeightPx,
+            fontSizePx: effectiveFontSizePx,
+            leftPadPx: editorLeftPadPx ?? 24,
+            containerWidthPx: effectiveSheetWidthPx,
+          })
+        : [],
+    [
+      effectiveLayoutMode,
+      bearSmartHide,
+      content,
+      effectivePageFormat,
+      exactLineHeightPx,
+      effectiveFontSizePx,
+      editorLeftPadPx,
+      effectiveSheetWidthPx,
+    ],
+  );
+
+  const wordPagesRef = useRef(wordPages);
+  wordPagesRef.current = wordPages;
+
+  const applyPendingWordCaret = () => {
+    const target = pendingCaretGlobalRef.current;
+    const targetEnd = pendingCaretEndRef.current;
+    if (target === null || effectiveLayoutMode !== 'paged') return;
+    const curPages = wordPagesRef.current;
+    if (curPages.length === 0) return;
+    pendingCaretGlobalRef.current = null;
+    pendingCaretEndRef.current = null;
+    const match =
+      curPages.find((p) => target >= p.globalStartOffset && target <= p.globalEndOffset) ??
+      curPages[curPages.length - 1];
+    if (!match) return;
+    const el = pageTaRefs.current[match.pageNum];
+    if (!el) return;
+    const localPos = Math.max(0, Math.min(match.text.length, target - match.globalStartOffset));
+    const localEnd = Math.max(
+      localPos,
+      Math.min(match.text.length, (targetEnd ?? target) - match.globalStartOffset),
+    );
+    const switchedPage = !el.view?.hasFocus;
+    el.setSelectionRange(localPos, localEnd);
+    if (switchedPage) {
+      el.focus({ preventScroll: false });
+    }
+    activeFoldSegRef.current = { el, segOffset: match.globalStartOffset };
+    const nextGlobal = match.globalStartOffset + localPos;
+    setCursorOffset((prev) => (prev === nextGlobal ? prev : nextGlobal));
+  };
+
+  const scheduleGlobalSelection = (
+    ns: number,
+    ne: number,
+    fallbackEl?: MarkdownEditorHandle | null,
+    fallbackSegOffset = 0,
+  ) => {
+    setCursorOffset(ns);
+    if (effectiveLayoutMode === 'paged' && !bearSmartHide) {
+      pendingCaretGlobalRef.current = ns;
+      pendingCaretEndRef.current = ne;
+      requestAnimationFrame(() => {
+        if (pendingCaretGlobalRef.current !== null) {
+          applyPendingWordCaret();
+        }
+      });
+      return;
+    }
+    if (fallbackEl) {
+      requestAnimationFrame(() => {
+        fallbackEl.focus();
+        fallbackEl.setSelectionRange(
+          Math.max(0, ns - fallbackSegOffset),
+          Math.max(0, ne - fallbackSegOffset),
+        );
+      });
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (effectiveLayoutMode !== 'paged' || wordPages.length === 0) return;
+    applyPendingWordCaret();
+  }, [content, effectiveLayoutMode, wordPages]);
+  const manualPageBreaksCount = useMemo(
+    () => editorLines.filter((ln) => EXPLICIT_PAGEBREAK_RE.test(ln.trim())).length,
+    [editorLines],
+  );
+  const totalManualPages = 1 + manualPageBreaksCount;
+  const exceedsSinglePageHeight =
+    effectiveLayoutMode === 'paged' && measuredGridHeight > pageBodyHeightPx + 12;
+
+  useEffect(() => {
+    const grid = editorGridRef.current;
+    if (!grid || effectiveLayoutMode !== 'paged') return;
+    const measure = () => setMeasuredGridHeight(grid.scrollHeight || grid.clientHeight || 300);
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(grid);
+      return () => ro.disconnect();
+    }
+  }, [effectiveLayoutMode, content, formatSpec.widthPx, exactLineHeightPx]);
+
+  const insertPageBreakAtPixelY = (targetY: number) => {
+    if (note.is_read_only || note.is_locked) return;
+    const targetLineIdx = Math.max(0, Math.min(editorLines.length - 1, Math.floor((targetY - 12) / exactLineHeightPx)));
+    const insertCharIdx =
+      lineCharOffsets[targetLineIdx] !== undefined
+        ? lineCharOffsets[targetLineIdx] + editorLines[targetLineIdx].length
+        : content.length;
+    const before = content.slice(0, insertCharIdx).replace(/\n+$/, '');
+    const after = content.slice(insertCharIdx).replace(/^\n+/, '');
+    const next = `${before}\n\n<!-- pagebreak -->\n\n${after}`;
+    commitContent(next, true);
+  };
   const lineCharOffsets = useMemo(() => {
     const offs: number[] = new Array(editorLines.length);
     let acc = 0;
@@ -268,6 +535,26 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     }
     return m;
   }, [editorLines]);
+  const foldableBlockMap = useMemo(() => {
+    const m = new Map<number, { endLine: number; kind: 'fence' | 'math'; lang: string; summary: string }>();
+    for (const b of computeFoldableBlocks(editorLines)) {
+      m.set(b.startLine, { endLine: b.endLine, kind: b.kind, lang: b.lang, summary: b.summary });
+    }
+    return m;
+  }, [editorLines]);
+  const cmFoldableLineSet = useMemo(() => {
+    const m = new Map<number, CodeMirrorFoldInfo>();
+    for (const lineIdx of foldableMap.keys()) {
+      m.set(lineIdx, { isBlock: false, label: 'Replier cette section H1–H3' });
+    }
+    for (const [lineIdx, blk] of foldableBlockMap.entries()) {
+      m.set(lineIdx, {
+        isBlock: true,
+        label: `Replier ce bloc ${blk.lang} (${blk.endLine - lineIdx} lignes)`,
+      });
+    }
+    return m;
+  }, [foldableMap, foldableBlockMap]);
   const editorSegments = useMemo(
     () => buildEditorSegments(editorLines, foldedHeadings),
     [editorLines, foldedHeadings],
@@ -287,25 +574,41 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   useEffect(() => {
     if (!foldAllSignal) return;
     setFoldedHeadings((prev) =>
-      prev.size > 0 ? new Set() : new Set(foldableMap.keys()),
+      prev.size > 0
+        ? new Set()
+        : new Set([...foldableMap.keys(), ...foldableBlockMap.keys()]),
     );
   }, [foldAllSignal]);
+  const allBlocksFolded =
+    foldableBlockMap.size > 0 && Array.from(foldableBlockMap.keys()).every((idx) => foldedHeadings.has(idx));
+  const toggleAllFoldableBlocks = () => {
+    if (foldableBlockMap.size === 0) return;
+    setFoldedHeadings((prev) => {
+      const next = new Set(prev);
+      if (allBlocksFolded) {
+        for (const k of foldableBlockMap.keys()) next.delete(k);
+      } else {
+        for (const k of foldableBlockMap.keys()) next.add(k);
+      }
+      return next;
+    });
+  };
   useEffect(() => {
     onEditorMetaChange?.({
       line: activeCursorLine + 1,
       col: activeColNum,
-      foldableCount: foldableMap.size,
+      foldableCount: foldableMap.size + foldableBlockMap.size,
       foldedCount: foldedHeadings.size,
     });
-  }, [activeCursorLine, activeColNum, foldableMap.size, foldedHeadings.size, onEditorMetaChange]);
+  }, [activeCursorLine, activeColNum, foldableMap.size, foldableBlockMap.size, foldedHeadings.size, onEditorMetaChange]);
   useEffect(() => {
     if (!typewriterMode) return;
     const sc = scrollSheetRef.current;
     if (!sc) return;
-    const approxLineH = config.font_size_px * config.line_height;
+    const approxLineH = effectiveFontSizePx * config.line_height;
     const targetTop = Math.max(0, 72 + activeCursorLine * approxLineH - sc.clientHeight * 0.42);
     sc.scrollTo({ top: targetTop, behavior: 'smooth' });
-  }, [activeCursorLine, typewriterMode, config.font_size_px, config.line_height]);
+  }, [activeCursorLine, typewriterMode, effectiveFontSizePx, config.line_height]);
 
   const toggleFoldHeading = (lineIdx: number) => {
     setFoldedHeadings((prev) => {
@@ -324,7 +627,9 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       const next = new Set(prev);
       for (const hLine of Array.from(prev)) {
         const sec = foldableMap.get(hLine);
-        if (sec && targetIdx > hLine && targetIdx <= sec.endLine) next.delete(hLine);
+        const blk = foldableBlockMap.get(hLine);
+        const endLine = sec?.endLine ?? blk?.endLine;
+        if (endLine !== undefined && targetIdx > hLine && targetIdx <= endLine) next.delete(hLine);
       }
       return next;
     });
@@ -343,7 +648,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
         el.setSelectionRange(offset, lineEnd);
       }
       if (sc) {
-        const approxLineH = config.font_size_px * config.line_height;
+        const approxLineH = effectiveFontSizePx * config.line_height;
         sc.scrollTo({
           top: Math.max(0, 72 + targetIdx * approxLineH - sc.clientHeight * 0.35),
           behavior: 'smooth',
@@ -363,14 +668,43 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     resolveSnippet,
   } = useNotesTextExpander();
 
-  const getActiveTarget = (): { el: HTMLTextAreaElement | null; segOffset: number } => {
-    if (foldedHeadings.size > 0 && activeFoldSegRef.current?.el?.isConnected) {
+  const getActiveTarget = (): { el: MarkdownEditorHandle | null; segOffset: number } => {
+    if (activeFoldSegRef.current?.el?.isConnected) {
       return activeFoldSegRef.current;
     }
     return { el: taRef.current, segOffset: 0 };
   };
 
-  const syncCursorPos = (targetEl?: HTMLTextAreaElement | null, segOffset = 0) => {
+  const capturePreservedBicSelection = () => {
+    const { el, segOffset } = getActiveTarget();
+    if (el) {
+      preservedBicSelRef.current = {
+        el,
+        segOffset,
+        start: el.selectionStart ?? 0,
+        end: el.selectionEnd ?? 0,
+      };
+    }
+  };
+
+  const resolveBicSelectionTarget = () => {
+    const snap = preservedBicSelRef.current;
+    preservedBicSelRef.current = null;
+    if (snap && snap.el.isConnected) {
+      return {
+        el: snap.el,
+        segOffset: snap.segOffset,
+        gStart: snap.segOffset + snap.start,
+        gEnd: snap.segOffset + snap.end,
+      };
+    }
+    const { el, segOffset } = getActiveTarget();
+    const gStart = el ? segOffset + el.selectionStart : Math.max(0, Math.min(content.length, cursorOffset));
+    const gEnd = el ? segOffset + el.selectionEnd : gStart;
+    return { el, segOffset, gStart, gEnd };
+  };
+
+  const syncCursorPos = (targetEl?: MarkdownEditorHandle | null, segOffset = 0) => {
     const el = targetEl ?? getActiveTarget().el;
     if (!el) return;
     setCursorOffset(segOffset + (el.selectionStart ?? 0));
@@ -577,21 +911,18 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   };
 
   const insertAtCursor = (snippet: string) => {
-    const el = taRef.current;
+    const { el, segOffset } = getActiveTarget();
     if (note.is_read_only || note.is_locked) return;
     if (!el) {
       commitContent(content + snippet, true);
       return;
     }
-    const start = el.selectionStart ?? content.length;
-    const end = el.selectionEnd ?? start;
+    const start = segOffset + (el.selectionStart ?? el.value.length);
+    const end = segOffset + (el.selectionEnd ?? (el.selectionStart ?? el.value.length));
     const next = content.slice(0, start) + snippet + content.slice(end);
     commitContent(next, true);
-    requestAnimationFrame(() => {
-      el.focus();
-      const pos = start + snippet.length;
-      el.setSelectionRange(pos, pos);
-    });
+    const pos = start + snippet.length;
+    scheduleGlobalSelection(pos, pos, el, segOffset);
   };
 
   const replaceRangeWithExpandedSnippet = (start: number, end: number, expectedKeyword: string, expanded: string) => {
@@ -600,13 +931,8 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     const next = latest.slice(0, start) + expanded + latest.slice(end);
     commitContent(next, true);
     const nextPos = start + expanded.length;
-    setCursorOffset(nextPos);
-    requestAnimationFrame(() => {
-      const el = taRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(nextPos, nextPos);
-    });
+    const { el, segOffset } = getActiveTarget();
+    scheduleGlobalSelection(nextPos, nextPos, el, segOffset);
   };
 
   const triggerMatchedSnippet = async (match: SnippetMatchResult, endPos: number) => {
@@ -706,24 +1032,160 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     });
   };
 
-  useEffect(() => {
-    if (!showMermaidTemplates) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (mermaidBtnRef.current?.contains(target) || mermaidPortalRef.current?.contains(target)) return;
-      setShowMermaidTemplates(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowMermaidTemplates(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [showMermaidTemplates]);
+  const renderFoldedBarPill = (
+    seg: Extract<ReturnType<typeof buildEditorSegments>[number], { kind: 'folded' }>,
+    pillKey: string,
+  ) => {
+    const isLightSurface = hasStyledPaper ? paperCss.isLightPaper : !theme.isDark;
+    const neutralBg = isLightSurface ? 'rgba(0, 0, 0, 0.04)' : 'rgba(255, 255, 255, 0.05)';
+    const neutralChipBg = isLightSurface ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.08)';
+    const neutralPillBg = hasStyledPaper
+      ? paperCss.isLightPaper
+        ? 'rgba(255, 255, 255, 0.65)'
+        : 'rgba(0, 0, 0, 0.22)'
+      : theme.appBg;
+    const neutralBorder = hasStyledPaper ? paperCss.ruleHex : theme.border;
+    const neutralSubColor = hasStyledPaper
+      ? paperCss.isLightPaper
+        ? 'rgba(15, 23, 42, 0.62)'
+        : 'rgba(255, 255, 255, 0.62)'
+      : theme.muted;
+    return (
+      <div
+        key={pillKey}
+        data-folded-segment={seg.isBlock ? 'block' : 'heading'}
+        onClick={() => toggleFoldHeading(seg.headingIdx)}
+        className="flex items-center gap-2 px-2.5 mx-1 rounded-md border cursor-pointer hover:opacity-90 text-xs transition-opacity overflow-hidden shrink-0"
+        style={{
+          height: `${exactLineHeightPx}px`,
+          minHeight: `${exactLineHeightPx}px`,
+          boxSizing: 'border-box',
+          background: neutralBg,
+          borderColor: neutralBorder,
+          color: hasStyledPaper ? paperCss.color : theme.heading,
+        }}
+      >
+        {showLineNumbers && (
+          <span className="w-8 text-right font-mono text-[11px] opacity-75 select-none shrink-0">
+            {seg.headingIdx + 1}
+          </span>
+        )}
+        <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: neutralSubColor }} />
+        {seg.isBlock ? (
+          <>
+            <span
+              className="px-1.5 py-0 rounded font-mono text-[9.5px] font-bold uppercase tracking-wider shrink-0 leading-tight"
+              style={{ background: neutralChipBg, color: neutralSubColor }}
+            >
+              {seg.blockLang || 'code'}
+            </span>
+            <span className="font-mono text-[11px] truncate opacity-85 min-w-0">
+              {seg.blockSummary || seg.headingText} {'{ … }'}
+            </span>
+          </>
+        ) : (
+          <span className="font-bold truncate min-w-0">{seg.headingText}</span>
+        )}
+        <span
+          className="ml-auto px-2 py-0 rounded-full text-[9.5px] font-medium shrink-0 border whitespace-nowrap leading-tight"
+          style={{
+            background: neutralPillBg,
+            borderColor: neutralBorder,
+            color: neutralSubColor,
+          }}
+        >
+          {seg.hiddenCount + (seg.isBlock ? 1 : 0)} lign. · Ouvrir
+        </span>
+      </div>
+    );
+  };
+
+  const applyBicColorAction = (hex: string) => {
+    if (note.is_read_only || note.is_locked) return;
+    const { el, segOffset, gStart, gEnd } = resolveBicSelectionTarget();
+    const res = applyColorToMarkdownRange(contentRef.current, gStart, gEnd, hex);
+    if (res.mode === 'pen_open') {
+      // Zero-tag mode: keep pure Bic ink active; delimiter only wraps once text is typed
+      setBicPenColor(hex.toLowerCase());
+      requestAnimationFrame(() => el?.focus());
+      return;
+    }
+    commitContent(res.content, true);
+    scheduleGlobalSelection(res.nextStart, res.nextEnd, el, segOffset);
+  };
+
+  const exitBicPenAtOffset = (gStart: number, el?: MarkdownEditorHandle | null, segOffset = 0) => {
+    setBicPenColor(null);
+    const cur = contentRef.current;
+    const enclosed = findEnclosingColorSpan(cur, gStart);
+    if (enclosed) {
+      const inner = cur.slice(enclosed.contentStart, enclosed.contentEnd);
+      if (!inner) {
+        const next = cur.slice(0, enclosed.openStart) + cur.slice(enclosed.closeEnd);
+        commitContent(next, false);
+        scheduleGlobalSelection(enclosed.openStart, enclosed.openStart, el, segOffset);
+      } else {
+        scheduleGlobalSelection(enclosed.closeEnd, enclosed.closeEnd, el, segOffset);
+      }
+    } else {
+      requestAnimationFrame(() => el?.focus());
+    }
+  };
+
+  const toggleBicPenMode = (hex: string) => {
+    if (note.is_read_only || note.is_locked) return;
+    const { el, segOffset, gStart, gEnd } = resolveBicSelectionTarget();
+    if (bicPenColor) {
+      exitBicPenAtOffset(gStart, el, segOffset);
+      return;
+    }
+    if (gStart < gEnd) {
+      const res = applyColorToMarkdownRange(contentRef.current, gStart, gEnd, hex);
+      commitContent(res.content, true);
+      scheduleGlobalSelection(res.nextStart, res.nextEnd, el, segOffset);
+      return;
+    }
+    setBicPenColor(hex.toLowerCase());
+    requestAnimationFrame(() => el?.focus());
+  };
+
+  const clearBicColorAction = () => {
+    if (note.is_read_only || note.is_locked) return;
+    const { el, segOffset, gStart, gEnd } = resolveBicSelectionTarget();
+    if (bicPenColor && gStart === gEnd) {
+      exitBicPenAtOffset(gStart, el, segOffset);
+      return;
+    }
+    setBicPenColor(null);
+    const res = stripColorInMarkdownRange(contentRef.current, gStart, gEnd);
+    if (res.content !== contentRef.current) {
+      commitContent(res.content, true);
+      scheduleGlobalSelection(res.nextStart, res.nextEnd, el, segOffset);
+    }
+  };
+
+  const activeWordFontId = useMemo(
+    () => findEnclosingFontSpan(content, cursorOffset)?.fontId ?? null,
+    [content, cursorOffset],
+  );
+
+  const applyWordFontAction = (fontId: string) => {
+    if (note.is_read_only || note.is_locked) return;
+    const { el, segOffset, gStart, gEnd } = resolveBicSelectionTarget();
+    const res = applyFontToMarkdownRange(contentRef.current, gStart, gEnd, fontId);
+    commitContent(res.content, true);
+    scheduleGlobalSelection(res.nextStart, res.nextEnd, el, segOffset);
+  };
+
+  const clearWordFontAction = () => {
+    if (note.is_read_only || note.is_locked) return;
+    const { el, segOffset, gStart, gEnd } = resolveBicSelectionTarget();
+    const res = stripFontInMarkdownRange(contentRef.current, gStart, gEnd);
+    if (res.content !== contentRef.current) {
+      commitContent(res.content, true);
+      scheduleGlobalSelection(res.nextStart, res.nextEnd, el, segOffset);
+    }
+  };
 
   const wrapSelection = (before: string, after = before, placeholder = 'texte') => {
     if (note.is_read_only || note.is_locked) return;
@@ -741,13 +1203,12 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     const selected = content.slice(start, end) || placeholder;
     const next = content.slice(0, start) + before + selected + after + content.slice(end);
     commitContent(next, true);
-    setCursorOffset(start + before.length);
-    requestAnimationFrame(() => {
-      el.focus();
-      const ls = Math.max(0, start + before.length - segOffset);
-      const le = Math.max(0, start + before.length + selected.length - segOffset);
-      el.setSelectionRange(ls, le);
-    });
+    scheduleGlobalSelection(
+      start + before.length,
+      start + before.length + selected.length,
+      el,
+      segOffset,
+    );
   };
 
   const insertAtLineStart = (prefix: string) => {
@@ -757,14 +1218,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     const lineStart = content.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
     const next = content.slice(0, lineStart) + prefix + content.slice(lineStart);
     commitContent(next, true);
-    setCursorOffset(start + prefix.length);
-    if (el) {
-      requestAnimationFrame(() => {
-        el.focus();
-        const lp = Math.max(0, start + prefix.length - segOffset);
-        el.setSelectionRange(lp, lp);
-      });
-    }
+    scheduleGlobalSelection(start + prefix.length, start + prefix.length, el, segOffset);
   };
 
   const indentLines = (unindent: boolean) => {
@@ -782,13 +1236,10 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       .join('\n');
     const next = content.slice(0, lineStart) + updatedSlice + content.slice(lineEnd);
     commitContent(next, true);
-    requestAnimationFrame(() => {
-      el.focus();
-      const delta = updatedSlice.length - slice.length;
-      const gStart = Math.max(lineStart, start + (unindent ? 0 : 2));
-      const gEnd = Math.max(lineStart, end + delta);
-      el.setSelectionRange(Math.max(0, gStart - segOffset), Math.max(0, gEnd - segOffset));
-    });
+    const delta = updatedSlice.length - slice.length;
+    const gStart = Math.max(lineStart, start + (unindent ? 0 : 2));
+    const gEnd = Math.max(lineStart, end + delta);
+    scheduleGlobalSelection(gStart, gEnd, el, segOffset);
   };
 
   const applyTextTransform = (kind: TextTransformKind) => {
@@ -828,10 +1279,11 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
   };
 
   const handleTextChange = (
-    val: string,
-    targetEl?: HTMLTextAreaElement | null,
+    rawVal: string,
+    targetEl?: MarkdownEditorHandle | null,
     segOffset = 0,
   ) => {
+    const val = pruneEmptyFontTags(pruneEmptyColorTags(rawVal));
     const prevLen = contentRef.current.length;
     commitContent(val, false);
     contentRef.current = val;
@@ -851,7 +1303,41 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     }
 
     const slice = val.slice(Math.max(0, pos - 60), pos);
-    const anchor = measureTextareaCaretCoords(el, localPos);
+    const anchor = el.getCaretCoords(localPos);
+
+    // CodeMirror code-block context: offer language-aware completions & suppress prose/Markdown popups
+    const codeCtx = detectFencedCodeContextAtOffset(val, pos);
+    if (codeCtx) {
+      if (!note.is_read_only && !note.is_locked) {
+        const beforeCode = val.slice(codeCtx.bodyStartOffset, pos);
+        const tok = extractCodeTokenBeforeCursor(beforeCode);
+        if (tok && tok.token.length >= 2) {
+          const codeItems = getCodeAutocompleteSuggestions(
+            codeCtx.canonicalLang,
+            tok.token,
+            codeCtx.blockCode,
+            12,
+          );
+          if (codeItems.length > 0) {
+            setAcKind('code');
+            setAcCodeLangLabel(codeCtx.label);
+            setAcIsTransclusion(false);
+            setAcQuery(tok.token);
+            setAcStartIdx(codeCtx.bodyStartOffset + tok.startIdx);
+            setAcIndex(0);
+            setAcAnchor(anchor);
+            setAcWordItems([]);
+            setAcCodeItems(codeItems);
+            return;
+          }
+        }
+      }
+      setAcCodeItems([]);
+      setAcWordItems([]);
+      setAcKind(null);
+      return;
+    }
+
     const wikiMatch = slice.match(/(!?)\[\[([^\[\]\n]*)$/);
     if (wikiMatch) {
       setAcKind('wiki');
@@ -904,6 +1390,9 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           isSnippetPrefix: tok.isSnippetPrefix,
           noteWords,
           vaultWords: vaultWordsIndex,
+          noteLinks: allNotes
+            .filter((n) => !n.is_trashed && n.id !== note.id && Boolean(n.title?.trim()))
+            .map((n) => ({ id: n.id, title: n.title, aliases: n.aliases })),
           snippets,
           maxResults: 10,
         });
@@ -929,6 +1418,36 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     const val = contentRef.current;
     const localPos = el.selectionStart ?? el.value.length;
     const pos = segOffset + localPos;
+
+    const codeCtx = detectFencedCodeContextAtOffset(val, pos);
+    if (codeCtx) {
+      const beforeCode = val.slice(codeCtx.bodyStartOffset, pos);
+      const tok = extractCodeTokenBeforeCursor(beforeCode);
+      const query = tok ? tok.token : '';
+      const startIdx = codeCtx.bodyStartOffset + (tok ? tok.startIdx : beforeCode.length);
+      const codeItems = getCodeAutocompleteSuggestions(
+        codeCtx.canonicalLang,
+        query,
+        codeCtx.blockCode,
+        12,
+      );
+      if (codeItems.length === 0) {
+        setAcCodeItems([]);
+        setAcKind(null);
+        return;
+      }
+      setAcKind('code');
+      setAcCodeLangLabel(codeCtx.label);
+      setAcIsTransclusion(false);
+      setAcQuery(query);
+      setAcStartIdx(startIdx);
+      setAcIndex(0);
+      setAcAnchor(el.getCaretCoords(localPos));
+      setAcWordItems([]);
+      setAcCodeItems(codeItems);
+      return;
+    }
+
     const tok = extractWordTokenBeforeCursor(val.slice(0, pos), true);
     const query = tok ? tok.token : '';
     const startIdx = tok ? tok.startIdx : pos;
@@ -948,6 +1467,9 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       isSnippetPrefix: tok?.isSnippetPrefix ?? false,
       noteWords,
       vaultWords: vaultWordsIndex,
+      noteLinks: allNotes
+        .filter((n) => !n.is_trashed && n.id !== note.id && Boolean(n.title?.trim()))
+        .map((n) => ({ id: n.id, title: n.title, aliases: n.aliases })),
       snippets,
       maxResults: 12,
     });
@@ -961,7 +1483,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     setAcQuery(query);
     setAcStartIdx(startIdx);
     setAcIndex(0);
-    setAcAnchor(measureTextareaCaretCoords(el, localPos));
+    setAcAnchor(el.getCaretCoords(localPos));
     setAcWordItems(items);
   };
 
@@ -1044,10 +1566,9 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     const next = content.slice(0, acStartIdx) + insertion + content.slice(pos);
     commitContent(next, true);
     setAcKind(null);
+    const nextCaret = acStartIdx + insertion.length;
+    scheduleGlobalSelection(nextCaret, nextCaret, el, segOffset);
     requestAnimationFrame(() => {
-      el.focus();
-      const cursor = Math.max(0, acStartIdx + insertion.length - segOffset);
-      el.setSelectionRange(cursor, cursor);
       if (item.action === 'modal_math') setShowMathBuilder(true);
       else if (item.action === 'modal_code') setShowCodePicker(true);
       else if (item.action === 'modal_table') onOpenTableModal();
@@ -1065,11 +1586,25 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     commitContent(next, true);
     setAcKind(null);
     setAcWordItems([]);
-    requestAnimationFrame(() => {
-      el.focus();
-      const cursor = Math.max(0, acStartIdx + insertion.length - segOffset);
-      el.setSelectionRange(cursor, cursor);
-    });
+    setAcCodeItems([]);
+    const nextCaret = acStartIdx + insertion.length;
+    scheduleGlobalSelection(nextCaret, nextCaret, el, segOffset);
+  };
+
+  const applyCodeSuggestion = (item: CodeCompletionCandidate) => {
+    const { el, segOffset } = getActiveTarget();
+    if (!el) return;
+    const pos = segOffset + el.selectionStart;
+    setAcKind(null);
+    setAcCodeItems([]);
+    const next =
+      contentRef.current.slice(0, acStartIdx) +
+      item.insertText +
+      contentRef.current.slice(pos);
+    commitContent(next, true);
+    contentRef.current = next;
+    const nextCaret = acStartIdx + item.insertText.length;
+    scheduleGlobalSelection(nextCaret, nextCaret, el, segOffset);
   };
 
   const applyWordSuggestion = async (item: WordSuggestionItem) => {
@@ -1116,10 +1651,22 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       }
     }
 
-    const next = contentRef.current.slice(0, acStartIdx) + item.insertText + contentRef.current.slice(pos);
+    let replaceStart = acStartIdx;
+    if (item.kind === 'wikilink') {
+      const targetTitle = item.insertText.replace(/^\[\[|\]\]$/g, '').toLowerCase();
+      const lineStart = contentRef.current.lastIndexOf('\n', Math.max(0, acStartIdx - 1)) + 1;
+      const beforeOnLine = contentRef.current.slice(lineStart, pos);
+      const beforeWords = beforeOnLine.trimStart();
+      if (beforeWords.length >= 3 && targetTitle.startsWith(beforeWords.toLowerCase())) {
+        const leadingSpaces = beforeOnLine.length - beforeWords.length;
+        replaceStart = lineStart + leadingSpaces;
+      }
+    }
+
+    const next = contentRef.current.slice(0, replaceStart) + item.insertText + contentRef.current.slice(pos);
     commitContent(next, true);
     contentRef.current = next;
-    const globalCursor = acStartIdx + item.insertText.length;
+    const globalCursor = replaceStart + item.insertText.length;
     setCursorOffset(globalCursor);
     requestAnimationFrame(() => {
       el.focus();
@@ -1150,7 +1697,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
 
   const handleSharedKeyDown = (
     e: React.KeyboardEvent<HTMLTextAreaElement>,
-    el: HTMLTextAreaElement,
+    el: MarkdownEditorHandle,
     segOffset: number,
   ) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
@@ -1162,15 +1709,18 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       const activeLen =
         acKind === 'word'
           ? acWordItems.length
-          : acKind === 'slash'
-          ? slashSuggestions.length
-          : acKind === 'wiki'
-          ? wikiSuggestions.length
-          : tagSuggestions.length;
+          : acKind === 'code'
+            ? acCodeItems.length
+            : acKind === 'slash'
+              ? slashSuggestions.length
+              : acKind === 'wiki'
+                ? wikiSuggestions.length
+                : tagSuggestions.length;
       if (e.key === 'Escape') {
         e.preventDefault();
         setAcKind(null);
         setAcWordItems([]);
+        setAcCodeItems([]);
         return;
       }
       if (activeLen > 0 && e.key === 'ArrowDown') {
@@ -1191,6 +1741,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
         e.preventDefault();
         const idx = Math.min(acIndex, activeLen - 1);
         if (acKind === 'word') void applyWordSuggestion(acWordItems[idx]);
+        else if (acKind === 'code') applyCodeSuggestion(acCodeItems[idx]);
         else if (acKind === 'slash') applySlashCommand(slashSuggestions[idx]);
         else if (acKind === 'wiki') applyAutocomplete(wikiSuggestions[idx].insert);
         else applyAutocomplete(tagSuggestions[idx].insert);
@@ -1203,12 +1754,99 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     const gStart = segOffset + el.selectionStart;
     const gEnd = segOffset + el.selectionEnd;
     const setGlobalSel = (ns: number, ne: number) => {
-      setCursorOffset(ns);
-      requestAnimationFrame(() => {
-        el.focus();
-        el.setSelectionRange(Math.max(0, ns - segOffset), Math.max(0, ne - segOffset));
-      });
+      scheduleGlobalSelection(ns, ne, el, segOffset);
     };
+
+    if (e.key === 'Escape' && bicPenColor) {
+      e.preventDefault();
+      exitBicPenAtOffset(gStart, el, segOffset);
+      return;
+    }
+    if (
+      e.key === 'Enter' &&
+      !ctrl &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !note.is_read_only &&
+      !note.is_locked &&
+      !acKind &&
+      gStart === gEnd
+    ) {
+      const enclosed = findEnclosingColorSpan(content, gStart);
+      if (enclosed && gStart >= enclosed.contentStart && gStart <= enclosed.contentEnd) {
+        e.preventDefault();
+        if (gStart === enclosed.contentEnd) {
+          const next = `${content.slice(0, enclosed.closeEnd)}\n${content.slice(enclosed.closeEnd)}`;
+          commitContent(next, false);
+          setBicPenColor(enclosed.hex.toLowerCase());
+          setGlobalSel(enclosed.closeEnd + 1, enclosed.closeEnd + 1);
+        } else {
+          const leftText = content.slice(enclosed.contentStart, gStart);
+          const rightText = content.slice(gStart, enclosed.contentEnd);
+          const prefix = leftText ? wrapColorMarkdownToken(leftText, enclosed.hex).wrapped : '';
+          const rightTok = rightText ? wrapColorMarkdownToken(rightText, enclosed.hex) : null;
+          const replacement = `${prefix}\n${rightTok?.wrapped ?? ''}`;
+          const next = `${content.slice(0, enclosed.openStart)}${replacement}${content.slice(enclosed.closeEnd)}`;
+          const nextCaret = enclosed.openStart + prefix.length + 1 + (rightTok?.openLen ?? 0);
+          commitContent(next, false);
+          setGlobalSel(nextCaret, nextCaret);
+        }
+        return;
+      }
+    }
+    if (
+      e.key === 'Backspace' &&
+      !ctrl &&
+      !e.altKey &&
+      !e.metaKey &&
+      !note.is_read_only &&
+      !note.is_locked &&
+      gStart === gEnd
+    ) {
+      const enclosed = findEnclosingColorSpan(content, gStart);
+      if (enclosed && gStart === enclosed.contentStart && enclosed.openStart > 0) {
+        e.preventDefault();
+        const next = content.slice(0, enclosed.openStart - 1) + content.slice(enclosed.openStart);
+        commitContent(next, false);
+        setGlobalSel(enclosed.contentStart - 1, enclosed.contentStart - 1);
+        return;
+      }
+      if (
+        enclosed &&
+        enclosed.contentEnd === enclosed.contentStart + 1 &&
+        gStart === enclosed.contentEnd
+      ) {
+        e.preventDefault();
+        const next = content.slice(0, enclosed.openStart) + content.slice(enclosed.closeEnd);
+        commitContent(next, false);
+        setGlobalSel(enclosed.openStart, enclosed.openStart);
+        return;
+      }
+    }
+    if (
+      bicPenColor &&
+      !ctrl &&
+      !e.altKey &&
+      !e.metaKey &&
+      !note.is_read_only &&
+      !note.is_locked &&
+      e.key.length === 1 &&
+      !acKind
+    ) {
+      const enclosed = findEnclosingColorSpan(content, gStart);
+      const insideSamePen = Boolean(enclosed && enclosed.hex.toLowerCase() === bicPenColor.toLowerCase());
+      if (!insideSamePen) {
+        e.preventDefault();
+        const useLegacy = e.key === '{' || e.key === '}';
+        const openTag = useLegacy ? `[color:${bicPenColor}]` : formatShortColorOpenTag(bicPenColor);
+        const closeTag = useLegacy ? '[/color]' : '}';
+        const next = `${content.slice(0, gStart)}${openTag}${e.key}${closeTag}${content.slice(gEnd)}`;
+        commitContent(next, false);
+        const caret = gStart + openTag.length + 1;
+        setGlobalSel(caret, caret);
+        return;
+      }
+    }
 
     if (ctrl && !e.shiftKey && k === 'z') {
       e.preventDefault();
@@ -1245,7 +1883,14 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       insertAtLineStart('- [ ] ');
     } else if (ctrl && k === '/') {
       e.preventDefault();
-      insertAtLineStart('> ');
+      const codeCtx = detectFencedCodeContextAtOffset(content, gStart);
+      if (codeCtx && !note.is_read_only && !note.is_locked) {
+        const res = toggleCodeBlockComments(content, gStart, gEnd, codeCtx.canonicalLang);
+        commitContent(res.content, true);
+        setGlobalSel(res.nextSelStart, res.nextSelEnd);
+      } else {
+        insertAtLineStart('> ');
+      }
     } else if (ctrl && k === '1') {
       e.preventDefault();
       insertAtLineStart('# ');
@@ -1393,6 +2038,18 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
       }
       if (e.key === 'Enter' && !acKind) {
         e.preventDefault();
+        const codeCtx = detectFencedCodeContextAtOffset(content, gStart);
+        if (codeCtx) {
+          const codeInd = computeCodeBlockAutoIndentEnter(
+            content,
+            gStart,
+            gEnd,
+            codeCtx.canonicalLang,
+          );
+          commitContent(codeInd.content, false);
+          setGlobalSel(codeInd.nextCaret, codeInd.nextCaret);
+          return;
+        }
         const ind = computeAutoIndentEnter(content, gStart, gEnd);
         commitContent(ind.content, false);
         setGlobalSel(ind.nextCaret, ind.nextCaret);
@@ -1427,21 +2084,6 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     );
   }
 
-  const openMermaidPopover = (btn?: HTMLButtonElement | null) => {
-    if (showMermaidTemplates) {
-      setShowMermaidTemplates(false);
-      return;
-    }
-    const rect = (btn ?? mermaidBtnRef.current)?.getBoundingClientRect();
-    if (rect) {
-      const estW = Math.min(540, window.innerWidth - 16);
-      const left = Math.max(8, Math.min(window.innerWidth - estW - 8, rect.left));
-      const top = Math.min(window.innerHeight - 200, rect.bottom + 6);
-      setMermaidPos({ top: Math.max(8, top), left });
-    }
-    setShowMermaidTemplates(true);
-  };
-
   const tools: Array<{ label: string; icon: React.ReactNode; onClick: (e?: React.MouseEvent<HTMLButtonElement>) => void; ref?: React.RefObject<HTMLButtonElement | null> }> = [
     { label: 'Titre H1 (Ctrl+1)', icon: <Heading1 className="w-3.5 h-3.5" />, onClick: () => insertAtLineStart('# ') },
     { label: 'Titre H2 (Ctrl+2)', icon: <Heading2 className="w-3.5 h-3.5" />, onClick: () => insertAtLineStart('## ') },
@@ -1460,7 +2102,7 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
     { label: 'Bloc code 58+ langages (Ctrl+Shift+C)', icon: <Code2 className="w-3.5 h-3.5" />, onClick: () => setShowCodePicker(true) },
     { label: 'Formule Math visuelle (Ctrl+M)', icon: <Sigma className="w-3.5 h-3.5" />, onClick: () => setShowMathBuilder(true) },
     { label: 'Labo Algorithmes (Graphes, Tris, Arbres, IA, Archi)', icon: <Network className="w-3.5 h-3.5" />, onClick: () => window.dispatchEvent(new CustomEvent('notebook:open-algo-studio')) },
-    { label: 'Modèles Mermaid (Flowchart, SQL ER, Gantt...)', icon: <Workflow className="w-3.5 h-3.5" />, onClick: (e) => openMermaidPopover(e?.currentTarget), ref: mermaidBtnRef },
+    { label: 'Éditeur visuel Mermaid (Flowchart, Séquence, ER, Gantt, Mindmap...)', icon: <Workflow className="w-3.5 h-3.5" />, onClick: () => setShowMermaidBuilder(true) },
     { label: 'Lien Wiki [[...]]', icon: <Link2 className="w-3.5 h-3.5" />, onClick: () => wrapSelection('[[', ']]', 'Titre note') },
   ];
 
@@ -1532,298 +2174,348 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
           <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
           {tools.map((t) => (
+            <button
+              key={t.label}
+              ref={t.ref}
+              type="button"
+              disabled={note.is_read_only}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => t.onClick(e)}
+              title={t.label}
+              className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
+              style={{ color: theme.text }}
+            >
+              {t.icon}
+            </button>
+          ))}
+
+          {!note.is_read_only && hasMarkdownTable && (
+            <div
+              className="inline-flex flex-wrap items-center gap-0.5 px-1 py-0.5 rounded-lg border text-[10px] font-medium max-w-full"
+              style={{
+                borderColor: theme.border,
+                background: theme.cardBg,
+                color: theme.text,
+                opacity: cursorInTable ? 1 : 0.55,
+              }}
+              title={
+                cursorInTable
+                  ? 'Modifier le tableau Markdown actif (où se trouve le curseur)'
+                  : 'Placez le curseur dans un tableau pour le modifier'
+              }
+            >
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableMutation('add_row');
+                }}
+                title="Ajouter une ligne en bas du tableau actif"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                style={{ color: theme.accent }}
+              >
+                +Ligne
+              </button>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableMutation('del_row');
+                }}
+                title="Supprimer la ligne où se trouve le curseur"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
+              >
+                −L
+              </button>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableMutation('add_col');
+                }}
+                title="Ajouter une colonne tout à droite du tableau actif"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                style={{ color: theme.accent }}
+              >
+                +Col
+              </button>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableMutation('del_col');
+                }}
+                title="Supprimer la colonne où se trouve le curseur"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
+              >
+                −C
+              </button>
+              <span style={{ color: theme.border }}>|</span>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableAlign('left');
+                }}
+                title="Aligner la colonne à gauche"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer"
+              >
+                ◧
+              </button>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableAlign('center');
+                }}
+                title="Centrer la colonne"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer"
+              >
+                ◫
+              </button>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableAlign('right');
+                }}
+                title="Aligner la colonne à droite"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer"
+              >
+                ◨
+              </button>
+              <button
+                type="button"
+                disabled={!cursorInTable}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyTableFormulaSum();
+                }}
+                title="Ajouter ligne =SUM() sur cette colonne"
+                className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer font-bold"
+                style={{ color: theme.accent }}
+              >
+                Σ
+              </button>
+            </div>
+          )}
+
+          <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
+
           <button
-            key={t.label}
-            ref={t.ref}
+            type="button"
+            onClick={() => setBearHideLocal((v) => !(v ?? Boolean(config.bear_smart_hide)))}
+            title="Masquage intelligent : masque la syntaxe Markdown sauf sur la ligne active"
+            className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            style={{
+              borderColor: bearSmartHide ? theme.accent : theme.border,
+              background: bearSmartHide ? theme.accentSoft : 'transparent',
+              color: bearSmartHide ? theme.accent : theme.muted,
+            }}
+          >
+            <EyeOff className="w-3 h-3" /> Focus Brut
+          </button>
+
+          <button
+            type="button"
+            data-line-numbers-toggle="1"
+            onClick={() => {
+              const nextVal = !showLineNumbers;
+              setLineNumbersLocal(nextVal);
+              onToggleLineNumbers?.(nextVal);
+            }}
+            title="Afficher ou masquer les numéros de ligne dans l’éditeur"
+            className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            style={{
+              borderColor: showLineNumbers ? theme.accent : theme.border,
+              background: showLineNumbers ? theme.accentSoft : 'transparent',
+              color: showLineNumbers ? theme.accent : theme.muted,
+            }}
+          >
+            <span className="font-mono text-[9.5px] leading-none">123</span> N° lignes
+          </button>
+
+          {foldableBlockMap.size > 0 && (
+            <button
+              type="button"
+              data-fold-blocks-btn="1"
+              onClick={toggleAllFoldableBlocks}
+              title="Replier ou déplier d’un clic tous les blocs (Mermaid, Algo, Plot, Code, LaTeX)"
+              className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: allBlocksFolded ? theme.accent : theme.border,
+                background: allBlocksFolded ? theme.accentSoft : 'transparent',
+                color: allBlocksFolded ? theme.accent : theme.muted,
+              }}
+            >
+              <ChevronRight className={`w-3 h-3 transition-transform ${allBlocksFolded ? 'rotate-90' : ''}`} />
+              <span>{allBlocksFolded ? 'Ouvrir blocs' : `Masquer blocs (${foldableBlockMap.size})`}</span>
+            </button>
+          )}
+
+          <button
             type="button"
             disabled={note.is_read_only}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => t.onClick(e)}
-            title={t.label}
+            onClick={onAttachFile}
+            title="Joindre image, GIF, vidéo, PDF ou fichier"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
+            style={{ color: theme.accent }}
+          >
+            <Paperclip className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={note.is_read_only}
+            onClick={onOpenSketchPad}
+            title="Dessiner à la main (croquis éditable)"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
+            style={{ color: theme.accent }}
+          >
+            <Brush className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={note.is_read_only}
+            onClick={onOpenWebcam}
+            title="Prendre une photo / document (Webcam)"
             className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
             style={{ color: theme.text }}
           >
-            {t.icon}
+            <Camera className="w-3.5 h-3.5" />
           </button>
-        ))}
-
-        {!note.is_read_only && hasMarkdownTable && (
-          <div
-            className="inline-flex flex-wrap items-center gap-0.5 px-1 py-0.5 rounded-lg border text-[10px] font-medium max-w-full"
-            style={{
-              borderColor: theme.border,
-              background: theme.cardBg,
-              color: theme.text,
-              opacity: cursorInTable ? 1 : 0.55,
-            }}
-            title={
-              cursorInTable
-                ? 'Modifier le tableau Markdown actif (où se trouve le curseur)'
-                : 'Placez le curseur dans un tableau pour le modifier'
-            }
-          >
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableMutation('add_row');
-              }}
-              title="Ajouter une ligne en bas du tableau actif"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-              style={{ color: theme.accent }}
-            >
-              +Ligne
-            </button>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableMutation('del_row');
-              }}
-              title="Supprimer la ligne où se trouve le curseur"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
-            >
-              −L
-            </button>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableMutation('add_col');
-              }}
-              title="Ajouter une colonne tout à droite du tableau actif"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-              style={{ color: theme.accent }}
-            >
-              +Col
-            </button>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableMutation('del_col');
-              }}
-              title="Supprimer la colonne où se trouve le curseur"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed opacity-80"
-            >
-              −C
-            </button>
-            <span style={{ color: theme.border }}>|</span>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableAlign('left');
-              }}
-              title="Aligner la colonne à gauche"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer"
-            >
-              ◧
-            </button>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableAlign('center');
-              }}
-              title="Centrer la colonne"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer"
-            >
-              ◫
-            </button>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableAlign('right');
-              }}
-              title="Aligner la colonne à droite"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer"
-            >
-              ◨
-            </button>
-            <button
-              type="button"
-              disabled={!cursorInTable}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyTableFormulaSum();
-              }}
-              title="Ajouter ligne =SUM() sur cette colonne"
-              className="px-1 py-0.5 rounded hover:opacity-80 disabled:opacity-40 cursor-pointer font-bold"
-              style={{ color: theme.accent }}
-            >
-              Σ
-            </button>
-          </div>
-        )}
-
-        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
-
-        <button
-          type="button"
-          onClick={() => setBearHideLocal((v) => !(v ?? Boolean(config.bear_smart_hide)))}
-          title="Masquage intelligent : masque la syntaxe Markdown sauf sur la ligne active"
-          className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-          style={{
-            borderColor: bearSmartHide ? theme.accent : theme.border,
-            background: bearSmartHide ? theme.accentSoft : 'transparent',
-            color: bearSmartHide ? theme.accent : theme.muted,
-          }}
-        >
-          <EyeOff className="w-3 h-3" /> Focus Brut
-        </button>
-
-        <button
-          type="button"
-          data-line-numbers-toggle="1"
-          onClick={() => {
-            const nextVal = !showLineNumbers;
-            setLineNumbersLocal(nextVal);
-            onToggleLineNumbers?.(nextVal);
-          }}
-          title="Afficher ou masquer les numéros de ligne dans l’éditeur"
-          className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-          style={{
-            borderColor: showLineNumbers ? theme.accent : theme.border,
-            background: showLineNumbers ? theme.accentSoft : 'transparent',
-            color: showLineNumbers ? theme.accent : theme.muted,
-          }}
-        >
-          <span className="font-mono text-[9.5px] leading-none">123</span> N° lignes
-        </button>
-
-        <button
-          type="button"
-          disabled={note.is_read_only}
-          onClick={onAttachFile}
-          title="Joindre image, GIF, vidéo, PDF ou fichier"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
-          style={{ color: theme.accent }}
-        >
-          <Paperclip className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={note.is_read_only}
-          onClick={onOpenSketchPad}
-          title="Dessiner à la main (croquis éditable)"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
-          style={{ color: theme.accent }}
-        >
-          <Brush className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={note.is_read_only}
-          onClick={onOpenWebcam}
-          title="Prendre une photo / document (Webcam)"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
-          style={{ color: theme.text }}
-        >
-          <Camera className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={note.is_read_only}
-          onClick={onScanWia}
-          title="Numériser depuis scanner Windows (WIA) + OCR"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
-          style={{ color: theme.text }}
-        >
-          <ScanLine className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={note.is_read_only}
-          onClick={onOpenLinkPreviewModal}
-          title="Ajouter un lien Web avec aperçu visuel"
-          className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
-          style={{ color: theme.text }}
-        >
-          <Globe className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowFindReplace((s) => !s)}
-          title="Rechercher & Remplacer dans la note (Ctrl+F / Ctrl+H)"
-          className="p-1 rounded-md hover:opacity-80 cursor-pointer"
-          style={{
-            color: showFindReplace ? theme.accent : theme.text,
-            background: showFindReplace ? theme.accentSoft : 'transparent',
-          }}
-        >
-          <Replace className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
-
-        <ToolbarRichPopovers
-          theme={theme}
-          disabled={note.is_read_only}
-          onOpenStickyModal={() => setShowStickyModal(true)}
-          onInsertSnippet={insertAtCursor}
-          onWrapInline={(before, after, placeholder) => wrapSelection(before, after, placeholder)}
-          onTransformSelection={applyTextTransform}
-        />
-
-        <button
-          type="button"
-          disabled={note.is_read_only}
-          onClick={() => setShowSnippetModal(true)}
-          title="Raccourcis Texte Suite Pro (\email) — Insérer ou créer un raccourci ici"
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 disabled:opacity-35 cursor-pointer whitespace-nowrap"
-          style={{
-            borderColor: theme.border,
-            background: theme.appBg,
-            color: theme.accent,
-          }}
-        >
-          <Zap className="w-3 h-3" />
-          <span>Raccourcis</span>
-        </button>
-
-        <div className="ml-auto flex items-center gap-1 shrink-0">
-          <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
-          <select
-            value={note.direction}
-            onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
-            className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
-            style={{
-              background: theme.appBg,
-              borderColor: theme.border,
-              color: theme.text,
-            }}
-            title="Sens d’écriture (LTR / RTL Arabe-Hébreu-Persan)"
-          >
-            <option value="auto">Auto</option>
-            <option value="ltr">LTR →</option>
-            <option value="rtl">RTL ←</option>
-          </select>
           <button
             type="button"
-            onClick={toggleToolbarExpanded}
-            data-editor-toolbar-toggle="markdown"
-            title="Replier la barre de mise en forme"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
+            disabled={note.is_read_only}
+            onClick={onScanWia}
+            title="Numériser depuis scanner Windows (WIA) + OCR"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
+            style={{ color: theme.text }}
+          >
+            <ScanLine className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={note.is_read_only}
+            onClick={onOpenLinkPreviewModal}
+            title="Ajouter un lien Web avec aperçu visuel"
+            className="p-1 rounded-md hover:opacity-80 disabled:opacity-35 cursor-pointer"
+            style={{ color: theme.text }}
+          >
+            <Globe className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowFindReplace((s) => !s)}
+            title="Rechercher & Remplacer dans la note (Ctrl+F / Ctrl+H)"
+            className="p-1 rounded-md hover:opacity-80 cursor-pointer"
+            style={{
+              color: showFindReplace ? theme.accent : theme.text,
+              background: showFindReplace ? theme.accentSoft : 'transparent',
+            }}
+          >
+            <Replace className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
+
+          <ToolbarRichPopovers
+            theme={theme}
+            disabled={note.is_read_only}
+            onOpenStickyModal={() => setShowStickyModal(true)}
+            onInsertSnippet={insertAtCursor}
+            onWrapInline={(before, after, placeholder) => wrapSelection(before, after, placeholder)}
+            onTransformSelection={applyTextTransform}
+          />
+
+          <BicPenToolbar
+            theme={theme}
+            disabled={note.is_read_only}
+            activePenColor={bicPenColor}
+            onMouseDownPreserve={capturePreservedBicSelection}
+            onApplyColor={applyBicColorAction}
+            onTogglePenMode={toggleBicPenMode}
+            onClearColor={clearBicColorAction}
+          />
+          {bicPenColor && (
+            <span
+              data-bic-active-badge="1"
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full border"
+              style={{ borderColor: bicPenColor, color: bicPenColor, background: `${bicPenColor}14` }}
+            >
+              Encre active · Échap = normal
+            </span>
+          )}
+
+          <WordFontToolbar
+            theme={theme}
+            disabled={note.is_read_only}
+            activeWordFontId={activeWordFontId}
+            onMouseDownPreserve={capturePreservedBicSelection}
+            onApplyWordFont={applyWordFontAction}
+            onClearWordFont={clearWordFontAction}
+            onApplyPageFont={(fontId) => {
+              saveNotePageStyle(note.id, { font: fontId });
+              window.dispatchEvent(new Event(NOTE_PAGE_STYLE_EVENT));
+            }}
+          />
+
+          <button
+            type="button"
+            disabled={note.is_read_only}
+            onClick={() => setShowSnippetModal(true)}
+            title="Raccourcis Texte Suite Pro (\email) — Insérer ou créer un raccourci ici"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 disabled:opacity-35 cursor-pointer whitespace-nowrap"
             style={{
               borderColor: theme.border,
               background: theme.appBg,
-              color: theme.muted,
+              color: theme.accent,
             }}
           >
-            <SlidersHorizontal className="w-3 h-3" />
-            <span>Replier</span>
-            <ChevronUp className="w-3 h-3" />
+            <Zap className="w-3 h-3" />
+            <span>Raccourcis</span>
           </button>
-        </div>
+
+          <div className="ml-auto flex items-center gap-1 shrink-0">
+            <Languages className="w-3.5 h-3.5" style={{ color: theme.muted }} />
+            <select
+              value={note.direction}
+              onChange={(e) => onChangeDirection(e.target.value as 'auto' | 'ltr' | 'rtl')}
+              className="text-[10px] px-1.5 py-0.5 rounded border outline-none cursor-pointer"
+              style={{
+                background: theme.appBg,
+                borderColor: theme.border,
+                color: theme.text,
+              }}
+              title="Sens d’écriture (LTR / RTL Arabe-Hébreu-Persan)"
+            >
+              <option value="auto">Auto</option>
+              <option value="ltr">LTR →</option>
+              <option value="rtl">RTL ←</option>
+            </select>
+            <button
+              type="button"
+              onClick={toggleToolbarExpanded}
+              data-editor-toolbar-toggle="markdown"
+              title="Replier la barre de mise en forme"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85 cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: theme.border,
+                background: theme.appBg,
+                color: theme.muted,
+              }}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>Replier</span>
+              <ChevronUp className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1987,7 +2679,10 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
         )}
         <div
           ref={scrollSheetRef}
-          className="flex-1 min-h-0 overflow-y-auto flex flex-col relative"
+          className={`flex-1 min-h-0 overflow-y-auto flex flex-col relative ${effectiveLayoutMode === 'paged' ? 'p-1.5 sm:p-2' : ''}`}
+          style={{
+            background: effectiveLayoutMode === 'paged' ? theme.appBg : undefined,
+          }}
           onScroll={(e) => {
             if (!splitScrollSync || isApplyingExternalScrollRef.current) return;
             const sc = e.currentTarget;
@@ -2060,424 +2755,754 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
               </button>
             </div>
           )}
-          {showMermaidTemplates && typeof document !== 'undefined' && createPortal(
-            <div
-              ref={mermaidPortalRef}
-              data-mermaid-templates-popover="1"
-              style={{
-                position: 'fixed',
-                top: mermaidPos.top,
-                left: mermaidPos.left,
-                zIndex: 9999,
-                width: 'min(540px, calc(100vw - 16px))',
-                maxHeight: '70vh',
-                overflowY: 'auto',
-                background: theme.cardBg,
-                borderColor: theme.border,
-                color: theme.text,
-              }}
-              className="p-3 rounded-xl border shadow-2xl space-y-2"
-            >
-              <div className="flex items-center justify-between text-[11px] font-bold" style={{ color: theme.heading }}>
-                <span>Modèles Mermaid en 1 clic</span>
-                <button type="button" onClick={() => setShowMermaidTemplates(false)} className="p-0.5 rounded hover:bg-white/10 cursor-pointer">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                {MERMAID_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => {
-                      insertAtCursor(`\n\`\`\`mermaid\n${tpl.code}\n\`\`\`\n`);
-                      setShowMermaidTemplates(false);
-                    }}
-                    className="text-left p-2 rounded-lg border hover:opacity-85 cursor-pointer"
-                    style={{ background: theme.appBg, borderColor: theme.border }}
-                  >
-                    <div className="text-[11px] font-semibold" style={{ color: theme.accent }}>{tpl.label}</div>
-                    <div className="text-[10px] opacity-70 truncate">{tpl.desc}</div>
-                  </button>
-                ))}
-              </div>
-            </div>,
-            document.body,
-          )}
-          {/* Title Input */}
-          <div className={`px-6 pt-4 pb-1 shrink-0 ${!toolbarExpanded ? 'pr-44' : ''}`} dir={isRtl ? 'rtl' : 'ltr'}>
-            <input
-              type="text"
-              value={title}
-              readOnly={note.is_read_only}
-              onChange={(e) => onChangeTitle(e.target.value)}
-              placeholder="Titre de la note..."
-              className="notes-title-input w-full text-xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2"
-              style={{
-                color: theme.heading,
-                borderColor: theme.border,
-                fontFamily: config.font_heading,
-              }}
-            />
-          </div>
-
-          {bearSmartHide ? (
-            <div
-              dir={isRtl ? 'rtl' : 'ltr'}
-              className="w-full flex-1 px-6 py-3 pb-10 space-y-1"
-              style={{
-                color: theme.text,
-                fontFamily: config.font_body,
-                fontSize: `${config.font_size_px}px`,
-                lineHeight: config.line_height,
-              }}
-            >
-            {editorLines.map((line, lIdx, allLines) => {
-              const isActive = lIdx === activeBearLine;
-              const gutterNum = showLineNumbers ? (
-                <span
-                  className="inline-block w-9 shrink-0 pr-2 text-right font-mono select-none"
-                  style={{
-                    fontSize: '0.78em',
-                    color: isActive ? theme.accent : theme.muted,
-                    opacity: isActive ? 0.95 : 0.52,
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  {lIdx + 1}
-                </span>
-              ) : null;
-              if (isActive) {
+          {/* Sheet Wrapper (Paged / Paper Style Surface — Word discrete fixed-height pages when Paged, continuous sheet otherwise) */}
+          {effectiveLayoutMode === 'paged' && !bearSmartHide ? (
+            <div data-notes-editor-paged="1" className="flex flex-col items-center gap-6 w-full pb-8">
+              {wordPages.map((pg, pIdx) => {
+                const pgSegments =
+                  foldedHeadings.size > 0
+                    ? buildEditorSegmentsForRange(editorLines, pg.startLine, pg.endLine, foldedHeadings)
+                    : null;
+                const pgHasFolded = Boolean(pgSegments && pgSegments.some((s) => s.kind === 'folded'));
+                const firstOpenStartIdx = pgSegments?.find((s) => s.kind === 'open')?.startIdx;
                 return (
-                  <div key={lIdx} className="flex items-baseline">
-                    {gutterNum}
-                    <input
-                      type="text"
-                      autoFocus
-                      readOnly={note.is_read_only}
-                      value={line}
-                      onChange={(e) => {
-                        const nextLines = [...allLines];
-                        nextLines[lIdx] = e.target.value;
-                        commitContent(nextLines.join('\n'), false);
+                  <div
+                    key={`ed-pg-${pg.pageNum}`}
+                    data-editor-page-sheet={pg.pageNum === 1 ? '1' : undefined}
+                    data-editor-page-card={pg.pageNum}
+                    className="w-full shrink-0 flex flex-col relative mx-auto rounded-xl border shadow-xl"
+                    style={{
+                      maxWidth:
+                        effectivePageFormat === 'a5_notebook' || effectivePageFormat === 'bristol_a5'
+                          ? `${formatSpec.widthPx}px`
+                          : '100%',
+                      minHeight: `${formatSpec.heightPx}px`,
+                      borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border,
+                      backgroundColor: paperCss.backgroundColor,
+                      color: paperCss.color,
+                    }}
+                  >
+                    <div
+                      className="px-6 py-2 border-b flex items-center justify-between gap-2 text-[10.5px] shrink-0"
+                      style={{
+                        borderColor: paperCss.ruleHex,
+                        color: paperCss.isLightPaper ? 'rgba(30,41,59,0.7)' : theme.muted,
+                        paddingLeft: editorLeftPadPx && !showLineNumbers ? `${editorLeftPadPx}px` : undefined,
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'ArrowUp' && lIdx > 0) {
+                    >
+                      <span>
+                        Mode Pages · {formatSpec.shortLabel} · <strong>{templateSpec.label}</strong> · Page{' '}
+                        {pg.pageNum}/{wordPages.length} ({wordLinesPerPage} lign./page)
+                      </span>
+                      {!note.is_read_only && (
+                        <button
+                          type="button"
+                          onClick={() => insertAtCursor('\n<!-- pagebreak -->\n\n')}
+                          className="px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer hover:opacity-85"
+                          style={{ borderColor: paperCss.ruleHex, color: theme.accent }}
+                          title="Ajouter manuellement un saut de page à l'endroit du curseur"
+                        >
+                          + Saut de page
+                        </button>
+                      )}
+                    </div>
+
+                    {pg.pageNum === 1 && (
+                      <div
+                        className={`px-6 pt-2 pb-0 shrink-0 ${!toolbarExpanded ? 'pr-44' : ''}`}
+                        style={{ paddingLeft: editorLeftPadPx && !showLineNumbers ? `${editorLeftPadPx}px` : undefined }}
+                        dir={isRtl ? 'rtl' : 'ltr'}
+                      >
+                        <input
+                          type="text"
+                          value={title}
+                          readOnly={note.is_read_only}
+                          onFocus={() => {
+                            pendingCaretGlobalRef.current = null;
+                          }}
+                          onChange={(e) => onChangeTitle(e.target.value)}
+                          placeholder="Titre de la note..."
+                          className="notes-title-input w-full text-xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-1"
+                          style={{
+                            color: hasStyledPaper ? paperCss.color : theme.heading,
+                            borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border,
+                            fontFamily: config.font_heading,
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    <div
+                      ref={pIdx === 0 ? editorGridRef : undefined}
+                      className="grid flex-1 min-w-0 cursor-text relative"
+                      style={
+                        hasStyledPaper
+                          ? {
+                              backgroundImage: paperCss.backgroundImage,
+                              backgroundSize: paperCss.backgroundSize,
+                              backgroundPosition: '0 12px',
+                            }
+                          : undefined
+                      }
+                      onMouseDown={(e) => {
+                        if (e.target === e.currentTarget) {
                           e.preventDefault();
-                          setActiveBearLine(lIdx - 1);
-                        } else if (e.key === 'ArrowDown' && lIdx < allLines.length - 1) {
-                          e.preventDefault();
-                          setActiveBearLine(lIdx + 1);
-                        } else if (e.key === 'Enter') {
-                          e.preventDefault();
-                          const nextLines = [...allLines];
-                          nextLines.splice(lIdx + 1, 0, '');
-                          commitContent(nextLines.join('\n'), true);
-                          setActiveBearLine(lIdx + 1);
+                          pageTaRefs.current[pg.pageNum]?.focus();
                         }
                       }}
-                      className="w-full min-w-0 flex-1 px-2 py-0.5 rounded outline-none font-mono text-[0.95em]"
-                      style={{ background: theme.accentSoft, color: theme.heading }}
-                    />
+                    >
+                      {showColumnGuide && (
+                        <div
+                          aria-hidden="true"
+                          data-column-guide="80"
+                          className="pointer-events-none absolute top-0 bottom-0 z-10 border-l border-dashed opacity-35"
+                          style={{
+                            left: `calc(${showLineNumbers ? '64px' : '24px'} + 80ch)`,
+                            borderColor: theme.accent,
+                          }}
+                        />
+                      )}
+                      {pgHasFolded && pgSegments ? (
+                        <div className="flex-1 min-w-0 flex flex-col" style={{ paddingTop: '12px', paddingBottom: '4px' }}>
+                          {pgSegments.map((seg, sIdx) => {
+                            if (seg.kind === 'folded') {
+                              return renderFoldedBarPill(seg, `pg-fold-${pg.pageNum}-${seg.headingIdx}-${sIdx}`);
+                            }
+                            const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                            const isPrimaryOnPage = firstOpenStartIdx === seg.startIdx;
+                            return (
+                              <div key={`pg-open-${pg.pageNum}-${seg.startIdx}`} className="min-w-0">
+                                <CodeMirrorSurface
+                                  ref={(el) => {
+                                    if (isPrimaryOnPage) {
+                                      pageTaRefs.current[pg.pageNum] = el;
+                                      if (pIdx === 0) taRef.current = el;
+                                    }
+                                  }}
+                                  value={seg.text}
+                                  readOnly={note.is_read_only}
+                                  dir={isRtl ? 'rtl' : 'ltr'}
+                                  startLineOneBased={seg.startIdx + 1}
+                                  showLineNumbers={showLineNumbers}
+                                  highlightActiveLineEnabled={highlightActiveLine}
+                                  activeGlobalLine={activeCursorLine}
+                                  typewriterMode={typewriterMode}
+                                  initialFenceState={computeFenceStateBeforeLine(editorLines, seg.startIdx)}
+                                  isDarkTheme={theme.isDark}
+                                  isLightSurface={hasStyledPaper ? paperCss.isLightPaper : !theme.isDark}
+                                  textColor={paperActiveColor}
+                                  mutedColor={paperCss.isLightPaper ? 'rgba(30,41,59,0.55)' : theme.muted}
+                                  accentColor={theme.accent}
+                                  accentSoftColor={theme.accentSoft}
+                                  borderColor={hasStyledPaper ? paperCss.ruleHex : theme.border}
+                                  caretColor={bicPenColor || paperActiveColor}
+                                  fontFamily={effectiveFontFamily}
+                                  fontSizePx={effectiveFontSizePx}
+                                  lineHeightPx={exactLineHeightPx}
+                                  paddingLeftPx={cmContentPadLeftPx}
+                                  paddingRightPx={showLineNumbers ? 20 : 24}
+                                  paddingTopPx={0}
+                                  paddingBottomPx={0}
+                                  foldableLineSet={cmFoldableLineSet}
+                                  onToggleFoldAtLine={toggleFoldHeading}
+                                  onFocus={(handle) => {
+                                    activeFoldSegRef.current = { el: handle, segOffset };
+                                    syncCursorPos(handle, segOffset);
+                                  }}
+                                  onChangeValue={(nextSegText, handle) => {
+                                    pendingCaretGlobalRef.current = segOffset + (handle.selectionStart ?? 0);
+                                    activeFoldSegRef.current = { el: handle, segOffset };
+                                    const nextFull = spliceOpenSegment(content, seg.startIdx, seg.lineCount, nextSegText);
+                                    handleTextChange(nextFull, handle, segOffset);
+                                    setCursorOffset(pendingCaretGlobalRef.current);
+                                  }}
+                                  onClick={(handle) => {
+                                    activeFoldSegRef.current = { el: handle, segOffset };
+                                    syncCursorPos(handle, segOffset);
+                                    setAcKind(null);
+                                  }}
+                                  onKeyUp={(handle) => {
+                                    activeFoldSegRef.current = { el: handle, segOffset };
+                                    syncCursorPos(handle, segOffset);
+                                  }}
+                                  onSelectChange={(handle) => {
+                                    activeFoldSegRef.current = { el: handle, segOffset };
+                                    syncCursorPos(handle, segOffset);
+                                  }}
+                                  onBlur={() => setAcKind(null)}
+                                  onPaste={handleSharedPaste}
+                                  onKeyDown={(e, handle) => {
+                                    activeFoldSegRef.current = { el: handle, segOffset };
+                                    handleSharedKeyDown(e, handle, segOffset);
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <CodeMirrorSurface
+                          ref={(el) => {
+                            pageTaRefs.current[pg.pageNum] = el;
+                            if (pIdx === 0) taRef.current = el;
+                          }}
+                          value={pg.text}
+                          readOnly={note.is_read_only}
+                          dir={isRtl ? 'rtl' : 'ltr'}
+                          placeholder={
+                            pIdx === 0
+                              ? 'Écrivez en Markdown, #tags, [[WikiLinks]], formule visuelle (Σ / Ctrl+M), bloc de code (Ctrl+Shift+C) ou collez une image (Ctrl+V)...'
+                              : `Suite Page ${pg.pageNum}...`
+                          }
+                          startLineOneBased={pg.startLine + 1}
+                          showLineNumbers={showLineNumbers}
+                          highlightActiveLineEnabled={highlightActiveLine}
+                          activeGlobalLine={activeCursorLine}
+                          typewriterMode={typewriterMode}
+                          initialFenceState={computeFenceStateBeforeLine(editorLines, pg.startLine)}
+                          isDarkTheme={theme.isDark}
+                          isLightSurface={hasStyledPaper ? paperCss.isLightPaper : !theme.isDark}
+                          textColor={paperActiveColor}
+                          mutedColor={paperCss.isLightPaper ? 'rgba(30,41,59,0.55)' : theme.muted}
+                          accentColor={theme.accent}
+                          accentSoftColor={theme.accentSoft}
+                          borderColor={hasStyledPaper ? paperCss.ruleHex : theme.border}
+                          caretColor={bicPenColor || paperActiveColor}
+                          fontFamily={effectiveFontFamily}
+                          fontSizePx={effectiveFontSizePx}
+                          lineHeightPx={exactLineHeightPx}
+                          paddingLeftPx={cmContentPadLeftPx}
+                          paddingRightPx={showLineNumbers ? 20 : 24}
+                          paddingTopPx={12}
+                          paddingBottomPx={4}
+                          foldableLineSet={cmFoldableLineSet}
+                          onToggleFoldAtLine={toggleFoldHeading}
+                          onFocus={(handle) => {
+                            activeFoldSegRef.current = { el: handle, segOffset: pg.globalStartOffset };
+                            syncCursorPos(handle, pg.globalStartOffset);
+                          }}
+                          onChangeValue={(nextPageVal, handle) => {
+                            const segOffset = pg.globalStartOffset;
+                            pendingCaretGlobalRef.current = segOffset + (handle.selectionStart ?? 0);
+                            activeFoldSegRef.current = { el: handle, segOffset };
+                            const nextFull = spliceOpenSegment(
+                              content,
+                              pg.startLine,
+                              pg.endLine - pg.startLine + 1,
+                              nextPageVal,
+                            );
+                            handleTextChange(nextFull, handle, segOffset);
+                            setCursorOffset(pendingCaretGlobalRef.current);
+                          }}
+                          onClick={(handle) => {
+                            activeFoldSegRef.current = { el: handle, segOffset: pg.globalStartOffset };
+                            syncCursorPos(handle, pg.globalStartOffset);
+                            setAcKind(null);
+                          }}
+                          onKeyUp={(handle) => {
+                            activeFoldSegRef.current = { el: handle, segOffset: pg.globalStartOffset };
+                            syncCursorPos(handle, pg.globalStartOffset);
+                          }}
+                          onSelectChange={(handle) => {
+                            activeFoldSegRef.current = { el: handle, segOffset: pg.globalStartOffset };
+                            syncCursorPos(handle, pg.globalStartOffset);
+                          }}
+                          onBlur={() => setAcKind(null)}
+                          onPaste={handleSharedPaste}
+                          onKeyDown={(e, handle) => {
+                            const selStart = handle.selectionStart ?? 0;
+                            const selEnd = handle.selectionEnd ?? 0;
+                            if (
+                              e.key === 'Backspace' &&
+                              !note.is_read_only &&
+                              selStart === 0 &&
+                              selEnd === 0 &&
+                              pIdx > 0 &&
+                              pg.globalStartOffset > 0
+                            ) {
+                              e.preventDefault();
+                              const next =
+                                content.slice(0, pg.globalStartOffset - 1) + content.slice(pg.globalStartOffset);
+                              pendingCaretGlobalRef.current = pg.globalStartOffset - 1;
+                              commitContent(next, true);
+                              return;
+                            }
+                            if (e.key === 'ArrowUp' && pIdx > 0 && pg.text.slice(0, selStart).indexOf('\n') === -1) {
+                              e.preventDefault();
+                              const prevPg = wordPages[pIdx - 1];
+                              const prevEl = pageTaRefs.current[prevPg.pageNum];
+                              if (prevEl) {
+                                prevEl.focus();
+                                prevEl.setSelectionRange(prevPg.text.length, prevPg.text.length);
+                                activeFoldSegRef.current = { el: prevEl, segOffset: prevPg.globalStartOffset };
+                                syncCursorPos(prevEl, prevPg.globalStartOffset);
+                              }
+                              return;
+                            }
+                            if (
+                              e.key === 'ArrowDown' &&
+                              pIdx < wordPages.length - 1 &&
+                              pg.text.slice(selStart).indexOf('\n') === -1
+                            ) {
+                              e.preventDefault();
+                              const nextPg = wordPages[pIdx + 1];
+                              const nextEl = pageTaRefs.current[nextPg.pageNum];
+                              if (nextEl) {
+                                nextEl.focus();
+                                nextEl.setSelectionRange(0, 0);
+                                activeFoldSegRef.current = { el: nextEl, segOffset: nextPg.globalStartOffset };
+                                syncCursorPos(nextEl, nextPg.globalStartOffset);
+                              }
+                              return;
+                            }
+                            activeFoldSegRef.current = { el: handle, segOffset: pg.globalStartOffset };
+                            handleSharedKeyDown(e, handle, pg.globalStartOffset);
+                          }}
+                        />
+                      )}
+                    </div>
+
+                    <div
+                      className="px-6 py-2 border-t flex items-center justify-between text-[10.5px] shrink-0"
+                      style={{
+                        borderColor: paperCss.ruleHex,
+                        color: paperCss.isLightPaper ? 'rgba(30,41,59,0.65)' : theme.muted,
+                      }}
+                    >
+                      <span>Note-Book · Format {formatSpec.shortLabel}</span>
+                      <span className="font-mono font-semibold">
+                        Page {pg.pageNum} / {wordPages.length}
+                      </span>
+                    </div>
                   </div>
                 );
-              }
-              const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
-              const todoMatch = line.match(/^(\s*[-*]\s+\[([ xX])\]\s+)(.*)$/);
-              const cleaned = (hMatch ? hMatch[2] : todoMatch ? todoMatch[3] : line)
-                .replace(/\*\*([^*]+)\*\*/g, '$1')
-                .replace(/\*([^*]+)\*/g, '$1')
-                .replace(/~~([^~]+)~~/g, '$1')
-                .replace(/==([^=]+)==/g, '$1')
-                .replace(/\[\[([^|\]]+)\|([^\]]+)\]\]/g, '$2')
-                .replace(/\[\[([^\]]+)\]\]/g, '$1');
-              return (
-                <div
-                  key={lIdx}
-                  onClick={() => setActiveBearLine(lIdx)}
-                  className="flex items-baseline min-h-[1.5em] px-2 py-0.5 rounded hover:bg-white/[0.03] cursor-text"
-                  style={{
-                    fontWeight: hMatch ? 700 : 400,
-                    fontSize: hMatch ? `${1.35 - hMatch[1].length * 0.12}em` : '1em',
-                    color: hMatch ? theme.heading : theme.text,
-                    textDecoration: todoMatch && todoMatch[2].toLowerCase() === 'x' ? 'line-through' : 'none',
-                    opacity: todoMatch && todoMatch[2].toLowerCase() === 'x' ? 0.55 : 1,
+              })}
+              {!note.is_read_only && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = content.replace(/\n+$/, '');
+                    const next = `${trimmed}\n\n<!-- pagebreak -->\n\n`;
+                    pendingCaretGlobalRef.current = next.length;
+                    commitContent(next, true);
                   }}
+                  className="px-4 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer hover:opacity-85 shadow-sm"
+                  style={{ borderColor: paperCss.ruleHex, color: theme.accent, background: theme.cardBg }}
                 >
-                  {gutterNum}
-                  <span className="flex-1 min-w-0">{todoMatch ? `${todoMatch[2].toLowerCase() === 'x' ? '☑' : '☐'} ` : ''}{cleaned || '\u00A0'}</span>
-                </div>
-              );
-            })}
-          </div>
-        ) : foldedHeadings.size > 0 ? (
-        <div className="flex-1 min-h-[260px] min-w-0 py-3 pb-10 space-y-1">
-          {editorSegments.map((seg) => {
-            if (seg.kind === 'folded') {
-              return (
-                <div
-                  key={`fold-${seg.headingIdx}`}
-                  onClick={() => toggleFoldHeading(seg.headingIdx)}
-                  className="flex items-center gap-2 px-3 py-1.5 mx-2 rounded-lg border cursor-pointer hover:opacity-90 text-xs"
-                  style={{
-                    background: theme.accentSoft,
-                    borderColor: theme.accent,
-                    color: theme.heading,
-                  }}
-                >
-                  {showLineNumbers && (
-                    <span className="w-10 text-right font-mono text-[11px] opacity-75 select-none">
-                      {seg.headingIdx + 1}
-                    </span>
-                  )}
-                  <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
-                  <span className="font-bold truncate">{seg.headingText}</span>
-                  <span
-                    className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
-                    style={{ background: theme.cardBg, color: theme.accent }}
-                  >
-                    +{seg.hiddenCount} ligne(s) masquée(s) — Cliquer pour déplier
-                  </span>
-                </div>
-              );
-            }
-            const segLines = seg.text.split(/\r?\n/);
-            return (
-              <div key={`open-${seg.startIdx}`} className="grid min-w-0">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none select-none min-w-0"
-                  style={{
-                    gridArea: '1 / 1',
-                    fontFamily: config.font_body,
-                    fontSize: `${config.font_size_px}px`,
-                    lineHeight: config.line_height,
-                  }}
-                >
-                  {segLines.map((ln, li) => {
-                    const globalLineIdx = seg.startIdx + li;
-                    const isHeading = foldableMap.has(globalLineIdx);
-                    const isActiveLine = globalLineIdx === activeCursorLine;
-                    return (
-                      <div
-                        key={li}
-                        className="flex items-start min-w-0"
-                        style={{ background: highlightActiveLine && isActiveLine ? theme.accentSoft : undefined }}
-                      >
-                        {showLineNumbers && (
-                          <div
-                            className="w-14 shrink-0 pr-2 text-right select-none font-mono border-r flex items-center justify-end gap-0.5"
-                            style={{
-                              fontSize: `${Math.max(11, Math.round(config.font_size_px * 0.78))}px`,
-                              lineHeight: `${Math.round(config.font_size_px * config.line_height * 10) / 10}px`,
-                              borderColor: theme.border,
-                              color: highlightActiveLine && isActiveLine ? theme.accent : isActiveLine ? theme.heading : theme.muted,
-                              opacity: isActiveLine ? 0.9 : 0.55,
-                            }}
-                          >
-                            {isHeading && (
-                              <button
-                                type="button"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  toggleFoldHeading(globalLineIdx);
-                                }}
-                                className="pointer-events-auto p-0.5 hover:opacity-100 cursor-pointer"
-                                title="Replier cette section"
-                              >
-                                <ChevronDown className="w-3 h-3" />
-                              </button>
-                            )}
-                            <span>{globalLineIdx + 1}</span>
-                          </div>
-                        )}
-                        <div dir={isRtl ? 'rtl' : 'ltr'} className="invisible flex-1 min-w-0 whitespace-pre-wrap break-words px-5">
-                          {ln || ' '}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <textarea
-                  readOnly={note.is_read_only}
-                  value={seg.text}
-                  onFocus={(e) => {
-                    const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
-                    activeFoldSegRef.current = { el: e.currentTarget, segOffset };
-                    syncCursorPos(e.currentTarget, segOffset);
-                  }}
-                  onChange={(e) => {
-                    const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
-                    activeFoldSegRef.current = { el: e.currentTarget, segOffset };
-                    const nextFull = spliceOpenSegment(content, seg.startIdx, seg.lineCount, e.target.value);
-                    handleTextChange(nextFull, e.currentTarget, segOffset);
-                    setCursorOffset(segOffset + (e.target.selectionStart ?? 0));
-                  }}
-                  onClick={(e) => {
-                    const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
-                    activeFoldSegRef.current = { el: e.currentTarget, segOffset };
-                    syncCursorPos(e.currentTarget, segOffset);
-                    setAcKind(null);
-                  }}
-                  onKeyUp={(e) => {
-                    const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
-                    syncCursorPos(e.currentTarget, segOffset);
-                  }}
-                  onSelect={(e) => {
-                    const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
-                    syncCursorPos(e.currentTarget, segOffset);
-                  }}
-                  onBlur={() => setAcKind(null)}
-                  onPaste={handleSharedPaste}
-                  onKeyDown={(e) => {
-                    const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
-                    activeFoldSegRef.current = { el: e.currentTarget, segOffset };
-                    handleSharedKeyDown(e, e.currentTarget, segOffset);
-                  }}
-                  data-notes-editor="markdown"
-                  className={`w-full h-full resize-none ${showLineNumbers ? 'pr-5' : 'px-6'} bg-transparent outline-none overflow-hidden`}
-                  style={{
-                    gridArea: '1 / 1',
-                    paddingLeft: showLineNumbers ? '76px' : undefined,
-                    color: theme.text,
-                    fontFamily: config.font_body,
-                    fontSize: `${config.font_size_px}px`,
-                    lineHeight: config.line_height,
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
-        ) : (
-        <div
-          className="grid flex-1 min-h-[260px] min-w-0 cursor-text relative"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
-              e.preventDefault();
-              taRef.current?.focus();
-            }
-          }}
-        >
-          {showColumnGuide && (
+                  + Ajouter Page {wordPages.length + 1} en bas
+                </button>
+              )}
+            </div>
+          ) : (
             <div
-              aria-hidden="true"
-              data-column-guide="80"
-              className="pointer-events-none absolute top-0 bottom-0 z-10 border-l border-dashed opacity-35"
-              style={{
-                left: `calc(${showLineNumbers ? '76px' : '24px'} + 80ch)`,
-                borderColor: theme.accent,
-              }}
-            />
-          )}
-          <div
-            aria-hidden="true"
-            data-line-number-gutter={showLineNumbers ? '1' : undefined}
-            className="py-3 pb-10 pointer-events-none select-none min-w-0"
+              data-editor-page-sheet={effectiveLayoutMode === 'paged' ? '1' : undefined}
+            className={`w-full shrink-0 flex flex-col relative ${effectiveLayoutMode === 'paged'
+              ? 'mx-auto rounded-xl border shadow-xl'
+              : hasStyledPaper
+                ? 'mx-auto rounded-xl border shadow-sm'
+                : 'min-h-full'
+              }`}
             style={{
-              gridArea: '1 / 1',
-              fontFamily: config.font_body,
-              fontSize: `${config.font_size_px}px`,
-              lineHeight: config.line_height,
+              maxWidth:
+                effectiveLayoutMode === 'paged'
+                  ? effectivePageFormat === 'a5_notebook' || effectivePageFormat === 'bristol_a5'
+                    ? `${formatSpec.widthPx}px`
+                    : '100%'
+                  : undefined,
+              minHeight: effectiveLayoutMode === 'paged' ? `${Math.round(formatSpec.heightPx * 0.88)}px` : '100%',
+              borderColor:
+                effectiveLayoutMode === 'paged' || hasStyledPaper
+                  ? paperCss.ruleHex
+                  : undefined,
+              ...(hasStyledPaper || effectiveLayoutMode === 'paged'
+                ? {
+                  backgroundColor: paperCss.backgroundColor,
+                  color: paperCss.color,
+                }
+                : {}),
             }}
           >
-            {editorLines.map((ln, idx) => {
-              const isActiveLine = idx === activeCursorLine;
-              const isHeading = foldableMap.has(idx);
-              const lineBg = highlightActiveLine && isActiveLine ? theme.accentSoft : undefined;
-              const dimmedByTypewriter =
-                typewriterMode && Math.abs(idx - activeCursorLine) > 2;
-              return (
-                <div
-                  key={idx}
-                  className="flex items-start min-w-0 transition-opacity duration-150"
-                  style={{
-                    background: lineBg,
-                    opacity: dimmedByTypewriter ? 0.42 : 1,
-                  }}
-                >
-                  {showLineNumbers && (
-                    <div
-                      className="w-14 shrink-0 pr-2 text-right select-none font-mono border-r flex items-center justify-end gap-0.5"
+            {(effectiveLayoutMode === 'paged' || hasStyledPaper) && (
+              <div
+                className="px-6 py-2 border-b flex items-center justify-between gap-2 text-[10.5px] shrink-0"
+                style={{
+                  borderColor: paperCss.ruleHex,
+                  color: paperCss.isLightPaper ? 'rgba(30,41,59,0.7)' : theme.muted,
+                  paddingLeft: editorLeftPadPx && !showLineNumbers ? `${editorLeftPadPx}px` : undefined,
+                }}
+              >
+                <span>
+                  {effectiveLayoutMode === 'paged' ? `Mode Pages · ${formatSpec.shortLabel}` : 'Feuille'} ·{' '}
+                  <strong>{templateSpec.label}</strong>
+                  {effectiveLayoutMode === 'paged' && ` · ${totalManualPages} page(s)`}
+                </span>
+                {!note.is_read_only && (
+                  <button
+                    type="button"
+                    onClick={() => insertAtCursor('\n<!-- pagebreak -->\n\n')}
+                    className="px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer hover:opacity-85"
+                    style={{ borderColor: paperCss.ruleHex, color: theme.accent }}
+                    title="Ajouter manuellement une page à l'endroit du curseur"
+                  >
+                    + Ajouter une page
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Title Input */}
+            <div
+              className={`px-6 pt-4 pb-1 shrink-0 ${!toolbarExpanded ? 'pr-44' : ''}`}
+              style={{ paddingLeft: editorLeftPadPx && !showLineNumbers ? `${editorLeftPadPx}px` : undefined }}
+              dir={isRtl ? 'rtl' : 'ltr'}
+            >
+              <input
+                type="text"
+                value={title}
+                readOnly={note.is_read_only}
+                onChange={(e) => onChangeTitle(e.target.value)}
+                placeholder="Titre de la note..."
+                className="notes-title-input w-full text-xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2"
+                style={{
+                  color: hasStyledPaper ? paperCss.color : theme.heading,
+                  borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border,
+                  fontFamily: config.font_heading,
+                }}
+              />
+            </div>
+
+            {bearSmartHide ? (
+              <div
+                dir={isRtl ? 'rtl' : 'ltr'}
+                className="w-full flex-1 px-6 py-3 pb-10 space-y-1"
+                style={{
+                  color: paperActiveColor,
+                  fontFamily: effectiveFontFamily,
+                  fontSize: `${effectiveFontSizePx}px`,
+                  lineHeight: config.line_height,
+                }}
+              >
+                {editorLines.map((line, lIdx, allLines) => {
+                  const isActive = lIdx === activeBearLine;
+                  const gutterNum = showLineNumbers ? (
+                    <span
+                      className="inline-block w-9 shrink-0 pr-2 text-right font-mono select-none"
                       style={{
-                        fontSize: `${Math.max(11, Math.round(config.font_size_px * 0.78))}px`,
-                        lineHeight: `${Math.round(config.font_size_px * config.line_height * 10) / 10}px`,
-                        borderColor: theme.border,
-                        color: highlightActiveLine && isActiveLine ? theme.accent : isActiveLine ? theme.heading : theme.muted,
-                        opacity: isActiveLine ? 0.9 : 0.52,
-                        fontWeight: isActiveLine ? 700 : 400,
+                        fontSize: '0.78em',
+                        color: isActive ? theme.accent : theme.muted,
+                        opacity: isActive ? 0.95 : 0.52,
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {isHeading && (
-                        <button
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            toggleFoldHeading(idx);
+                      {lIdx + 1}
+                    </span>
+                  ) : null;
+                  if (isActive) {
+                    return (
+                      <div key={lIdx} className="flex items-baseline">
+                        {gutterNum}
+                        <input
+                          type="text"
+                          autoFocus
+                          readOnly={note.is_read_only}
+                          value={line}
+                          onChange={(e) => {
+                            const nextLines = [...allLines];
+                            nextLines[lIdx] = e.target.value;
+                            commitContent(nextLines.join('\n'), false);
                           }}
-                          className="pointer-events-auto p-0.5 hover:opacity-100 cursor-pointer"
-                          title="Replier cette section H1–H3"
-                        >
-                          <ChevronDown className="w-3 h-3" />
-                        </button>
-                      )}
-                      <span>{idx + 1}</span>
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp' && lIdx > 0) {
+                              e.preventDefault();
+                              setActiveBearLine(lIdx - 1);
+                            } else if (e.key === 'ArrowDown' && lIdx < allLines.length - 1) {
+                              e.preventDefault();
+                              setActiveBearLine(lIdx + 1);
+                            } else if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const nextLines = [...allLines];
+                              nextLines.splice(lIdx + 1, 0, '');
+                              commitContent(nextLines.join('\n'), true);
+                              setActiveBearLine(lIdx + 1);
+                            }
+                          }}
+                          className="w-full min-w-0 flex-1 px-2 py-0.5 rounded outline-none font-mono text-[0.95em]"
+                          style={{ background: theme.accentSoft, color: theme.heading }}
+                        />
+                      </div>
+                    );
+                  }
+                  const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+                  const todoMatch = line.match(/^(\s*[-*]\s+\[([ xX])\]\s+)(.*)$/);
+                  const rawBodyLine = hMatch ? hMatch[2] : todoMatch ? todoMatch[3] : line;
+                  const cleanChunk = (s: string) =>
+                    s
+                      .replace(/\*\*([^*]+)\*\*/g, '$1')
+                      .replace(/\*([^*]+)\*/g, '$1')
+                      .replace(/~~([^~]+)~~/g, '$1')
+                      .replace(/==([^=]+)==/g, '$1')
+                      .replace(/\[\[([^|\]]+)\|([^\]]+)\]\]/g, '$2')
+                      .replace(/\[\[([^\]]+)\]\]/g, '$1');
+                  const smartColorSegs = tokenizeColorBackdropSegments(rawBodyLine);
+                  const hasVisibleSmartContent = smartColorSegs.some(
+                    (segItem) => segItem.kind !== 'marker' && cleanChunk(segItem.text).length > 0,
+                  );
+                  return (
+                    <div
+                      key={lIdx}
+                      onClick={() => setActiveBearLine(lIdx)}
+                      className="flex items-baseline min-h-[1.5em] px-2 py-0.5 rounded hover:bg-white/[0.03] cursor-text"
+                      style={{
+                        fontWeight: hMatch ? 700 : 400,
+                        fontSize: hMatch ? `${1.35 - hMatch[1].length * 0.12}em` : '1em',
+                        color: hMatch ? theme.heading : theme.text,
+                        textDecoration: todoMatch && todoMatch[2].toLowerCase() === 'x' ? 'line-through' : 'none',
+                        opacity: todoMatch && todoMatch[2].toLowerCase() === 'x' ? 0.55 : 1,
+                      }}
+                    >
+                      {gutterNum}
+                      <span className="flex-1 min-w-0">
+                        {todoMatch ? `${todoMatch[2].toLowerCase() === 'x' ? '☑' : '☐'} ` : ''}
+                        {hasVisibleSmartContent
+                          ? smartColorSegs.map((segItem, sIdx) => {
+                              if (segItem.kind === 'marker') return null;
+                              const txt = cleanChunk(segItem.text);
+                              if (!txt) return null;
+                              return segItem.kind === 'colored' ? (
+                                <span key={sIdx} style={{ color: segItem.color }}>
+                                  {txt}
+                                </span>
+                              ) : (
+                                <React.Fragment key={sIdx}>{txt}</React.Fragment>
+                              );
+                            })
+                          : '\u00A0'}
+                      </span>
                     </div>
-                  )}
+                  );
+                })}
+              </div>
+            ) : foldedHeadings.size > 0 ? (
+              <div
+                className="flex-1 min-h-[260px] min-w-0 flex flex-col"
+                style={{
+                  paddingTop: '12px',
+                  paddingBottom: '40px',
+                  ...(hasStyledPaper
+                    ? {
+                        backgroundColor: paperCss.backgroundColor,
+                        backgroundImage: paperCss.backgroundImage,
+                        backgroundSize: paperCss.backgroundSize,
+                        backgroundPosition: '0 12px',
+                        color: paperCss.color,
+                        borderColor: paperCss.ruleHex,
+                      }
+                    : {}),
+                }}
+              >
+                {editorSegments.map((seg, sIdx) => {
+                  if (seg.kind === 'folded') {
+                    return renderFoldedBarPill(seg, `fold-${seg.headingIdx}-${sIdx}`);
+                  }
+                  return (
+                    <div key={`open-${seg.startIdx}`} className="min-w-0">
+                      <CodeMirrorSurface
+                        value={seg.text}
+                        readOnly={note.is_read_only}
+                        dir={isRtl ? 'rtl' : 'ltr'}
+                        startLineOneBased={seg.startIdx + 1}
+                        showLineNumbers={showLineNumbers}
+                        highlightActiveLineEnabled={highlightActiveLine}
+                        activeGlobalLine={activeCursorLine}
+                        typewriterMode={typewriterMode}
+                        initialFenceState={computeFenceStateBeforeLine(editorLines, seg.startIdx)}
+                        isDarkTheme={theme.isDark}
+                        isLightSurface={hasStyledPaper ? paperCss.isLightPaper : !theme.isDark}
+                        textColor={paperActiveColor}
+                        mutedColor={paperCss.isLightPaper ? 'rgba(30,41,59,0.55)' : theme.muted}
+                        accentColor={theme.accent}
+                        accentSoftColor={theme.accentSoft}
+                        borderColor={hasStyledPaper ? paperCss.ruleHex : theme.border}
+                        caretColor={bicPenColor || paperActiveColor}
+                        fontFamily={effectiveFontFamily}
+                        fontSizePx={effectiveFontSizePx}
+                        lineHeightPx={exactLineHeightPx}
+                        paddingLeftPx={cmContentPadLeftPx}
+                        paddingRightPx={showLineNumbers ? 20 : 24}
+                        paddingTopPx={0}
+                        paddingBottomPx={0}
+                        foldableLineSet={cmFoldableLineSet}
+                        onToggleFoldAtLine={toggleFoldHeading}
+                        onFocus={(handle) => {
+                          const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                          activeFoldSegRef.current = { el: handle, segOffset };
+                          syncCursorPos(handle, segOffset);
+                        }}
+                        onChangeValue={(nextSegText, handle) => {
+                          const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                          activeFoldSegRef.current = { el: handle, segOffset };
+                          const nextFull = spliceOpenSegment(content, seg.startIdx, seg.lineCount, nextSegText);
+                          handleTextChange(nextFull, handle, segOffset);
+                          setCursorOffset(segOffset + (handle.selectionStart ?? 0));
+                        }}
+                        onClick={(handle) => {
+                          const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                          activeFoldSegRef.current = { el: handle, segOffset };
+                          syncCursorPos(handle, segOffset);
+                          setAcKind(null);
+                        }}
+                        onKeyUp={(handle) => {
+                          const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                          activeFoldSegRef.current = { el: handle, segOffset };
+                          syncCursorPos(handle, segOffset);
+                        }}
+                        onSelectChange={(handle) => {
+                          const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                          activeFoldSegRef.current = { el: handle, segOffset };
+                          syncCursorPos(handle, segOffset);
+                        }}
+                        onBlur={() => setAcKind(null)}
+                        onPaste={handleSharedPaste}
+                        onKeyDown={(e, handle) => {
+                          const segOffset = lineCharOffsets[seg.startIdx] ?? 0;
+                          activeFoldSegRef.current = { el: handle, segOffset };
+                          handleSharedKeyDown(e, handle, segOffset);
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                ref={editorGridRef}
+                className="grid flex-1 min-h-[260px] min-w-0 cursor-text relative"
+                style={
+                  hasStyledPaper
+                    ? {
+                      backgroundImage: paperCss.backgroundImage,
+                      backgroundSize: paperCss.backgroundSize,
+                      backgroundPosition: '0 12px',
+                    }
+                    : undefined
+                }
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget) {
+                    e.preventDefault();
+                    taRef.current?.focus();
+                  }
+                }}
+              >
+                {exceedsSinglePageHeight && (
                   <div
-                    dir={isRtl ? 'rtl' : 'ltr'}
-                    className={`invisible flex-1 min-w-0 whitespace-pre-wrap break-words ${showLineNumbers ? 'px-5' : 'px-6'}`}
+                    key="pg-end-overflow"
+                    data-editor-page-end={1}
+                    className="pointer-events-none absolute left-0 right-0 z-20 flex items-center justify-between px-3 border-y border-dashed"
+                    style={{
+                      top: `${12 + pageBodyHeightPx}px`,
+                      height: '22px',
+                      transform: 'translateY(-11px)',
+                      background: theme.isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(226, 232, 240, 0.94)',
+                      borderColor: theme.accent,
+                    }}
                   >
-                    {`${ln || ' '}`}
+                    <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: theme.accent }}>
+                      Fin physique Page 1 ({formatSpec.shortLabel})
+                    </span>
+                    {!note.is_read_only && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          insertPageBreakAtPixelY(12 + pageBodyHeightPx);
+                        }}
+                        className="pointer-events-auto px-2 py-0.2 rounded text-[10px] font-semibold cursor-pointer hover:opacity-85"
+                        style={{ background: theme.accent, color: '#fff' }}
+                      >
+                        ✂ Couper / Ajouter Page {totalManualPages + 1} ici
+                      </button>
+                    )}
                   </div>
-                </div>
-              );
-            })}
-            <div className="flex items-start min-w-0">
-              {showLineNumbers && <div className="w-14 shrink-0" />}
-              <div className={`invisible flex-1 min-w-0 whitespace-pre-wrap break-words ${showLineNumbers ? 'px-5' : 'px-6'}`}>{'\u200b'}</div>
-            </div>
+                )}
+                {showColumnGuide && (
+                  <div
+                    aria-hidden="true"
+                    data-column-guide="80"
+                    className="pointer-events-none absolute top-0 bottom-0 z-10 border-l border-dashed opacity-35"
+                    style={{
+                      left: `calc(${showLineNumbers ? '64px' : '24px'} + 80ch)`,
+                      borderColor: theme.accent,
+                    }}
+                  />
+                )}
+                <CodeMirrorSurface
+                  ref={taRef}
+                  value={content}
+                  readOnly={note.is_read_only}
+                  dir={isRtl ? 'rtl' : 'ltr'}
+                  placeholder="Écrivez en Markdown, #tags, [[WikiLinks]], formule visuelle (Σ / Ctrl+M), bloc de code (Ctrl+Shift+C) ou collez une image (Ctrl+V)..."
+                  startLineOneBased={1}
+                  showLineNumbers={showLineNumbers}
+                  highlightActiveLineEnabled={highlightActiveLine}
+                  activeGlobalLine={activeCursorLine}
+                  typewriterMode={typewriterMode}
+                  isDarkTheme={theme.isDark}
+                  isLightSurface={hasStyledPaper ? paperCss.isLightPaper : !theme.isDark}
+                  textColor={paperActiveColor}
+                  mutedColor={paperCss.isLightPaper ? 'rgba(30,41,59,0.55)' : theme.muted}
+                  accentColor={theme.accent}
+                  accentSoftColor={theme.accentSoft}
+                  borderColor={hasStyledPaper ? paperCss.ruleHex : theme.border}
+                  caretColor={bicPenColor || paperActiveColor}
+                  fontFamily={effectiveFontFamily}
+                  fontSizePx={effectiveFontSizePx}
+                  lineHeightPx={exactLineHeightPx}
+                  paddingLeftPx={cmContentPadLeftPx}
+                  paddingRightPx={showLineNumbers ? 20 : 24}
+                  paddingTopPx={12}
+                  paddingBottomPx={40}
+                  foldableLineSet={cmFoldableLineSet}
+                  onToggleFoldAtLine={toggleFoldHeading}
+                  onFocus={() => {
+                    activeFoldSegRef.current = null;
+                  }}
+                  onChangeValue={(nextVal, handle) => {
+                    handleTextChange(nextVal, handle, 0);
+                    setCursorOffset(handle.selectionStart ?? 0);
+                  }}
+                  onClick={(handle) => {
+                    syncCursorPos(handle, 0);
+                    setAcKind(null);
+                  }}
+                  onKeyUp={(handle) => syncCursorPos(handle, 0)}
+                  onSelectChange={(handle) => syncCursorPos(handle, 0)}
+                  onBlur={() => setAcKind(null)}
+                  onPaste={handleSharedPaste}
+                  onKeyDown={(e, handle) => handleSharedKeyDown(e, handle, 0)}
+                />
+              </div>
+            )}
+            {effectiveLayoutMode === 'paged' && !note.is_read_only && (
+              <div className="px-6 py-2.5 border-t flex items-center justify-between text-[11px] shrink-0" style={{ borderColor: paperCss.ruleHex }}>
+                <span style={{ color: paperCss.isLightPaper ? 'rgba(30,41,59,0.7)' : theme.muted }}>
+                  Pages manuelles actives : <strong>{totalManualPages}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = content.replace(/\n+$/, '');
+                    commitContent(`${trimmed}\n\n<!-- pagebreak -->\n\n`, true);
+                  }}
+                  className="px-3 py-1 rounded-full border font-semibold cursor-pointer hover:opacity-85"
+                  style={{ borderColor: paperCss.ruleHex, color: theme.accent, background: theme.cardBg }}
+                >
+                  + Ajouter Page {totalManualPages + 1} en bas
+                </button>
+              </div>
+            )}
           </div>
-          <textarea
-            ref={taRef}
-            dir={isRtl ? 'rtl' : 'ltr'}
-            readOnly={note.is_read_only}
-            value={content}
-          onFocus={() => {
-            activeFoldSegRef.current = null;
-          }}
-          onChange={(e) => {
-            handleTextChange(e.target.value, e.currentTarget, 0);
-            setCursorOffset(e.target.selectionStart ?? 0);
-          }}
-          onClick={(e) => {
-            syncCursorPos(e.currentTarget, 0);
-            setAcKind(null);
-          }}
-          onKeyUp={(e) => syncCursorPos(e.currentTarget, 0)}
-          onSelect={(e) => syncCursorPos(e.currentTarget, 0)}
-          onBlur={() => {
-            setAcKind(null);
-          }}
-          onPaste={handleSharedPaste}
-          onKeyDown={(e) => handleSharedKeyDown(e, e.currentTarget, 0)}
-          placeholder="Écrivez en Markdown, #tags, [[WikiLinks]], formule visuelle (Σ / Ctrl+M), bloc de code (Ctrl+Shift+C) ou collez une image (Ctrl+V)..."
-          data-notes-editor="markdown"
-          className={`w-full h-full resize-none ${showLineNumbers ? 'pr-5' : 'px-6'} py-3 pb-10 bg-transparent outline-none focus:outline-none focus-visible:outline-none overflow-hidden`}
-          style={{
-            gridArea: '1 / 1',
-            paddingLeft: showLineNumbers ? '76px' : undefined,
-            color: theme.text,
-            fontFamily: config.font_body,
-            fontSize: `${config.font_size_px}px`,
-            lineHeight: config.line_height,
-          }}
-        />
-        </div>
-        )}
+          )}
         </div>
 
         {acKind && (
@@ -2489,13 +3514,45 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
             onHoverIndex={setAcIndex}
             isTransclusion={acIsTransclusion}
             wordSuggestions={acWordItems}
+            codeSuggestions={acCodeItems}
+            codeLangLabel={acCodeLangLabel}
             simpleSuggestions={acKind === 'wiki' ? wikiSuggestions : tagSuggestions}
             slashSuggestions={slashSuggestions}
             onSelectWord={(item) => void applyWordSuggestion(item)}
+            onSelectCode={applyCodeSuggestion}
             onSelectSimple={applyAutocomplete}
             onSelectSlash={applySlashCommand}
           />
         )}
+
+        {(() => {
+          const activeCodeCtx = detectFencedCodeContextAtOffset(content, cursorOffset);
+          if (!activeCodeCtx || note.is_read_only || note.is_locked) return null;
+          return (
+            <button
+              type="button"
+              data-editor-codemirror-pill="1"
+              onClick={() =>
+                setCodeIdeSession({
+                  mode: 'edit',
+                  lineIndex: activeCodeCtx.openFenceLineIdx,
+                  lang: activeCodeCtx.rawLang,
+                  code: activeCodeCtx.blockCode,
+                })
+              }
+              className="fixed bottom-11 right-5 z-30 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border shadow-lg text-[11px] font-semibold cursor-pointer hover:opacity-90"
+              style={{
+                background: theme.cardBg,
+                borderColor: theme.accent,
+                color: theme.heading,
+              }}
+              title="Bloc de code actif — Cliquer pour ouvrir CodeMirror IDE complet (Ctrl+Espace complétion, Ctrl+/ commenter)"
+            >
+              <Code2 className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+              <span>CodeMirror · {activeCodeCtx.label}</span>
+            </button>
+          );
+        })()}
       </div>
 
       {showMathBuilder && (
@@ -2508,12 +3565,50 @@ export const NoteEditorPane: React.FC<NoteEditorPaneProps> = ({
         </React.Suspense>
       )}
 
+      {showMermaidBuilder && (
+        <React.Suspense fallback={null}>
+          <MermaidBuilderModal
+            theme={theme}
+            onInsert={insertAtCursor}
+            onClose={() => setShowMermaidBuilder(false)}
+          />
+        </React.Suspense>
+      )}
+
       {showCodePicker && (
         <CodeBlockPickerModal
           theme={theme}
           onInsert={insertAtCursor}
+          onOpenInCodeMirror={(langId, snippet) =>
+            setCodeIdeSession({ mode: 'insert', lang: langId, code: snippet })
+          }
           onClose={() => setShowCodePicker(false)}
         />
+      )}
+
+      {codeIdeSession && (
+        <React.Suspense fallback={null}>
+          <CodeBlockEditorModal
+            theme={theme}
+            initialLang={codeIdeSession.lang}
+            initialCode={codeIdeSession.code}
+            mode={codeIdeSession.mode}
+            onSave={(nextCode, nextLang) => {
+              if (codeIdeSession.mode === 'edit' && codeIdeSession.lineIndex !== undefined) {
+                const updated = updateFencedCodeBlockAtLine(
+                  contentRef.current,
+                  codeIdeSession.lineIndex,
+                  nextCode,
+                  nextLang,
+                );
+                commitContent(updated, true);
+              } else {
+                insertAtCursor(`\n\`\`\`${nextLang}\n${nextCode}\n\`\`\`\n`);
+              }
+            }}
+            onClose={() => setCodeIdeSession(null)}
+          />
+        </React.Suspense>
       )}
 
       {showStickyModal && (

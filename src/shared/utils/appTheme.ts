@@ -9,7 +9,15 @@ export type AppThemeId =
   | 'paper-light'
   | 'sepia'
   | 'nord'
-  | 'oled-contrast';
+  | 'oled-contrast'
+  | 'darcula'
+  | 'dracula'
+  | 'monokai'
+  | 'one-dark'
+  | 'tokyo-night'
+  | 'gruvbox-dark'
+  | 'catppuccin-mocha'
+  | 'solarized-light';
 
 const STORAGE_KEY = 'notebook.appTheme';
 
@@ -50,6 +58,54 @@ export const APP_THEMES: Array<{
     swatches: ['#000000', '#101016', '#f43f5e'],
   },
   {
+    id: 'darcula',
+    name: 'Darcula Classic (JetBrains)',
+    subtitle: 'Gris IDE #2B2B2B & Ambre #CC7832',
+    swatches: ['#2b2b2b', '#3c3f41', '#cc7832'],
+  },
+  {
+    id: 'dracula',
+    name: 'Dracula Official',
+    subtitle: 'Nuit #282A36 & Violet Néon #BD93F9',
+    swatches: ['#282a36', '#343746', '#bd93f9'],
+  },
+  {
+    id: 'monokai',
+    name: 'Monokai Pro',
+    subtitle: 'Anthracite #272822 & Rose #F92672',
+    swatches: ['#272822', '#32332c', '#f92672'],
+  },
+  {
+    id: 'one-dark',
+    name: 'One Dark Pro',
+    subtitle: 'Ardoise #282C34 & Bleu Atom #61AFEF',
+    swatches: ['#282c34', '#2c313c', '#61afef'],
+  },
+  {
+    id: 'tokyo-night',
+    name: 'Tokyo Night',
+    subtitle: 'Indigo Nuit #1A1B26 & Bleu #7AA2F7',
+    swatches: ['#1a1b26', '#24283b', '#7aa2f7'],
+  },
+  {
+    id: 'gruvbox-dark',
+    name: 'Gruvbox Dark',
+    subtitle: 'Terre Chaude #282828 & Orange #FE8019',
+    swatches: ['#282828', '#32302f', '#fe8019'],
+  },
+  {
+    id: 'catppuccin-mocha',
+    name: 'Catppuccin Mocha',
+    subtitle: 'Pastel Nuit #1E1E2E & Mauve #CBA6F7',
+    swatches: ['#1e1e2e', '#27273a', '#cba6f7'],
+  },
+  {
+    id: 'solarized-light',
+    name: 'Solarized Light',
+    subtitle: 'Crème Solaire #FDF6E3 & Bleu #268BD2',
+    swatches: ['#fdf6e3', '#eee8d5', '#268bd2'],
+  },
+  {
     id: 'obsidian-crimson',
     name: 'Obsidienne & Rouge',
     subtitle: 'Surface mate Obsidienne & Rouge Signature',
@@ -76,7 +132,12 @@ export function isValidAppTheme(val: string | null | undefined): val is AppTheme
 }
 
 export function isLightAppTheme(theme: AppThemeId): boolean {
-  return theme === 'windows-light' || theme === 'paper-light' || theme === 'sepia';
+  return (
+    theme === 'windows-light' ||
+    theme === 'paper-light' ||
+    theme === 'sepia' ||
+    theme === 'solarized-light'
+  );
 }
 
 export interface WindowChromeColors {
@@ -95,6 +156,14 @@ const CHROME_PALETTES: Record<AppThemeId, WindowChromeColors> = {
   sepia: { bgHex: '#ebe4d8', textHex: '#231a12', borderHex: '#b45309', isLight: true },
   nord: { bgHex: '#2e3440', textHex: '#eceff4', borderHex: '#88c0d0', isLight: false },
   'oled-contrast': { bgHex: '#050507', textHex: '#f8fafc', borderHex: '#f43f5e', isLight: false },
+  darcula: { bgHex: '#2b2b2b', textHex: '#a9b7c6', borderHex: '#cc7832', isLight: false },
+  dracula: { bgHex: '#282a36', textHex: '#f8f8f2', borderHex: '#bd93f9', isLight: false },
+  monokai: { bgHex: '#272822', textHex: '#f8f8f2', borderHex: '#f92672', isLight: false },
+  'one-dark': { bgHex: '#282c34', textHex: '#abb2bf', borderHex: '#61afef', isLight: false },
+  'tokyo-night': { bgHex: '#1a1b26', textHex: '#c0caf5', borderHex: '#7aa2f7', isLight: false },
+  'gruvbox-dark': { bgHex: '#282828', textHex: '#ebdbb2', borderHex: '#fe8019', isLight: false },
+  'catppuccin-mocha': { bgHex: '#1e1e2e', textHex: '#cdd6f4', borderHex: '#cba6f7', isLight: false },
+  'solarized-light': { bgHex: '#fdf6e3', textHex: '#586e75', borderHex: '#268bd2', isLight: true },
 };
 
 export function getThemeWindowChrome(theme: AppThemeId): WindowChromeColors {
@@ -121,6 +190,22 @@ export function notesThemeToAppTheme(notesThemeId?: string): AppThemeId {
       return 'nord';
     case 'oled_contrast':
       return 'oled-contrast';
+    case 'darcula':
+      return 'darcula';
+    case 'dracula':
+      return 'dracula';
+    case 'monokai':
+      return 'monokai';
+    case 'one_dark':
+      return 'one-dark';
+    case 'tokyo_night':
+      return 'tokyo-night';
+    case 'gruvbox_dark':
+      return 'gruvbox-dark';
+    case 'catppuccin_mocha':
+      return 'catppuccin-mocha';
+    case 'solarized_light':
+      return 'solarized-light';
     default:
       return 'bear-dark';
   }
@@ -141,6 +226,22 @@ export function appThemeToNotesTheme(appTheme: AppThemeId): string | null {
       return 'nord';
     case 'oled-contrast':
       return 'oled_contrast';
+    case 'darcula':
+      return 'darcula';
+    case 'dracula':
+      return 'dracula';
+    case 'monokai':
+      return 'monokai';
+    case 'one-dark':
+      return 'one_dark';
+    case 'tokyo-night':
+      return 'tokyo_night';
+    case 'gruvbox-dark':
+      return 'gruvbox_dark';
+    case 'catppuccin-mocha':
+      return 'catppuccin_mocha';
+    case 'solarized-light':
+      return 'solarized_light';
     default:
       return null;
   }

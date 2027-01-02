@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { evalSafeMathExpression, evalSafeMathVars } from '../utils/editorHelpers';
+import { evaluateInteractiveCircuit } from '../utils/compArchEngine';
 import {
   analyzeContinuityAndDiffAtPoint,
   buildFunctionValueTable,
@@ -155,7 +156,8 @@ export function parsePlotSpec(code: string): ParsedPlotSpec {
       }
       continue;
     }
-    exprs.push(raw);
+    const cleanedExpr = raw.replace(/^(?:[a-zA-Z]\s*\(\s*x\s*\)|y(?:\s*\(\s*x\s*\))?)\s*=\s*/, '').trim();
+    exprs.push(cleanedExpr || raw);
   }
 
   if (tmax <= tmin) tmax = tmin + 2 * Math.PI;
@@ -238,6 +240,11 @@ export function parsePlotSpec(code: string): ParsedPlotSpec {
     };
   }
 
+  if (xmin !== null && xmax !== null && xmin > xmax) {
+    const tmp = xmin;
+    xmin = xmax;
+    xmax = tmp;
+  }
   let effXmin = xmin ?? -6;
   let effXmax = xmax ?? 6;
   if (effXmax <= effXmin) effXmax = effXmin + 12;
@@ -330,8 +337,24 @@ export function parsePlotSpec(code: string): ParsedPlotSpec {
     clippedYs.length > 0
       ? clippedYs
       : allSeriesPts.filter((v): v is number => v !== null && Number.isFinite(v));
-  const loY = ymin ?? (allYs.length > 0 ? Math.max(-30, Math.min(...allYs)) : -2);
-  const hiY = ymax ?? (allYs.length > 0 ? Math.min(30, Math.max(...allYs)) : 2);
+  let loY = ymin ?? (allYs.length > 0 ? Math.max(-30, Math.min(...allYs)) : -2);
+  let hiY = ymax ?? (allYs.length > 0 ? Math.min(30, Math.max(...allYs)) : 2);
+  if (ymin === null && ymax === null && allYs.length > 0 && loY >= hiY) {
+    loY = Math.min(...allYs);
+    hiY = Math.max(...allYs);
+  }
+  if (hiY <= loY) {
+    if (ymin !== null && ymax !== null) {
+      const tmp = loY;
+      loY = hiY;
+      hiY = tmp;
+    } else if (ymax !== null) {
+      loY = ymax - Math.max(4, Math.abs(ymax) * 0.5 || 4);
+    } else {
+      hiY = loY + Math.max(4, Math.abs(loY) * 0.5 || 4);
+    }
+  }
+  if (hiY <= loY) hiY = loY + 4;
   const span = Math.max(0.5, hiY - loY);
   const padY = Math.max(0.4, span * 0.12);
 
@@ -368,7 +391,7 @@ function buildCurvePath(
     }
     const sx = toSvgX(pt.x);
     const sy = toSvgY(pt.y);
-    if (sy < -40 || sy > h + 40) {
+    if (sy < -180 || sy > h + 180) {
       penDown = false;
       prevY = pt.y;
       prevSy = sy;
@@ -543,12 +566,12 @@ export const MathPlotBlockView: React.FC<{ code: string; theme: NotesThemePreset
         </div>
       </div>
 
-      <div className="p-2.5 overflow-x-auto">
+      <div className="p-2.5">
         <svg
           width={w}
           height={h}
           viewBox={`0 0 ${w} ${h}`}
-          className="max-w-full cursor-crosshair select-none rounded-lg"
+          className="w-full h-auto max-h-[420px] cursor-crosshair select-none rounded-lg"
           style={{ background: theme.appBg }}
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -1117,12 +1140,12 @@ export const VariationTableBlockView: React.FC<{ code: string; theme: NotesTheme
         <Activity className="w-3.5 h-3.5" style={{ color: theme.accent }} />
         Tableau de Variations
       </div>
-      <div className="p-3 overflow-x-auto">
+      <div className="p-3">
         <svg
           width={w}
           height={h}
           viewBox={`0 0 ${w} ${h}`}
-          className="max-w-full rounded-lg border"
+          className="w-full h-auto max-h-[360px] rounded-lg border"
           style={{ background: theme.appBg, borderColor: theme.border }}
         >
           <defs>
@@ -1281,32 +1304,88 @@ export const CircuitDiagramBlockView: React.FC<{ code: string; theme: NotesTheme
   theme,
 }) => {
   const nodes = useMemo(() => parseCircuitSpec(code), [code]);
+  const [toggledInputs, setToggledInputs] = useState<Record<string, 0 | 1>>({});
+  const evaluated = useMemo(
+    () => evaluateInteractiveCircuit(nodes, toggledInputs),
+    [nodes, toggledInputs],
+  );
 
   const step = 115;
   const w = Math.max(260, nodes.length * step + 40);
-  const h = 104;
+  const h = 110;
 
   return (
     <div
       className="my-3 rounded-xl border overflow-hidden"
       style={{ background: theme.cardBg, borderColor: theme.border }}
+      data-interactive-circuit="1"
     >
       <div
-        className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider border-b"
+        className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-semibold border-b"
         style={{ borderColor: theme.border, color: theme.muted }}
       >
-        <Cpu className="w-3.5 h-3.5" style={{ color: theme.accent }} />
-        Schéma Circuit / Logique
+        <span className="inline-flex items-center gap-1.5 uppercase tracking-wider">
+          <Cpu className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+          Schéma Circuit / Logique Interactif
+        </span>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+          {evaluated.analogSummary.map((item) => (
+            <span
+              key={item}
+              className="px-1.5 py-0.5 rounded border"
+              style={{ borderColor: theme.border, background: theme.appBg, color: theme.heading }}
+            >
+              {item}
+            </span>
+          ))}
+          {evaluated.hasLogic && evaluated.outputSummary && (
+            <span
+              className="px-2 py-0.5 rounded font-bold"
+              style={{
+                background: evaluated.outputSummary.includes('(1)') ? 'rgba(16,185,129,0.16)' : theme.appBg,
+                color: evaluated.outputSummary.includes('(1)') ? '#10b981' : theme.muted,
+                border: `1px solid ${evaluated.outputSummary.includes('(1)') ? '#10b981' : theme.border}`,
+              }}
+            >
+              {evaluated.outputSummary}
+            </span>
+          )}
+        </div>
       </div>
-      <div className="p-3 overflow-x-auto">
-        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="max-w-full">
+      <div className="p-3">
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="w-full h-auto max-h-[320px]">
           {nodes.map((node, i) => {
             const cx = 60 + i * step;
             const cy = 50;
+            const bitState = evaluated.nodeStates[i];
+            const wireBit = i < nodes.length - 1 ? evaluated.wireStates[i] : null;
+            const isInputToggleable = node.kind === 'IN' || node.kind === 'SW' || (evaluated.hasLogic && node.kind === 'V');
+            const wireColor = evaluated.hasLogic
+              ? wireBit === 1
+                ? '#10b981'
+                : theme.muted
+              : theme.accent;
+            const strokeColor = evaluated.hasLogic
+              ? bitState === 1
+                ? '#10b981'
+                : theme.border
+              : theme.accent;
             return (
-              <g key={i}>
+              <g
+                key={i}
+                onClick={
+                  isInputToggleable
+                    ? () => {
+                        const key = `${i}:${node.val}`;
+                        const cur = bitState ?? 1;
+                        setToggledInputs((prev) => ({ ...prev, [key]: cur === 1 ? 0 : 1 }));
+                      }
+                    : undefined
+                }
+                style={{ cursor: isInputToggleable ? 'pointer' : 'default' }}
+              >
                 {i < nodes.length - 1 && (
-                  <line x1={cx + 28} y1={cy} x2={cx + step - 28} y2={cy} stroke={theme.accent} strokeWidth={2} />
+                  <line x1={cx + 28} y1={cy} x2={cx + step - 28} y2={cy} stroke={wireColor} strokeWidth={wireBit === 1 ? 2.8 : 2} />
                 )}
                 {node.kind === 'R' ? (
                   <polyline
@@ -1337,20 +1416,18 @@ export const CircuitDiagramBlockView: React.FC<{ code: string; theme: NotesTheme
                       width={56}
                       height={32}
                       rx={node.kind === 'LED' || node.kind === 'V' ? 16 : 6}
-                      fill={theme.appBg}
-                      stroke={theme.accent}
-                      strokeWidth={1.8}
+                      fill={isInputToggleable && bitState === 1 ? 'rgba(16,185,129,0.20)' : theme.appBg}
+                      stroke={strokeColor}
+                      strokeWidth={2}
                     />
-                    <text x={cx} y={cy + 4} textAnchor="middle" fill={theme.heading} fontSize={11} fontWeight={700}>
-                      {node.kind}
+                    <text x={cx} y={cy + 4} textAnchor="middle" fill={theme.heading} fontSize={10.5} fontWeight={700}>
+                      {node.kind}{evaluated.hasLogic && bitState !== null ? `=${bitState}` : ''}
                     </text>
                   </g>
                 )}
-                {node.val && (
-                  <text x={cx} y={cy + 34} textAnchor="middle" fill={theme.muted} fontSize={10} fontFamily="Consolas, monospace">
-                    {node.val}
-                  </text>
-                )}
+                <text x={cx} y={cy + 34} textAnchor="middle" fill={theme.muted} fontSize={9.5} fontFamily="Consolas, monospace">
+                  {isInputToggleable ? `${node.val || 'clic 0/1'}` : node.val}
+                </text>
               </g>
             );
           })}
@@ -2012,7 +2089,7 @@ export const DataChartBlockView: React.FC<{ code: string; theme: NotesThemePrese
           const cy = h / 2;
           const r = 82;
           return (
-            <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="max-w-full rounded-lg" style={{ background: theme.appBg }}>
+            <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="w-full h-auto max-h-[360px] rounded-lg" style={{ background: theme.appBg }}>
               {parsed.points.map((pt, idx) => {
                 const frac = Math.max(0, pt.y) / total;
                 const angle = frac * Math.PI * 2;
@@ -2043,7 +2120,7 @@ export const DataChartBlockView: React.FC<{ code: string; theme: NotesThemePrese
             </svg>
           );
         })() : (
-          <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="max-w-full rounded-lg" style={{ background: theme.appBg }}>
+          <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="w-full h-auto max-h-[360px] rounded-lg" style={{ background: theme.appBg }}>
             {[0.25, 0.5, 0.75].map((f) => {
               const gy = padT + f * plotH;
               const yVal = maxY - f * spanY;
@@ -2277,12 +2354,26 @@ export function preRenderScienceSvgs(markdownTexts: string[]): Record<string, st
     const lines = md.split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
       const t = lines[i].trimStart();
-      if (!t.startsWith('```') && !t.startsWith('~~~')) continue;
-      const fence = t.slice(0, 3);
-      const lang = t.slice(3).trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+      const fm = t.match(/^(`{3,}|~{3,})(.*)$/);
+      if (!fm) continue;
+      const fenceMarker = fm[1];
+      const fChar = fenceMarker[0];
+      const fLen = fenceMarker.length;
+      const lang = fm[2].trim().split(/\s+/)[0]?.toLowerCase() ?? '';
       i += 1;
       const buf: string[] = [];
-      while (i < lines.length && !lines[i].trimStart().startsWith(fence)) {
+      while (i < lines.length) {
+        const ct = lines[i].trim();
+        let isClose = ct.length >= fLen;
+        if (isClose) {
+          for (let ci = 0; ci < ct.length; ci += 1) {
+            if (ct[ci] !== fChar) {
+              isClose = false;
+              break;
+            }
+          }
+        }
+        if (isClose) break;
         buf.push(lines[i]);
         i += 1;
       }

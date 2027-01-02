@@ -46,14 +46,24 @@ export function parseNoteProperties(content: string): NoteProperties {
   }
 
   // 2. Inline Bear/Obsidian properties `key:: value` outside code blocks
-  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
   for (const line of lines) {
     const t = line.trim();
-    if (t.startsWith('```') || t.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
+    const fm = t.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        continue;
+      }
+      if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && t.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
     }
-    if (inFence) continue;
+    if (fenceChar) continue;
     const m = t.match(/^([A-Za-z0-9_À-ÿ-]+)::\s*(.+)$/);
     if (m) {
       const k = m[1].trim().toLowerCase();
@@ -162,18 +172,24 @@ export function extractFlashcards(notes: NoteRecord[], activeNoteId?: string | n
 
     const lines = n.content.split(/\r?\n/);
     let inFence = false;
+    let fenceChar = '';
+    let fenceLen = 0;
     let fenceLang = '';
     let fenceStartLine = 0;
     let fenceBuf: string[] = [];
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i].trim();
-      if (raw.startsWith('```') || raw.startsWith('~~~')) {
+      const fm = raw.match(/^(`{3,}|~{3,})/);
+      if (fm) {
         if (!inFence) {
           inFence = true;
-          fenceLang = raw.slice(3).trim().toLowerCase();
+          fenceChar = fm[1][0];
+          fenceLen = fm[1].length;
+          fenceLang = raw.slice(fm[1].length).trim().toLowerCase();
           fenceStartLine = i;
           fenceBuf = [];
-        } else {
+          continue;
+        } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && raw.slice(fm[1].length).trim() === '') {
           if (fenceLang === 'qcm' || fenceLang === 'quiz') {
             const qcmList = parseQcmBlock(fenceBuf.join('\n'));
             qcmList.forEach((q, qIdx) => {
@@ -260,10 +276,12 @@ export function extractFlashcards(notes: NoteRecord[], activeNoteId?: string | n
             }
           }
           inFence = false;
+          fenceChar = '';
+          fenceLen = 0;
           fenceLang = '';
           fenceBuf = [];
+          continue;
         }
-        continue;
       }
       if (inFence) {
         fenceBuf.push(lines[i]);
@@ -475,14 +493,22 @@ function stripAndExtractSpeakerNotes(rawMd: string): { cleanMd: string; speakerN
 export function splitNoteIntoSlides(markdown: string, noteTitle: string): SlideItem[] {
   const lines = markdown.split(/\r?\n/);
   const hrChunks: string[][] = [[]];
-  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
 
   for (const line of lines) {
     const trim = line.trim();
-    if (trim.startsWith('```') || trim.startsWith('~~~')) {
-      inFence = !inFence;
+    const fm = trim.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+      } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && trim.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+      }
     }
-    if (!inFence && /^(-{3,}|\*{3,}|_{3,})$/.test(trim)) {
+    if (!fenceChar && /^(-{3,}|\*{3,}|_{3,})$/.test(trim)) {
       hrChunks.push([]);
     } else {
       hrChunks[hrChunks.length - 1].push(line);
@@ -508,13 +534,21 @@ export function splitNoteIntoSlides(markdown: string, noteTitle: string): SlideI
 
   // Fallback: split by H1/H2 headings
   const headingChunks: string[][] = [[]];
-  inFence = false;
+  fenceChar = '';
+  fenceLen = 0;
   for (const line of lines) {
     const trim = line.trim();
-    if (trim.startsWith('```') || trim.startsWith('~~~')) {
-      inFence = !inFence;
+    const fm = trim.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+      } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && trim.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+      }
     }
-    if (!inFence && /^#{1,2}\s+/.test(trim) && headingChunks[headingChunks.length - 1].some((l) => l.trim() !== '')) {
+    if (!fenceChar && /^#{1,2}\s+/.test(trim) && headingChunks[headingChunks.length - 1].some((l) => l.trim() !== '')) {
       headingChunks.push([line]);
     } else {
       headingChunks[headingChunks.length - 1].push(line);
@@ -821,6 +855,7 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
   { id: 'clinique', label: 'Atelier Clinique & Constantes Bio', hint: 'Glasgow, DFG, Wells, Gaz du sang', keywords: 'clinique medecine glasgow cockcroft dfg biologique gds', action: 'modal_medical' },
   { id: 'algo', label: 'Algorithme interactif (Tri / Graphe)', hint: 'algo: animation pas à pas', keywords: 'algo algorithme tri quicksort graphe dijkstra animation', action: 'insert', snippet: '\n```algo\n{"kind":"sort","algo":"quicksort","values":[38,27,43,3,9,82,10,55]}\n```\n' },
   { id: 'slide', label: 'Séparateur Diapo (---)', hint: 'Nouvelle slide', keywords: 'slide diapo presentation separateur hr', action: 'insert', snippet: '\n---\n\n## Titre de la diapositive\n' },
+  { id: 'page', label: 'Saut de page (Mode Pages)', hint: '<!-- pagebreak -->', keywords: 'page saut feuille a4 pagebreak', action: 'insert', snippet: '\n<!-- pagebreak -->\n\n' },
   { id: 'meta', label: 'Propriété Base/Kanban', hint: 'statut:: En cours', keywords: 'statut priorite yaml propriete base kanban', action: 'insert', snippet: 'statut:: En cours\npriorite:: Normale\n' },
   { id: 'sticky', label: 'Post-it visuel', hint: 'Note adhésive', keywords: 'post-it sticky couleur memo', action: 'modal_sticky' },
   { id: 'synced', label: 'Bloc synchronisé', hint: ':::synced id', keywords: 'synced bloc synchronise notion', action: 'insert', snippet: `:::synced sync_${Math.random().toString(36).slice(2, 7)} Bloc partagé\nContenu synchronisé sur toutes les pages.\n:::\n` },
@@ -845,7 +880,8 @@ export function autoExtractFlashcardsFromCourse(content: string): AutoExtractedF
   const existingLow = content.toLowerCase();
   const out: AutoExtractedFlashcard[] = [];
   const seen = new Set<string>();
-  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
   let lastHeading = '';
 
   const pushCandidate = (cand: AutoExtractedFlashcard) => {
@@ -858,11 +894,20 @@ export function autoExtractFlashcardsFromCourse(content: string): AutoExtractedF
 
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i].trim();
-    if (raw.startsWith('```') || raw.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
+    const fm = raw.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        continue;
+      }
+      if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && raw.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
     }
-    if (inFence || !raw) continue;
+    if (fenceChar || !raw) continue;
 
     const hMatch = raw.match(/^#{1,4}\s+(.+)$/);
     if (hMatch) {

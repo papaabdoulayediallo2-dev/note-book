@@ -31,11 +31,24 @@ export function splitMarkdownIntoBlocks(markdown: string): NotionBlock[] {
       continue;
     }
 
-    if (t.startsWith('```') || t.startsWith('~~~')) {
-      const fence = t.slice(0, 3);
+    const fm = t.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      const fChar = fm[1][0];
+      const fLen = fm[1].length;
       const buf = [line];
       i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith(fence)) {
+      while (i < lines.length) {
+        const ct = lines[i].trim();
+        let isClose = ct.length >= fLen;
+        if (isClose) {
+          for (let ci = 0; ci < ct.length; ci += 1) {
+            if (ct[ci] !== fChar) {
+              isClose = false;
+              break;
+            }
+          }
+        }
+        if (isClose) break;
         buf.push(lines[i]);
         i += 1;
       }

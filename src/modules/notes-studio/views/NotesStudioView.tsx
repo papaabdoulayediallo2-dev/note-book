@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Columns,
   CopyPlus,
   Download,
@@ -12,6 +13,7 @@ import {
   FileText,
   GripVertical,
   History,
+  Layers,
   Lock,
   Maximize2,
   Mic,
@@ -19,10 +21,12 @@ import {
   MoreHorizontal,
   PanelLeft,
   PanelRight,
+  PenTool,
   Pencil,
   Pin,
   Presentation,
   Rows2,
+  ScrollText,
   Search,
   ShieldCheck,
   Sparkles,
@@ -33,7 +37,13 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { setAppWindowFullscreen, setAppWindowTitle, syncWindowThemeChrome } from '@shared';
+import {
+  notesThemeToAppTheme,
+  setAppTheme,
+  setAppWindowFullscreen,
+  setAppWindowTitle,
+  syncWindowThemeChrome,
+} from '@shared';
 import { isTauriRuntime } from '@api/client';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { notesApi } from '../api';
@@ -109,6 +119,12 @@ const MedicalStudioModal = React.lazy(() =>
 const ImageOcclusionModal = React.lazy(() =>
   import('../components/ImageOcclusionModal').then((m) => ({ default: m.ImageOcclusionModal })),
 );
+const PageStylePickerModal = React.lazy(() =>
+  import('../components/PageStylePickerModal').then((m) => ({ default: m.PageStylePickerModal })),
+);
+const InkNotebookModal = React.lazy(() =>
+  import('../components/InkNotebookModal').then((m) => ({ default: m.InkNotebookModal })),
+);
 import { NoteMarkdownRenderer } from '../components/NoteMarkdownRenderer';
 const NoteSlideshowModal = React.lazy(() =>
   import('../components/NoteSlideshowModal').then((m) => ({ default: m.NoteSlideshowModal })),
@@ -154,8 +170,12 @@ const VaultMaintenanceModal = React.lazy(() =>
 const VersionHistoryModal = React.lazy(() =>
   import('../components/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
 );
+const DevopsLessonsModal = React.lazy(() =>
+  import('../components/DevopsLessonsModal').then((m) => ({ default: m.DevopsLessonsModal })),
+);
 import type { MathLessonEntry } from '../utils/mathLessonsCatalog';
 import { MATH_LESSONS_CATALOG } from '../utils/mathLessonsCatalog';
+import { DEVOPS_LESSONS_CATALOG } from '../utils/devopsLessonsCatalog';
 import type {
   GithubUpdateCheckResult,
   MountedFileItem,
@@ -171,7 +191,27 @@ import type {
   TagMeta,
   WorkspaceTab,
 } from '../types';
-import { renderNoteToJpgDataUrl } from '../utils/jpgExporter';
+import { buildNotesQuickCommands } from '../utils/notesQuickCommands';
+import {
+  exportNoteWithVectors,
+  exportWikiBookWithVectors,
+  importAllDevopsLessonsToFolder,
+  importAllMathLessonsToFolder,
+  importSingleDevopsLessonToFolder,
+  importSingleMathLessonToFolder,
+} from '../utils/notesStudioActions';
+import {
+  getPaperTemplateSpec,
+  NOTE_PAGE_STYLE_EVENT,
+  parseNotePageDirective,
+  resolveEffectiveNotePageDirective,
+  saveNotePageStyle,
+  stripNotePageDirective,
+  type PageFormatId,
+  type PageLayoutMode,
+  type PaperTemplateId,
+  type PaperTintId,
+} from '../utils/inkNotebookEngine';
 import { preRenderMermaidSvgs } from '../components/MathMermaidRenderer';
 import {
   buildHierarchicalTagTree,
@@ -183,7 +223,12 @@ import {
   updateImageBlockAtLine,
 } from '../utils/markdownEngine';
 import { createStarterDatabases, type NotionDatabase } from '../utils/relationalDbEngine';
-import { APP_ICON_OPTIONS, resolveNotesTheme } from '../utils/tagIconsCatalog';
+import {
+  APP_ICON_OPTIONS,
+  BODY_FONT_OPTIONS,
+  resolveBodyFontValue,
+  resolveNotesTheme,
+} from '../utils/tagIconsCatalog';
 import {
   applyTemplateVariables,
   extractDueReminders,
@@ -387,6 +432,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   const [tabContextMenu, setTabContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const [vaultLockedOverlay, setVaultLockedOverlay] = useState(false);
   const [showDatabaseModal, setShowDatabaseModal] = useState(false);
+  const [showPageStyleModal, setShowPageStyleModal] = useState(false);
+  const [showInkNotebookModal, setShowInkNotebookModal] = useState(false);
+  const [pageStyleRev, setPageStyleRev] = useState(0);
+  useEffect(() => {
+    const handler = () => setPageStyleRev((r) => r + 1);
+    window.addEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+    return () => window.removeEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+  }, []);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showSlideshowModal, setShowSlideshowModal] = useState(false);
   const [showVoiceMemoModal, setShowVoiceMemoModal] = useState(false);
@@ -407,6 +460,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   } | null>(null);
   const audioElemRef = useRef<HTMLAudioElement | null>(null);
   const [showLessonsModal, setShowLessonsModal] = useState(false);
+  const [showDevopsLessonsModal, setShowDevopsLessonsModal] = useState(false);
   const [showAlgoModal, setShowAlgoModal] = useState(false);
   const [lessonCasMode, setLessonCasMode] = useState<MathLessonEntry['casMode'] | null>(null);
   const [autoPairsEnabled, setAutoPairsEnabled] = useState(true);
@@ -618,7 +672,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
   useEffect(() => {
     activeFolderRef.current = activeFolderId;
-    refreshFilteredList(searchQuery, section, activeTag, activeFolderId).catch(() => {});
+    refreshFilteredList(searchQuery, section, activeTag, activeFolderId).catch(() => { });
   }, [searchQuery, section, activeTag, activeFolderId, refreshFilteredList]);
 
   useEffect(() => {
@@ -674,6 +728,20 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   }, [snapshot, selectedId]);
 
   useEffect(() => {
+    if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) return;
+    if (!/<!--\s*page-style:[^>]+-->/i.test(draftContent)) return;
+    const legacy = parseNotePageDirective(draftContent);
+    if (Object.keys(legacy).length > 0) {
+      saveNotePageStyle(activeNote.id, legacy);
+    }
+    const stripped = stripNotePageDirective(draftContent);
+    if (stripped !== draftContent) {
+      setDraftContent(stripped);
+      scheduleDraftSave(draftTitle, stripped);
+    }
+  }, [activeNote?.id, draftContent]);
+
+  useEffect(() => {
     const cfg = snapshot?.config;
     if (!cfg) return;
     setAutoPairsEnabled(cfg.auto_pairs_enabled ?? true);
@@ -709,7 +777,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       void notesApi
         .saveConfig({ ...snapshot.config, [key]: nextVal })
         .then(() => refreshWorkspace())
-        .catch(() => {});
+        .catch(() => { });
     },
     [snapshot?.config],
   );
@@ -795,7 +863,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         notesApi
           .readAttachmentDataUrl(activeNote.id, att.id)
           .then((url) => setAttachmentUrls((prev) => ({ ...prev, [att.id]: url })))
-          .catch(() => {});
+          .catch(() => { });
       }
     }
   }, [activeNote?.id, activeNote?.attachments.length]);
@@ -818,7 +886,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
     };
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
-      flushPendingSave().catch(() => {});
+      flushPendingSave().catch(() => { });
     }, 350);
   };
 
@@ -1128,6 +1196,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
   useEffect(() => {
     if (!snapshot?.config.theme) return;
+    setAppTheme(notesThemeToAppTheme(snapshot.config.theme));
     syncWindowThemeChrome(
       {
         bgHex: theme.sidebarBg,
@@ -1136,7 +1205,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
         isLight: !theme.isDark,
       },
       'self',
-    ).catch(() => {});
+    ).catch(() => { });
   }, [snapshot?.config.theme, theme.sidebarBg, theme.heading, theme.accent, theme.isDark]);
 
   useEffect(() => {
@@ -1144,39 +1213,38 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
   }, [activeNote?.title]);
 
   const quickCommands = useMemo<NotesQuickCommand[]>(
-    () => [
-      { id: 'new-note', label: 'Nouvelle note', category: 'Création', shortcut: 'Ctrl+N', run: () => { void handleCreateNote(); } },
-      { id: 'journal', label: 'Journal du jour', category: 'Création', run: () => { void handleOpenJournalToday(); } },
-      { id: 'database', label: 'Ouvrir Bases Relationnelles / Kanban', category: 'Vues', run: () => setShowDatabaseModal(true) },
-      { id: 'canvas', label: 'Ouvrir Tableau Blanc Infini (Canvas)', category: 'Vues', run: () => setShowCanvasModal(true) },
-      { id: 'blocks', label: 'Basculer Mode Blocs Drag & Drop', category: 'Édition', run: () => setBlocksMode((b) => !b) },
-      { id: 'fullscreen', label: 'Plein écran / Focus maximal', category: 'Vues', shortcut: 'F11', run: toggleFullscreenMode },
-      { id: 'comments', label: 'Afficher / masquer Commentaires en marge', category: 'Collaboration', run: () => setShowCommentsDrawer((c) => !c) },
-      { id: 'cover', label: 'Bannière de couverture & Icône de page', category: 'Apparence', run: () => setShowCoverPicker((v) => !v) },
-      { id: 'graph', label: 'Graphe de connaissances', category: 'Vues', run: () => setShowGraphModal(true) },
-      { id: 'tasks', label: 'Tableau global des tâches', category: 'Vues', run: () => setShowGlobalTasksModal(true) },
-      { id: 'flashcards', label: 'Révision Flashcards (SM-2)', category: 'Étude', run: () => setShowFlashcardsModal(true) },
-      { id: 'medical-studio', label: 'Ouvrir Atelier Clinique, Scores & Constantes Bio', category: 'Médecine', run: () => setShowMedicalStudioModal(true) },
-      { id: 'image-occlusion', label: 'Créer une Image Occlusion (Anatomie / Histologie)', category: 'Médecine', run: () => { setOcclusionInitialImage(null); setShowImageOcclusionModal(true); } },
-      { id: 'math-lessons', label: 'Ouvrir Leçons & Cours de Maths (Complexes, Suites, Équa. Diff.)', category: 'Étude', run: () => setShowLessonsModal(true) },
-      { id: 'cas-complex', label: 'Calculatrice Nombres Complexes & Similitudes', category: 'Maths', run: () => setLessonCasMode('complex') },
-      { id: 'cas-sequence', label: 'Calculatrice Suites Numériques (SA, SG, Récurrence)', category: 'Maths', run: () => setLessonCasMode('sequence') },
-      { id: 'cas-ode', label: 'Résolveur Équations Différentielles (1er & 2nd ordre)', category: 'Maths', run: () => setLessonCasMode('ode') },
-      { id: 'slideshow', label: 'Mode Diaporama / Présentation', category: 'Présentation', run: () => setShowSlideshowModal(true) },
-      { id: 'voice-memo', label: 'Mémo vocal & Transcription Whisper', category: 'Audio', run: () => setShowVoiceMemoModal(true) },
-      { id: 'audio-reader', label: 'Lecture Audio de la note (TTS)', category: 'Audio', run: () => setShowAudioReaderModal(true) },
-      { id: 'export', label: 'Exporter / Livre Wiki (.html, .pdf...)', category: 'Export', run: () => setShowExportModal(true) },
-      { id: 'backup-zip', label: 'Sauvegarde ZIP (chiffrée optionnelle)', category: 'Sécurité', run: () => setShowBackupZipModal(true) },
-      { id: 'vault-folder', label: 'Ouvrir un dossier local (.md) / Import ZIP massif', category: 'Coffre', run: () => setVaultSyncTab('vault') },
-      { id: 'sync-git', label: 'Synchroniser le coffre avec Git', category: 'Synchronisation', run: () => setVaultSyncTab('git') },
-      { id: 'sync-webdav', label: 'Synchroniser via WebDAV / Nextcloud', category: 'Synchronisation', run: () => setVaultSyncTab('webdav') },
-      { id: 'publish-gist', label: 'Publier sur GitHub Gist', category: 'Partage', run: () => setVaultSyncTab('gist') },
-      { id: 'maintenance', label: 'Audit & Maintenance du coffre', category: 'Maintenance', run: () => setShowMaintenanceModal(true) },
-      { id: 'updates', label: 'Vérifier les mises à jour GitHub', category: 'Système', run: () => { void runGithubUpdateCheck(true); } },
-      { id: 'settings', label: 'Paramètres & Thèmes Notes Pro', category: 'Réglages', run: () => setShowSettings(true) },
-      { id: 'zen', label: 'Basculer Mode Focus Zen', category: 'Affichage', shortcut: 'Ctrl+Shift+F', run: () => setZenMode((z) => !z) },
-      { id: 'lock-all', label: 'Tout verrouiller maintenant', category: 'Sécurité', run: triggerGlobalLock },
-    ],
+    () =>
+      buildNotesQuickCommands({
+        createNote: () => { void handleCreateNote(); },
+        openJournalToday: () => { void handleOpenJournalToday(); },
+        openDatabase: () => setShowDatabaseModal(true),
+        openCanvas: () => setShowCanvasModal(true),
+        toggleBlocksMode: () => setBlocksMode((b) => !b),
+        toggleFullscreenMode,
+        toggleCommentsDrawer: () => setShowCommentsDrawer((c) => !c),
+        toggleCoverPicker: () => setShowCoverPicker((v) => !v),
+        openGraph: () => setShowGraphModal(true),
+        openGlobalTasks: () => setShowGlobalTasksModal(true),
+        openFlashcards: () => setShowFlashcardsModal(true),
+        openMedicalStudio: () => setShowMedicalStudioModal(true),
+        openImageOcclusion: () => { setOcclusionInitialImage(null); setShowImageOcclusionModal(true); },
+        openLessons: () => setShowLessonsModal(true),
+        openDevopsLessons: () => setShowDevopsLessonsModal(true),
+        openPageStyle: () => setShowPageStyleModal(true),
+        openInkNotebook: () => setShowInkNotebookModal(true),
+        openCasMode: (mode) => setLessonCasMode(mode),
+        openSlideshow: () => setShowSlideshowModal(true),
+        openVoiceMemo: () => setShowVoiceMemoModal(true),
+        openAudioReader: () => setShowAudioReaderModal(true),
+        openExport: () => setShowExportModal(true),
+        openBackupZip: () => setShowBackupZipModal(true),
+        openVaultTab: (tab) => setVaultSyncTab(tab),
+        openMaintenance: () => setShowMaintenanceModal(true),
+        checkGithubUpdates: () => { void runGithubUpdateCheck(true); },
+        openSettings: () => setShowSettings(true),
+        toggleZenMode: () => setZenMode((z) => !z),
+        triggerGlobalLock,
+      }),
     [triggerGlobalLock],
   );
 
@@ -1451,7 +1519,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       .then((fn) => {
         unlisten = fn;
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       unlisten?.();
     };
@@ -1532,7 +1600,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           const el = audioElemRef.current;
           if (el) {
             el.currentTime = seconds;
-            void el.play().catch(() => {});
+            void el.play().catch(() => { });
           }
         });
       } catch (e) {
@@ -1575,7 +1643,7 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           changed = true;
           const title = `⏰ Rappel Note — ${rem.noteTitle}`;
           notify(`${title} : ${rem.lineText}`);
-          notesApi.sendDesktopNotification(title, rem.lineText).catch(() => {});
+          notesApi.sendDesktopNotification(title, rem.lineText).catch(() => { });
         }
       }
       if (changed) {
@@ -1736,9 +1804,9 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
       const svgs =
         format === 'pdf'
           ? {
-              ...(await preRenderMermaidSvgs([bookletMd])),
-              ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs([bookletMd]),
-            }
+            ...(await preRenderMermaidSvgs([bookletMd])),
+            ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs([bookletMd]),
+          }
           : null;
       const saved = await notesApi.exportFolderBooklet(
         folder.name,
@@ -2109,6 +2177,93 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               </button>
             </div>
 
+            {(() => {
+              void pageStyleRev;
+              const pDir = resolveEffectiveNotePageDirective(activeNote.id, draftContent);
+              const effMode: PageLayoutMode = pDir.mode ?? snapshot.config.page_layout_mode ?? 'continuous';
+              const effFmt: PageFormatId = (pDir.format ?? snapshot.config.page_format ?? 'a4_portrait') as PageFormatId;
+              const effTpl: PaperTemplateId = (pDir.template ?? snapshot.config.paper_template ?? 'blank') as PaperTemplateId;
+              const effTint: PaperTintId = (pDir.tint ?? snapshot.config.paper_tint ?? 'theme') as PaperTintId;
+              const tplLabel = getPaperTemplateSpec(effTpl).label;
+              return (
+                <div className="inline-flex items-center rounded-lg border p-0.5 shrink-0" style={{ borderColor: theme.border, background: theme.appBg }}>
+                  <button
+                    type="button"
+                    data-page-mode-toggle="1"
+                    onClick={() => {
+                      const nextMode: PageLayoutMode = effMode === 'paged' ? 'continuous' : 'paged';
+                      saveNotePageStyle(activeNote.id, {
+                        mode: nextMode,
+                        format: effFmt,
+                        template: effTpl,
+                        tint: effTint,
+                      });
+                      const cleaned = stripNotePageDirective(draftContent);
+                      if (cleaned !== draftContent) {
+                        setDraftContent(cleaned);
+                        scheduleDraftSave(draftTitle, cleaned);
+                      }
+                    }}
+                    title={effMode === 'paged' ? 'Mode Pages actif — cliquer pour revenir en continu' : 'Basculer en Mode Pages (feuilles séparées)'}
+                    className="px-1.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      background: effMode === 'paged' ? theme.accentSoft : 'transparent',
+                      color: effMode === 'paged' ? theme.accent : theme.muted,
+                    }}
+                  >
+                    {effMode === 'paged' ? <BookOpen className="w-3 h-3" /> : <ScrollText className="w-3 h-3" />}
+                    <span className="hidden xl:inline">{effMode === 'paged' ? 'Pages' : 'Continu'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-page-style-btn="1"
+                    onClick={() => setShowPageStyleModal(true)}
+                    title={`Type de page actif : ${tplLabel} — Cliquer pour changer de papier ou format`}
+                    className="px-1.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      background: effTpl !== 'blank' || effTint !== 'theme' ? theme.accentSoft : 'transparent',
+                      color: effTpl !== 'blank' || effTint !== 'theme' ? theme.accent : theme.muted,
+                    }}
+                  >
+                    <Layers className="w-3 h-3" />
+                    <span className="hidden 2xl:inline max-w-[80px] truncate">{tplLabel}</span>
+                  </button>
+                  <select
+                    data-quick-font-select="1"
+                    value={BODY_FONT_OPTIONS.find((f) => f.id === pDir.font || f.value === (pDir.font ?? snapshot.config.font_body))?.id ?? BODY_FONT_OPTIONS[0].id}
+                    onChange={(e) => {
+                      const nextFontId = e.target.value;
+                      saveNotePageStyle(activeNote.id, { font: nextFontId });
+                      const cleaned = stripNotePageDirective(draftContent);
+                      if (cleaned !== draftContent) {
+                        setDraftContent(cleaned);
+                        scheduleDraftSave(draftTitle, cleaned);
+                      }
+                    }}
+                    title="Changer rapidement la police d'écriture (manuscrite, plume, classique...)"
+                    className="hidden sm:inline-block max-w-[115px] px-1 py-0.5 rounded text-[10.5px] bg-transparent outline-none cursor-pointer"
+                    style={{ color: theme.text }}
+                  >
+                    {BODY_FONT_OPTIONS.map((f) => (
+                      <option key={f.id} value={f.id} style={{ background: theme.cardBg, color: theme.text }}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-ink-notebook-btn="1"
+                    onClick={() => setShowInkNotebookModal(true)}
+                    title="Ouvrir le Cahier Manuscrit / Stylet Multi-Pages"
+                    className="px-1.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                    style={{ color: theme.accent }}
+                  >
+                    <PenTool className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })()}
+
             <button
               type="button"
               onClick={() => setShowExportModal(true)}
@@ -2440,92 +2595,93 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
           <>
             <div className="shrink-0 min-h-0 flex" style={{ width: layoutSizes.sidebarWidth }}>
               <NotesSidebar
-            notes={snapshot.notes}
-            visibleNotes={visibleNotes}
-            folders={snapshot.folders ?? []}
-            folderFiles={snapshot.folder_files ?? []}
-            externalDragOverFolderId={externalDragOverFolderId}
-            tagTree={tagTree}
-            tagMetas={snapshot.tag_metas}
-            section={section}
-            activeTag={activeTag}
-            activeFolderId={activeFolderId}
-            activeNoteId={selectedId}
-            searchQuery={searchQuery}
-            theme={theme}
-            appGlyph={appGlyph}
-            onSelectSection={setSection}
-            onSelectTag={setActiveTag}
-            onSelectFolder={setActiveFolderId}
-            onCreateFolder={handleCreateFolder}
-            onRenameFolder={handleRenameFolder}
-            onDeleteFolder={handleDeleteFolder}
-            onExportFolderBooklet={handleExportFolderBooklet}
-            onMoveNotesToFolder={handleMoveNotesToFolder}
-            onCreateNoteInFolder={handleCreateNoteInFolder}
-            onAddPcFilesToFolder={(fid) => handleAddPcFilesToFolder(fid)}
-            onDropHtmlFilesToFolder={handleDropHtmlFilesToFolder}
-            onMovePcFileToFolder={handleMovePcFileToFolder}
-            onRemovePcFile={handleRemovePcFile}
-            onRevealPcFile={(p) => {
-              notesApi.revealInExplorer(p).catch((e) => notify(String(e)));
-            }}
-            onSelectNote={(n) => {
-              void selectNote(n);
-            }}
-            onCreateSubpage={(parentId) => {
-              void handleCreateSubpageForNote(parentId);
-            }}
-            onTogglePinNote={handleTogglePinSpecificNote}
-            onDuplicateNote={handleDuplicateSpecificNote}
-            onExportNote={(n) => {
-              void handleExportSpecificNote(n);
-            }}
-            onToggleReadOnlyNote={handleToggleReadOnlySpecificNote}
-            onToggleArchiveNote={handleToggleArchiveSpecificNote}
-            onTrashNote={handleTrashSpecificNote}
-            onRestoreNote={handleRestoreSpecificNote}
-            onDeleteNotePermanently={handleDeleteSpecificNotePermanently}
-            onAppendSearchToken={(tok) =>
-              setSearchQuery((q) =>
-                q.toLowerCase().includes(tok)
-                  ? q.replace(new RegExp(tok, 'ig'), '').trim()
-                  : `${q} ${tok}`.trim(),
-              )
-            }
-            onCustomizeTag={setCustomizingTag}
-            onOpenSettings={() => setShowSettings(true)}
-            onOpenJournalToday={handleOpenJournalToday}
-            onOpenLessons={() => setShowLessonsModal(true)}
-            onEmptyTrash={async () => {
-              const removed = await notesApi.emptyTrash();
-              notify(`${removed} note(s) supprimée(s) définitivement.`);
-              await refreshWorkspace();
-              await refreshFilteredList(searchQuery, section, activeTag);
-            }}
-            mountedFolders={mountedFolders}
-            mountedFiles={mountedFiles}
-            activeDocPath={activeDocPath}
-            onMountExternalFolder={() => {
-              void handleMountExternalFolder();
-            }}
-            onMountExternalFiles={() => {
-              void handleMountExternalFiles();
-            }}
-            onRefreshMountedFolders={() => {
-              void handleRefreshMountedFolders();
-            }}
-            onUnmountExternalFolder={(fid) => {
-              void handleUnmountExternalFolder(fid);
-            }}
-            onUnmountExternalFile={(p) => {
-              void handleUnmountExternalFile(p);
-            }}
-            onOpenExternalDoc={(file, split) => {
-              openExternalDoc(file, Boolean(split));
-            }}
-            onClose={() => setShowSidebar(false)}
-          />
+                notes={snapshot.notes}
+                visibleNotes={visibleNotes}
+                folders={snapshot.folders ?? []}
+                folderFiles={snapshot.folder_files ?? []}
+                externalDragOverFolderId={externalDragOverFolderId}
+                tagTree={tagTree}
+                tagMetas={snapshot.tag_metas}
+                section={section}
+                activeTag={activeTag}
+                activeFolderId={activeFolderId}
+                activeNoteId={selectedId}
+                searchQuery={searchQuery}
+                theme={theme}
+                appGlyph={appGlyph}
+                onSelectSection={setSection}
+                onSelectTag={setActiveTag}
+                onSelectFolder={setActiveFolderId}
+                onCreateFolder={handleCreateFolder}
+                onRenameFolder={handleRenameFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onExportFolderBooklet={handleExportFolderBooklet}
+                onMoveNotesToFolder={handleMoveNotesToFolder}
+                onCreateNoteInFolder={handleCreateNoteInFolder}
+                onAddPcFilesToFolder={(fid) => handleAddPcFilesToFolder(fid)}
+                onDropHtmlFilesToFolder={handleDropHtmlFilesToFolder}
+                onMovePcFileToFolder={handleMovePcFileToFolder}
+                onRemovePcFile={handleRemovePcFile}
+                onRevealPcFile={(p) => {
+                  notesApi.revealInExplorer(p).catch((e) => notify(String(e)));
+                }}
+                onSelectNote={(n) => {
+                  void selectNote(n);
+                }}
+                onCreateSubpage={(parentId) => {
+                  void handleCreateSubpageForNote(parentId);
+                }}
+                onTogglePinNote={handleTogglePinSpecificNote}
+                onDuplicateNote={handleDuplicateSpecificNote}
+                onExportNote={(n) => {
+                  void handleExportSpecificNote(n);
+                }}
+                onToggleReadOnlyNote={handleToggleReadOnlySpecificNote}
+                onToggleArchiveNote={handleToggleArchiveSpecificNote}
+                onTrashNote={handleTrashSpecificNote}
+                onRestoreNote={handleRestoreSpecificNote}
+                onDeleteNotePermanently={handleDeleteSpecificNotePermanently}
+                onAppendSearchToken={(tok) =>
+                  setSearchQuery((q) =>
+                    q.toLowerCase().includes(tok)
+                      ? q.replace(new RegExp(tok, 'ig'), '').trim()
+                      : `${q} ${tok}`.trim(),
+                  )
+                }
+                onCustomizeTag={setCustomizingTag}
+                onOpenSettings={() => setShowSettings(true)}
+                onOpenJournalToday={handleOpenJournalToday}
+                onOpenLessons={() => setShowLessonsModal(true)}
+                onOpenDevopsLessons={() => setShowDevopsLessonsModal(true)}
+                onEmptyTrash={async () => {
+                  const removed = await notesApi.emptyTrash();
+                  notify(`${removed} note(s) supprimée(s) définitivement.`);
+                  await refreshWorkspace();
+                  await refreshFilteredList(searchQuery, section, activeTag);
+                }}
+                mountedFolders={mountedFolders}
+                mountedFiles={mountedFiles}
+                activeDocPath={activeDocPath}
+                onMountExternalFolder={() => {
+                  void handleMountExternalFolder();
+                }}
+                onMountExternalFiles={() => {
+                  void handleMountExternalFiles();
+                }}
+                onRefreshMountedFolders={() => {
+                  void handleRefreshMountedFolders();
+                }}
+                onUnmountExternalFolder={(fid) => {
+                  void handleUnmountExternalFolder(fid);
+                }}
+                onUnmountExternalFile={(p) => {
+                  void handleUnmountExternalFile(p);
+                }}
+                onOpenExternalDoc={(file, split) => {
+                  openExternalDoc(file, Boolean(split));
+                }}
+                onClose={() => setShowSidebar(false)}
+              />
             </div>
             <PaneResizer
               theme={theme}
@@ -2640,548 +2796,556 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
               {primaryTab?.kind === 'doc' ? (
                 <React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs opacity-60">Chargement du lecteur document…</div>}>
                   <NativeDocViewer
-                  path={primaryTab.path}
-                  name={primaryTab.name}
-                  theme={theme}
-                  initialPage={docJumpPages[primaryTab.path] ?? null}
-                  hasActiveNote={Boolean(activeNote)}
-                  isFocusedPane={focusedPane === 1}
-                  onFocusPane={() => setFocusedPane(1)}
-                  onOpenSideBySide={() => {
-                    const docId = primaryTab.id;
-                    setSecondaryTabId(docId);
-                    setPaneSplitLayout((cur) => (cur === 'single' ? 'cols' : cur));
-                    setFocusedPane(2);
-                    if (activeNote) {
-                      setPrimaryTabId(activeNote.id);
-                    } else {
-                      const alt = resolvedTabs.find((t) => t.kind === 'note');
-                      if (alt) setPrimaryTabId(alt.id);
-                    }
-                  }}
-                  onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
-                  onSendCaptureToNote={handleSendCaptureToNoteFromDoc}
-                  onSendCaptureToOcclusion={(capName, dataUrl) => {
-                    setOcclusionInitialImage({ name: capName, dataUrl });
-                    setShowImageOcclusionModal(true);
-                  }}
-                  onNotify={notify}
-                />
+                    path={primaryTab.path}
+                    name={primaryTab.name}
+                    theme={theme}
+                    initialPage={docJumpPages[primaryTab.path] ?? null}
+                    hasActiveNote={Boolean(activeNote)}
+                    isFocusedPane={focusedPane === 1}
+                    onFocusPane={() => setFocusedPane(1)}
+                    onOpenSideBySide={() => {
+                      const docId = primaryTab.id;
+                      setSecondaryTabId(docId);
+                      setPaneSplitLayout((cur) => (cur === 'single' ? 'cols' : cur));
+                      setFocusedPane(2);
+                      if (activeNote) {
+                        setPrimaryTabId(activeNote.id);
+                      } else {
+                        const alt = resolvedTabs.find((t) => t.kind === 'note');
+                        if (alt) setPrimaryTabId(alt.id);
+                      }
+                    }}
+                    onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
+                    onSendCaptureToNote={handleSendCaptureToNoteFromDoc}
+                    onSendCaptureToOcclusion={(capName, dataUrl) => {
+                      setOcclusionInitialImage({ name: capName, dataUrl });
+                      setShowImageOcclusionModal(true);
+                    }}
+                    onNotify={notify}
+                  />
                 </React.Suspense>
               ) : (
                 <>
-          {/* Cover Banner & Page Icon Customization */}
-          {!zenMode && activeNote && (activeNote.cover_url || activeNote.icon || showCoverPicker) && (
-            <div className="border-b shrink-0" style={{ borderColor: theme.border, background: theme.cardBg }}>
-              {activeNote.cover_url && (
-                <div className="relative h-24 w-full overflow-hidden">
-                  {activeNote.cover_url.startsWith('linear-gradient') ? (
-                    <div className="w-full h-full" style={{ background: activeNote.cover_url }} />
-                  ) : (
-                    <img
-                      src={activeNote.cover_url}
-                      alt="Couverture"
-                      className="w-full h-full object-cover"
-                      style={{ objectPosition: `50% ${activeNote.cover_offset ?? 50}%` }}
-                    />
+                  {/* Cover Banner & Page Icon Customization */}
+                  {!zenMode && activeNote && (activeNote.cover_url || activeNote.icon || showCoverPicker) && (
+                    <div className="border-b shrink-0" style={{ borderColor: theme.border, background: theme.cardBg }}>
+                      {activeNote.cover_url && (
+                        <div className="relative h-24 w-full overflow-hidden">
+                          {activeNote.cover_url.startsWith('linear-gradient') ? (
+                            <div className="w-full h-full" style={{ background: activeNote.cover_url }} />
+                          ) : (
+                            <img
+                              src={activeNote.cover_url}
+                              alt="Couverture"
+                              className="w-full h-full object-cover"
+                              style={{ objectPosition: `50% ${activeNote.cover_offset ?? 50}%` }}
+                            />
+                          )}
+                          <div className="absolute bottom-2 left-4 flex items-center gap-2">
+                            {activeNote.icon && (
+                              <span className="text-2xl px-2 py-0.5 rounded-xl bg-black/50 backdrop-blur">{activeNote.icon}</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {showCoverPicker && (
+                        <div className="px-4 py-2 flex flex-wrap items-center gap-2 text-[11px]">
+                          <span>Icône :</span>
+                          {['📝', '🚀', '📚', '🧠', '⚙️', '📊', '🔒', '💡', '✅', '🎨', ''].map((ic) => (
+                            <button
+                              key={ic || 'none'}
+                              type="button"
+                              onClick={async () => {
+                                await notesApi.setPageMeta({ id: activeNote.id, icon: ic });
+                                await refreshWorkspace();
+                              }}
+                              className="px-1.5 py-0.5 rounded border cursor-pointer"
+                              style={{ borderColor: activeNote.icon === ic ? theme.accent : theme.border }}
+                            >
+                              {ic || 'Aucune'}
+                            </button>
+                          ))}
+                          <span className="ml-2">Couverture :</span>
+                          {[
+                            { lbl: 'Aurore', val: 'linear-gradient(135deg, #0ea5e9, #6366f1, #ec4899)' },
+                            { lbl: 'Émeraude', val: 'linear-gradient(135deg, #059669, #10b981, #34d399)' },
+                            { lbl: 'Rubis', val: 'linear-gradient(135deg, #991b1b, #ef4444, #f97316)' },
+                            { lbl: 'URL...', val: '__url__' },
+                            { lbl: 'Retirer', val: '' },
+                          ].map((c) => (
+                            <button
+                              key={c.lbl}
+                              type="button"
+                              onClick={async () => {
+                                let url = c.val;
+                                if (url === '__url__') {
+                                  const entered = window.prompt('URL de l’image de couverture (https://...) :', 'https://');
+                                  if (!entered) return;
+                                  url = entered.trim();
+                                }
+                                await notesApi.setPageMeta({ id: activeNote.id, cover_url: url });
+                                await refreshWorkspace();
+                              }}
+                              className="px-2 py-0.5 rounded border cursor-pointer"
+                              style={{ borderColor: theme.border }}
+                            >
+                              {c.lbl}
+                            </button>
+                          ))}
+                          {activeNote.cover_url && !activeNote.cover_url.startsWith('linear-gradient') && (
+                            <label className="flex items-center gap-1.5 ml-2">
+                              <span>Recadrage Y ({activeNote.cover_offset ?? 50}%)</span>
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                value={activeNote.cover_offset ?? 50}
+                                onChange={async (e) => {
+                                  await notesApi.setPageMeta({ id: activeNote.id, cover_offset: Number(e.target.value) });
+                                  await refreshWorkspace();
+                                }}
+                                className="accent-rose-500 w-24"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
-                  <div className="absolute bottom-2 left-4 flex items-center gap-2">
-                    {activeNote.icon && (
-                      <span className="text-2xl px-2 py-0.5 rounded-xl bg-black/50 backdrop-blur">{activeNote.icon}</span>
+                  <main ref={splitContainerRef} className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
+                    {!activeNote ? (
+                      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+                        <div className="text-4xl mb-2">{appGlyph}</div>
+                        <div className="text-base font-bold mb-1" style={{ color: theme.heading }}>
+                          Sélectionnez ou créez une note
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCreateNote}
+                          className="mt-3 px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                          style={{ background: theme.accent }}
+                        >
+                          + Nouvelle note instantanée
+                        </button>
+                      </div>
+                    ) : blocksMode ? (
+                      <div className="w-full min-w-0 min-h-0 flex flex-col">
+                        <React.Suspense fallback={null}>
+                          <NotionBlockEditor
+                            content={draftContent}
+                            readOnly={activeNote.is_read_only || (activeNote.is_locked && !draftContent)}
+                            theme={theme}
+                            syncedBlocks={snapshot.synced_blocks}
+                            onChangeContent={(next) => {
+                              setDraftContent(next);
+                              scheduleDraftSave(draftTitle, next);
+                            }}
+                            onSaveSyncedBlock={(id, title, body) => {
+                              void notesApi.saveSyncedBlock(id, title, body);
+                            }}
+                            onRunActionButton={handleRunActionButton}
+                          />
+                        </React.Suspense>
+                      </div>
+                    ) : (
+                      <>
+                        {viewMode === 'direct' && (
+                          <div className="w-full min-w-0 min-h-0 flex flex-col">
+                            <NoteWysiwygEditor
+                              note={activeNote}
+                              title={draftTitle}
+                              content={draftContent}
+                              theme={theme}
+                              config={snapshot.config}
+                              allNotes={snapshot.notes}
+                              attachments={activeNote.attachments}
+                              attachmentUrls={attachmentUrls}
+                              onChangeTitle={(v) => {
+                                setDraftTitle(v);
+                                scheduleDraftSave(v, draftContent);
+                              }}
+                              onChangeContent={(v) => {
+                                setDraftContent(v);
+                                scheduleDraftSave(draftTitle, v);
+                              }}
+                              onFlushSave={() => {
+                                flushPendingSave()
+                                  .then(() => notify('Note enregistrée ✓'))
+                                  .catch((e) => notify(String(e)));
+                              }}
+                              onAttachFile={handleAttachFileToActiveNote}
+                              onOpenSketchPad={() => setSketchTarget('new')}
+                              onOpenWebcam={() => setShowWebcamModal(true)}
+                              onScanWia={handleScanWiaToActiveNote}
+                              onOpenTableModal={() => setShowTableModal(true)}
+                              onPasteImageDataUrl={handlePasteImageToActiveNote}
+                              onDropFiles={handleDropFilesToActiveNote}
+                              onLoadAttachmentPreview={async (att) => {
+                                try {
+                                  const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
+                                  setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onEditSketch={(att) => setSketchTarget(att)}
+                              onCropAttachment={async (att) => {
+                                try {
+                                  const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
+                                  setCropTarget({ att, dataUrl: url });
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onRunOcr={async (att) => {
+                                try {
+                                  const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
+                                  await refreshWorkspace();
+                                  notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onOpenAttachmentOs={(att) => {
+                                notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
+                              }}
+                              onRemoveAttachment={async (att) => {
+                                try {
+                                  await notesApi.removeAttachment(activeNote.id, att.id);
+                                  await refreshWorkspace();
+                                  notify(`Pièce jointe « ${att.name} » supprimée.`);
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onRequestUnlock={() => setLockModalMode('unlock')}
+                            />
+                          </div>
+                        )}
+
+                        {(viewMode === 'editor' || viewMode === 'split') && (
+                          <div
+                            className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'shrink-0' : 'w-full'}`}
+                            style={viewMode === 'split' ? { width: `${layoutSizes.splitRatio}%` } : undefined}
+                          >
+                            <NoteEditorPane
+                              note={activeNote}
+                              title={draftTitle}
+                              content={draftContent}
+                              theme={theme}
+                              config={snapshot.config}
+                              allNotes={snapshot.notes}
+                              allTags={allTagsList}
+                              attachmentUrls={attachmentUrls}
+                              onChangeTitle={(v) => {
+                                setDraftTitle(v);
+                                scheduleDraftSave(v, draftContent);
+                              }}
+                              onChangeContent={(v) => {
+                                setDraftContent(v);
+                                scheduleDraftSave(draftTitle, v);
+                              }}
+                              onChangeDirection={async (dir) => {
+                                await notesApi.save({
+                                  id: activeNote.id,
+                                  title: draftTitle,
+                                  content: draftContent,
+                                  direction: dir,
+                                });
+                                await refreshWorkspace();
+                              }}
+                              onToggleLineNumbers={async (nextShow) => {
+                                try {
+                                  await notesApi.saveConfig({
+                                    ...snapshot.config,
+                                    show_line_numbers: nextShow,
+                                  });
+                                  await refreshWorkspace();
+                                } catch {
+                                  // noop
+                                }
+                              }}
+                              autoPairsEnabled={autoPairsEnabled}
+                              showColumnGuide={showColumnGuide}
+                              highlightActiveLine={highlightActiveLine}
+                              typewriterMode={typewriterMode}
+                              splitScrollSync={viewMode === 'split' && splitScrollSync}
+                              externalScrollRatio={viewMode === 'split' ? previewScrollRatio : null}
+                              onEditorScrollRatio={(ratio) => {
+                                if (viewMode !== 'split' || !splitScrollSync) return;
+                                const pv = previewScrollRef.current;
+                                if (!pv) return;
+                                const maxPv = pv.scrollHeight - pv.clientHeight;
+                                if (maxPv <= 8) return;
+                                isApplyingPreviewScrollRef.current = true;
+                                pv.scrollTop = Math.max(0, Math.min(maxPv, ratio * maxPv));
+                                requestAnimationFrame(() => {
+                                  isApplyingPreviewScrollRef.current = false;
+                                });
+                              }}
+                              onDropFiles={handleDropFilesToActiveNote}
+                              goToLineTrigger={goToLineTrigger}
+                              foldAllSignal={foldAllSignal}
+                              onEditorMetaChange={setEditorMeta}
+                              onFlushSave={() => {
+                                flushPendingSave().then(() => notify('Note enregistrée ✓'));
+                              }}
+                              onAttachFile={handleAttachFileToActiveNote}
+                              onOpenSketchPad={() => setSketchTarget('new')}
+                              onOpenWebcam={() => setShowWebcamModal(true)}
+                              onScanWia={handleScanWiaToActiveNote}
+                              onOpenTableModal={() => setShowTableModal(true)}
+                              onOpenLinkPreviewModal={() => setShowLinkPreviewModal(true)}
+                              onOpenMedicalModal={() => setShowMedicalStudioModal(true)}
+                              onOpenOcclusionModal={() => {
+                                setOcclusionInitialImage(null);
+                                setShowImageOcclusionModal(true);
+                              }}
+                              onPasteImageDataUrl={handlePasteImageToActiveNote}
+                              onLoadAttachmentPreview={async (att) => {
+                                try {
+                                  const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
+                                  setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onEditSketch={(att) => setSketchTarget(att)}
+                              onCropAttachment={async (att) => {
+                                try {
+                                  const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
+                                  setCropTarget({ att, dataUrl: url });
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onRunOcr={async (att) => {
+                                try {
+                                  const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
+                                  await refreshWorkspace();
+                                  notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onOpenAttachmentOs={(att) => {
+                                notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
+                              }}
+                              onRemoveAttachment={async (att) => {
+                                try {
+                                  await notesApi.removeAttachment(activeNote.id, att.id);
+                                  await refreshWorkspace();
+                                  notify(`Pièce jointe « ${att.name} » supprimée.`);
+                                } catch (e) {
+                                  notify(String(e));
+                                }
+                              }}
+                              onRequestUnlock={() => setLockModalMode('unlock')}
+                            />
+                          </div>
+                        )}
+
+                        {viewMode === 'split' && (
+                          <PaneResizer
+                            theme={theme}
+                            title="Glisser pour redimensionner Éditeur ↔ Aperçu (double-clic = 50/50)"
+                            onDragStart={() => {
+                              dragOriginRef.current.splitRatio = layoutSizes.splitRatio;
+                              dragOriginRef.current.splitWidthPx = splitContainerRef.current?.clientWidth || 800;
+                            }}
+                            onDragDelta={(dx) => {
+                              const total = Math.max(320, dragOriginRef.current.splitWidthPx);
+                              const nextPct = dragOriginRef.current.splitRatio + (dx / total) * 100;
+                              setLayoutSizes((prev) => ({
+                                ...prev,
+                                splitRatio: Math.round(Math.min(78, Math.max(22, nextPct)) * 10) / 10,
+                              }));
+                            }}
+                            onReset={() => setLayoutSizes((prev) => ({ ...prev, splitRatio: 50 }))}
+                          />
+                        )}
+
+                        {(viewMode === 'reading' || viewMode === 'split') && (
+                          <div className={`relative min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'flex-1' : 'w-full'}`} style={{ background: theme.editorBg }}>
+                            {viewMode === 'split' && (
+                              <button
+                                type="button"
+                                onClick={() => setSplitDirectEdit((v) => !v)}
+                                data-split-direct-toggle="1"
+                                title={splitDirectEdit ? 'Revenir à l’Aperçu interactif' : 'Activer l’édition directe sur ce panneau'}
+                                className="absolute bottom-2.5 right-3.5 z-20 px-2.5 py-1 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-md backdrop-blur-md opacity-85 hover:opacity-100 transition-opacity"
+                                style={{
+                                  borderColor: splitDirectEdit ? theme.accent : theme.border,
+                                  background: splitDirectEdit ? theme.accentSoft : theme.cardBg,
+                                  color: splitDirectEdit ? theme.accent : theme.text,
+                                }}
+                              >
+                                {splitDirectEdit ? <Eye className="w-3 h-3" /> : <FileEdit className="w-3 h-3" />}
+                                <span>{splitDirectEdit ? 'Aperçu' : 'Édition directe'}</span>
+                              </button>
+                            )}
+
+                            {viewMode === 'split' && splitDirectEdit ? (
+                              <div className="flex-1 min-h-0 flex flex-col">
+                                <NoteWysiwygEditor
+                                  note={activeNote}
+                                  title={draftTitle}
+                                  content={draftContent}
+                                  theme={theme}
+                                  config={snapshot.config}
+                                  allNotes={snapshot.notes}
+                                  attachments={activeNote.attachments}
+                                  attachmentUrls={attachmentUrls}
+                                  hideAttachmentStrip
+                                  onChangeTitle={(v) => {
+                                    setDraftTitle(v);
+                                    scheduleDraftSave(v, draftContent);
+                                  }}
+                                  onChangeContent={(v) => {
+                                    setDraftContent(v);
+                                    scheduleDraftSave(draftTitle, v);
+                                  }}
+                                  onFlushSave={() => {
+                                    flushPendingSave()
+                                      .then(() => notify('Note enregistrée ✓'))
+                                      .catch((e) => notify(String(e)));
+                                  }}
+                                  onAttachFile={handleAttachFileToActiveNote}
+                                  onOpenSketchPad={() => setSketchTarget('new')}
+                                  onOpenWebcam={() => setShowWebcamModal(true)}
+                                  onScanWia={handleScanWiaToActiveNote}
+                                  onOpenTableModal={() => setShowTableModal(true)}
+                                  onPasteImageDataUrl={handlePasteImageToActiveNote}
+                                  onDropFiles={handleDropFilesToActiveNote}
+                                  onRequestUnlock={() => setLockModalMode('unlock')}
+                                />
+                              </div>
+                            ) : (
+                              <div
+                                ref={previewScrollRef}
+                                className="flex-1 min-h-0 overflow-y-auto"
+                                onScroll={(e) => {
+                                  if (viewMode !== 'split' || !splitScrollSync || isApplyingPreviewScrollRef.current) return;
+                                  const pv = e.currentTarget;
+                                  const maxPv = pv.scrollHeight - pv.clientHeight;
+                                  if (maxPv > 12) {
+                                    setPreviewScrollRatio(Math.max(0, Math.min(1, pv.scrollTop / maxPv)));
+                                  }
+                                }}
+                              >
+                                <NotesPaneSafeBoundary
+                                  resetKey={`${activeNote.id}:${viewMode}:${draftContent.length}`}
+                                  rawFallbackText={draftContent}
+                                  onCopyRaw={() => {
+                                    void notesApi.copyText(draftContent).then(() => notify('Texte brut de la note copié !'));
+                                  }}
+                                >
+                                  <NoteMarkdownRenderer
+                                    note={activeNote}
+                                    content={draftContent}
+                                    allNotes={snapshot.notes}
+                                    syncedBlocks={snapshot.synced_blocks}
+                                    notionDatabases={notionDatabases}
+                                    theme={theme}
+                                    config={snapshot.config}
+                                    attachmentUrls={attachmentUrls}
+                                    onToggleTask={handleToggleTask}
+                                    onRunActionButton={handleRunActionButton}
+                                    onSaveDatabases={async (nextDbs) => {
+                                      await notesApi.saveNotionDatabases(nextDbs);
+                                      await refreshWorkspace();
+                                    }}
+                                    onSortTableColumn={(tableLineIdx, colIdx, dir) => {
+                                      if (activeNote.is_read_only || activeNote.is_locked) return;
+                                      const next = sortMarkdownTableByColumn(draftContent, tableLineIdx, colIdx, dir);
+                                      if (next !== draftContent) {
+                                        setDraftContent(next);
+                                        scheduleDraftSave(draftTitle, next);
+                                      }
+                                    }}
+                                    onUpdateImageLayout={(lineIdx, patch) => {
+                                      if (activeNote.is_read_only || activeNote.is_locked) return;
+                                      const next = updateImageBlockAtLine(draftContent, lineIdx, patch);
+                                      if (next !== draftContent) {
+                                        setDraftContent(next);
+                                        scheduleDraftSave(draftTitle, next);
+                                      }
+                                    }}
+                                    onUpdateCodeBlock={(lineIdx, nextCode, nextLang) => {
+                                      if (activeNote.is_read_only || activeNote.is_locked) return;
+                                      const next = updateFencedCodeBlockAtLine(draftContent, lineIdx, nextCode, nextLang);
+                                      if (next !== draftContent) {
+                                        setDraftContent(next);
+                                        scheduleDraftSave(draftTitle, next);
+                                      }
+                                    }}
+                                    onEditOcclusion={(code, lineIdx, resolvedSrc) => {
+                                      setOcclusionInitialImage(null);
+                                      setOcclusionEditState({ code, lineIndex: lineIdx, resolvedSrc });
+                                      setShowImageOcclusionModal(true);
+                                    }}
+                                    onPlayAudioTimestamp={(attId, sec, lbl) => {
+                                      void handlePlayAudioTimestamp(attId, sec, lbl);
+                                    }}
+                                    onInsertPageBreak={() => {
+                                      if (activeNote.is_read_only || activeNote.is_locked) return;
+                                      const trimmed = draftContent.replace(/\n+$/, '');
+                                      const next = trimmed ? `${trimmed}\n\n<!-- pagebreak -->\n\n` : '<!-- pagebreak -->\n\n';
+                                      setDraftContent(next);
+                                      scheduleDraftSave(draftTitle, next);
+                                      notify('Saut de page inséré ✓');
+                                    }}
+                                    onClickWikiLink={handleClickWikiLink}
+                                    onClickTag={(t) => setActiveTag(t)}
+                                    onCopyCode={(code) => notesApi.copyText(code).then(() => notify('Code copié !'))}
+                                    onLoadAttachmentPreview={async (att) => {
+                                      try {
+                                        const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
+                                        setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
+                                      } catch (e) {
+                                        notify(String(e));
+                                      }
+                                    }}
+                                    onOpenAttachmentOs={(att) => {
+                                      notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
+                                    }}
+                                    onRunOcr={async (att) => {
+                                      try {
+                                        const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
+                                        await refreshWorkspace();
+                                        notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
+                                      } catch (e) {
+                                        notify(String(e));
+                                      }
+                                    }}
+                                    onRemoveAttachment={async (att) => {
+                                      try {
+                                        await notesApi.removeAttachment(activeNote.id, att.id);
+                                        await refreshWorkspace();
+                                        notify(`Pièce jointe « ${att.name} » supprimée.`);
+                                      } catch (e) {
+                                        notify(String(e));
+                                      }
+                                    }}
+                                    onCropAttachment={async (att) => {
+                                      try {
+                                        const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
+                                        setCropTarget({ att, dataUrl: url });
+                                      } catch (e) {
+                                        notify(String(e));
+                                      }
+                                    }}
+                                    onEditSketch={(att) => setSketchTarget(att)}
+                                    onRequestUnlock={() => setLockModalMode('unlock')}
+                                  />
+                                </NotesPaneSafeBoundary>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
-                  </div>
-                </div>
-              )}
-              {showCoverPicker && (
-                <div className="px-4 py-2 flex flex-wrap items-center gap-2 text-[11px]">
-                  <span>Icône :</span>
-                  {['📝', '🚀', '📚', '🧠', '⚙️', '📊', '🔒', '💡', '✅', '🎨', ''].map((ic) => (
-                    <button
-                      key={ic || 'none'}
-                      type="button"
-                      onClick={async () => {
-                        await notesApi.setPageMeta({ id: activeNote.id, icon: ic });
-                        await refreshWorkspace();
-                      }}
-                      className="px-1.5 py-0.5 rounded border cursor-pointer"
-                      style={{ borderColor: activeNote.icon === ic ? theme.accent : theme.border }}
-                    >
-                      {ic || 'Aucune'}
-                    </button>
-                  ))}
-                  <span className="ml-2">Couverture :</span>
-                  {[
-                    { lbl: 'Aurore', val: 'linear-gradient(135deg, #0ea5e9, #6366f1, #ec4899)' },
-                    { lbl: 'Émeraude', val: 'linear-gradient(135deg, #059669, #10b981, #34d399)' },
-                    { lbl: 'Rubis', val: 'linear-gradient(135deg, #991b1b, #ef4444, #f97316)' },
-                    { lbl: 'URL...', val: '__url__' },
-                    { lbl: 'Retirer', val: '' },
-                  ].map((c) => (
-                    <button
-                      key={c.lbl}
-                      type="button"
-                      onClick={async () => {
-                        let url = c.val;
-                        if (url === '__url__') {
-                          const entered = window.prompt('URL de l’image de couverture (https://...) :', 'https://');
-                          if (!entered) return;
-                          url = entered.trim();
-                        }
-                        await notesApi.setPageMeta({ id: activeNote.id, cover_url: url });
-                        await refreshWorkspace();
-                      }}
-                      className="px-2 py-0.5 rounded border cursor-pointer"
-                      style={{ borderColor: theme.border }}
-                    >
-                      {c.lbl}
-                    </button>
-                  ))}
-                  {activeNote.cover_url && !activeNote.cover_url.startsWith('linear-gradient') && (
-                    <label className="flex items-center gap-1.5 ml-2">
-                      <span>Recadrage Y ({activeNote.cover_offset ?? 50}%)</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={activeNote.cover_offset ?? 50}
-                        onChange={async (e) => {
-                          await notesApi.setPageMeta({ id: activeNote.id, cover_offset: Number(e.target.value) });
-                          await refreshWorkspace();
-                        }}
-                        className="accent-rose-500 w-24"
-                      />
-                    </label>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        <main ref={splitContainerRef} className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
-          {!activeNote ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-              <div className="text-4xl mb-2">{appGlyph}</div>
-              <div className="text-base font-bold mb-1" style={{ color: theme.heading }}>
-                Sélectionnez ou créez une note
-              </div>
-              <button
-                type="button"
-                onClick={handleCreateNote}
-                className="mt-3 px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
-                style={{ background: theme.accent }}
-              >
-                + Nouvelle note instantanée
-              </button>
-            </div>
-          ) : blocksMode ? (
-            <div className="w-full min-w-0 min-h-0 flex flex-col">
-              <React.Suspense fallback={null}>
-              <NotionBlockEditor
-                content={draftContent}
-                readOnly={activeNote.is_read_only || (activeNote.is_locked && !draftContent)}
-                theme={theme}
-                syncedBlocks={snapshot.synced_blocks}
-                onChangeContent={(next) => {
-                  setDraftContent(next);
-                  scheduleDraftSave(draftTitle, next);
-                }}
-                onSaveSyncedBlock={(id, title, body) => {
-                  void notesApi.saveSyncedBlock(id, title, body);
-                }}
-                onRunActionButton={handleRunActionButton}
-              />
-              </React.Suspense>
-            </div>
-          ) : (
-            <>
-              {viewMode === 'direct' && (
-                <div className="w-full min-w-0 min-h-0 flex flex-col">
-                  <NoteWysiwygEditor
-                    note={activeNote}
-                    title={draftTitle}
-                    content={draftContent}
-                    theme={theme}
-                    config={snapshot.config}
-                    allNotes={snapshot.notes}
-                    attachments={activeNote.attachments}
-                    attachmentUrls={attachmentUrls}
-                    onChangeTitle={(v) => {
-                      setDraftTitle(v);
-                      scheduleDraftSave(v, draftContent);
-                    }}
-                    onChangeContent={(v) => {
-                      setDraftContent(v);
-                      scheduleDraftSave(draftTitle, v);
-                    }}
-                    onFlushSave={() => {
-                      flushPendingSave()
-                        .then(() => notify('Note enregistrée ✓'))
-                        .catch((e) => notify(String(e)));
-                    }}
-                    onAttachFile={handleAttachFileToActiveNote}
-                    onOpenSketchPad={() => setSketchTarget('new')}
-                    onOpenWebcam={() => setShowWebcamModal(true)}
-                    onScanWia={handleScanWiaToActiveNote}
-                    onOpenTableModal={() => setShowTableModal(true)}
-                    onPasteImageDataUrl={handlePasteImageToActiveNote}
-                    onDropFiles={handleDropFilesToActiveNote}
-                    onLoadAttachmentPreview={async (att) => {
-                      try {
-                        const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
-                        setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onEditSketch={(att) => setSketchTarget(att)}
-                    onCropAttachment={async (att) => {
-                      try {
-                        const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
-                        setCropTarget({ att, dataUrl: url });
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onRunOcr={async (att) => {
-                      try {
-                        const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
-                        await refreshWorkspace();
-                        notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onOpenAttachmentOs={(att) => {
-                      notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
-                    }}
-                    onRemoveAttachment={async (att) => {
-                      try {
-                        await notesApi.removeAttachment(activeNote.id, att.id);
-                        await refreshWorkspace();
-                        notify(`Pièce jointe « ${att.name} » supprimée.`);
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onRequestUnlock={() => setLockModalMode('unlock')}
-                  />
-                </div>
-              )}
-
-              {(viewMode === 'editor' || viewMode === 'split') && (
-                <div
-                  className={`min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'shrink-0' : 'w-full'}`}
-                  style={viewMode === 'split' ? { width: `${layoutSizes.splitRatio}%` } : undefined}
-                >
-                  <NoteEditorPane
-                    note={activeNote}
-                    title={draftTitle}
-                    content={draftContent}
-                    theme={theme}
-                    config={snapshot.config}
-                    allNotes={snapshot.notes}
-                    allTags={allTagsList}
-                    attachmentUrls={attachmentUrls}
-                    onChangeTitle={(v) => {
-                      setDraftTitle(v);
-                      scheduleDraftSave(v, draftContent);
-                    }}
-                    onChangeContent={(v) => {
-                      setDraftContent(v);
-                      scheduleDraftSave(draftTitle, v);
-                    }}
-                    onChangeDirection={async (dir) => {
-                      await notesApi.save({
-                        id: activeNote.id,
-                        title: draftTitle,
-                        content: draftContent,
-                        direction: dir,
-                      });
-                      await refreshWorkspace();
-                    }}
-                    onToggleLineNumbers={async (nextShow) => {
-                      try {
-                        await notesApi.saveConfig({
-                          ...snapshot.config,
-                          show_line_numbers: nextShow,
-                        });
-                        await refreshWorkspace();
-                      } catch {
-                        // noop
-                      }
-                    }}
-                    autoPairsEnabled={autoPairsEnabled}
-                    showColumnGuide={showColumnGuide}
-                    highlightActiveLine={highlightActiveLine}
-                    typewriterMode={typewriterMode}
-                    splitScrollSync={viewMode === 'split' && splitScrollSync}
-                    externalScrollRatio={viewMode === 'split' ? previewScrollRatio : null}
-                    onEditorScrollRatio={(ratio) => {
-                      if (viewMode !== 'split' || !splitScrollSync) return;
-                      const pv = previewScrollRef.current;
-                      if (!pv) return;
-                      const maxPv = pv.scrollHeight - pv.clientHeight;
-                      if (maxPv <= 8) return;
-                      isApplyingPreviewScrollRef.current = true;
-                      pv.scrollTop = Math.max(0, Math.min(maxPv, ratio * maxPv));
-                      requestAnimationFrame(() => {
-                        isApplyingPreviewScrollRef.current = false;
-                      });
-                    }}
-                    onDropFiles={handleDropFilesToActiveNote}
-                    goToLineTrigger={goToLineTrigger}
-                    foldAllSignal={foldAllSignal}
-                    onEditorMetaChange={setEditorMeta}
-                    onFlushSave={() => {
-                      flushPendingSave().then(() => notify('Note enregistrée ✓'));
-                    }}
-                    onAttachFile={handleAttachFileToActiveNote}
-                    onOpenSketchPad={() => setSketchTarget('new')}
-                    onOpenWebcam={() => setShowWebcamModal(true)}
-                    onScanWia={handleScanWiaToActiveNote}
-                    onOpenTableModal={() => setShowTableModal(true)}
-                    onOpenLinkPreviewModal={() => setShowLinkPreviewModal(true)}
-                    onOpenMedicalModal={() => setShowMedicalStudioModal(true)}
-                    onOpenOcclusionModal={() => {
-                      setOcclusionInitialImage(null);
-                      setShowImageOcclusionModal(true);
-                    }}
-                    onPasteImageDataUrl={handlePasteImageToActiveNote}
-                    onLoadAttachmentPreview={async (att) => {
-                      try {
-                        const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
-                        setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onEditSketch={(att) => setSketchTarget(att)}
-                    onCropAttachment={async (att) => {
-                      try {
-                        const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
-                        setCropTarget({ att, dataUrl: url });
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onRunOcr={async (att) => {
-                      try {
-                        const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
-                        await refreshWorkspace();
-                        notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onOpenAttachmentOs={(att) => {
-                      notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
-                    }}
-                    onRemoveAttachment={async (att) => {
-                      try {
-                        await notesApi.removeAttachment(activeNote.id, att.id);
-                        await refreshWorkspace();
-                        notify(`Pièce jointe « ${att.name} » supprimée.`);
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                    onRequestUnlock={() => setLockModalMode('unlock')}
-                  />
-                </div>
-              )}
-
-              {viewMode === 'split' && (
-                <PaneResizer
-                  theme={theme}
-                  title="Glisser pour redimensionner Éditeur ↔ Aperçu (double-clic = 50/50)"
-                  onDragStart={() => {
-                    dragOriginRef.current.splitRatio = layoutSizes.splitRatio;
-                    dragOriginRef.current.splitWidthPx = splitContainerRef.current?.clientWidth || 800;
-                  }}
-                  onDragDelta={(dx) => {
-                    const total = Math.max(320, dragOriginRef.current.splitWidthPx);
-                    const nextPct = dragOriginRef.current.splitRatio + (dx / total) * 100;
-                    setLayoutSizes((prev) => ({
-                      ...prev,
-                      splitRatio: Math.round(Math.min(78, Math.max(22, nextPct)) * 10) / 10,
-                    }));
-                  }}
-                  onReset={() => setLayoutSizes((prev) => ({ ...prev, splitRatio: 50 }))}
-                />
-              )}
-
-              {(viewMode === 'reading' || viewMode === 'split') && (
-                <div className={`relative min-w-0 min-h-0 flex flex-col ${viewMode === 'split' ? 'flex-1' : 'w-full'}`} style={{ background: theme.editorBg }}>
-                  {viewMode === 'split' && (
-                    <button
-                      type="button"
-                      onClick={() => setSplitDirectEdit((v) => !v)}
-                      data-split-direct-toggle="1"
-                      title={splitDirectEdit ? 'Revenir à l’Aperçu interactif' : 'Activer l’édition directe sur ce panneau'}
-                      className="absolute bottom-2.5 right-3.5 z-20 px-2.5 py-1 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-md backdrop-blur-md opacity-85 hover:opacity-100 transition-opacity"
-                      style={{
-                        borderColor: splitDirectEdit ? theme.accent : theme.border,
-                        background: splitDirectEdit ? theme.accentSoft : theme.cardBg,
-                        color: splitDirectEdit ? theme.accent : theme.text,
-                      }}
-                    >
-                      {splitDirectEdit ? <Eye className="w-3 h-3" /> : <FileEdit className="w-3 h-3" />}
-                      <span>{splitDirectEdit ? 'Aperçu' : 'Édition directe'}</span>
-                    </button>
-                  )}
-
-                  {viewMode === 'split' && splitDirectEdit ? (
-                    <div className="flex-1 min-h-0 flex flex-col">
-                      <NoteWysiwygEditor
-                        note={activeNote}
-                        title={draftTitle}
-                        content={draftContent}
-                        theme={theme}
-                        config={snapshot.config}
-                        allNotes={snapshot.notes}
-                        attachments={activeNote.attachments}
-                        attachmentUrls={attachmentUrls}
-                        hideAttachmentStrip
-                        onChangeTitle={(v) => {
-                          setDraftTitle(v);
-                          scheduleDraftSave(v, draftContent);
-                        }}
-                        onChangeContent={(v) => {
-                          setDraftContent(v);
-                          scheduleDraftSave(draftTitle, v);
-                        }}
-                        onFlushSave={() => {
-                          flushPendingSave()
-                            .then(() => notify('Note enregistrée ✓'))
-                            .catch((e) => notify(String(e)));
-                        }}
-                        onAttachFile={handleAttachFileToActiveNote}
-                        onOpenSketchPad={() => setSketchTarget('new')}
-                        onOpenWebcam={() => setShowWebcamModal(true)}
-                        onScanWia={handleScanWiaToActiveNote}
-                        onOpenTableModal={() => setShowTableModal(true)}
-                        onPasteImageDataUrl={handlePasteImageToActiveNote}
-                        onDropFiles={handleDropFilesToActiveNote}
-                        onRequestUnlock={() => setLockModalMode('unlock')}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      ref={previewScrollRef}
-                      className="flex-1 min-h-0 overflow-y-auto"
-                      onScroll={(e) => {
-                        if (viewMode !== 'split' || !splitScrollSync || isApplyingPreviewScrollRef.current) return;
-                        const pv = e.currentTarget;
-                        const maxPv = pv.scrollHeight - pv.clientHeight;
-                        if (maxPv > 12) {
-                          setPreviewScrollRatio(Math.max(0, Math.min(1, pv.scrollTop / maxPv)));
-                        }
-                      }}
-                    >
-                      <NotesPaneSafeBoundary
-                        resetKey={`${activeNote.id}:${viewMode}:${draftContent.length}`}
-                        rawFallbackText={draftContent}
-                        onCopyRaw={() => {
-                          void notesApi.copyText(draftContent).then(() => notify('Texte brut de la note copié !'));
-                        }}
-                      >
-                      <NoteMarkdownRenderer
-                        note={activeNote}
-                        content={draftContent}
-                        allNotes={snapshot.notes}
-                        syncedBlocks={snapshot.synced_blocks}
-                        notionDatabases={notionDatabases}
-                        theme={theme}
-                        config={snapshot.config}
-                        attachmentUrls={attachmentUrls}
-                        onToggleTask={handleToggleTask}
-                        onRunActionButton={handleRunActionButton}
-                        onSaveDatabases={async (nextDbs) => {
-                          await notesApi.saveNotionDatabases(nextDbs);
-                          await refreshWorkspace();
-                        }}
-                        onSortTableColumn={(tableLineIdx, colIdx, dir) => {
-                          if (activeNote.is_read_only || activeNote.is_locked) return;
-                          const next = sortMarkdownTableByColumn(draftContent, tableLineIdx, colIdx, dir);
-                          if (next !== draftContent) {
-                            setDraftContent(next);
-                            scheduleDraftSave(draftTitle, next);
-                          }
-                        }}
-                        onUpdateImageLayout={(lineIdx, patch) => {
-                          if (activeNote.is_read_only || activeNote.is_locked) return;
-                          const next = updateImageBlockAtLine(draftContent, lineIdx, patch);
-                          if (next !== draftContent) {
-                            setDraftContent(next);
-                            scheduleDraftSave(draftTitle, next);
-                          }
-                        }}
-                        onUpdateCodeBlock={(lineIdx, nextCode) => {
-                          if (activeNote.is_read_only || activeNote.is_locked) return;
-                          const next = updateFencedCodeBlockAtLine(draftContent, lineIdx, nextCode);
-                          if (next !== draftContent) {
-                            setDraftContent(next);
-                            scheduleDraftSave(draftTitle, next);
-                          }
-                        }}
-                        onEditOcclusion={(code, lineIdx, resolvedSrc) => {
-                          setOcclusionInitialImage(null);
-                          setOcclusionEditState({ code, lineIndex: lineIdx, resolvedSrc });
-                          setShowImageOcclusionModal(true);
-                        }}
-                        onPlayAudioTimestamp={(attId, sec, lbl) => {
-                          void handlePlayAudioTimestamp(attId, sec, lbl);
-                        }}
-                        onClickWikiLink={handleClickWikiLink}
-                        onClickTag={(t) => setActiveTag(t)}
-                        onCopyCode={(code) => notesApi.copyText(code).then(() => notify('Code copié !'))}
-                        onLoadAttachmentPreview={async (att) => {
-                          try {
-                            const url = await notesApi.readAttachmentDataUrl(activeNote.id, att.id);
-                            setAttachmentUrls((prev) => ({ ...prev, [att.id]: url }));
-                          } catch (e) {
-                            notify(String(e));
-                          }
-                        }}
-                        onOpenAttachmentOs={(att) => {
-                          notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
-                        }}
-                        onRunOcr={async (att) => {
-                          try {
-                            const res = await notesApi.runAttachmentOcr(activeNote.id, att.id);
-                            await refreshWorkspace();
-                            notify(res.ocr_text ? `OCR indexé (${res.ocr_text.length} car.)` : 'Aucun texte OCR détecté.');
-                          } catch (e) {
-                            notify(String(e));
-                          }
-                        }}
-                        onRemoveAttachment={async (att) => {
-                          try {
-                            await notesApi.removeAttachment(activeNote.id, att.id);
-                            await refreshWorkspace();
-                            notify(`Pièce jointe « ${att.name} » supprimée.`);
-                          } catch (e) {
-                            notify(String(e));
-                          }
-                        }}
-                        onCropAttachment={async (att) => {
-                          try {
-                            const url = attachmentUrls[att.id] ?? (await notesApi.readAttachmentDataUrl(activeNote.id, att.id));
-                            setCropTarget({ att, dataUrl: url });
-                          } catch (e) {
-                            notify(String(e));
-                          }
-                        }}
-                        onEditSketch={(att) => setSketchTarget(att)}
-                        onRequestUnlock={() => setLockModalMode('unlock')}
-                      />
-                      </NotesPaneSafeBoundary>
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </main>
+                  </main>
                 </>
               )}
             </div>
@@ -3221,21 +3385,21 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                   {secondaryTab?.kind === 'doc' ? (
                     <React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs opacity-60">Chargement du lecteur document…</div>}>
                       <NativeDocViewer
-                      path={secondaryTab.path}
-                      name={secondaryTab.name}
-                      theme={theme}
-                      initialPage={docJumpPages[secondaryTab.path] ?? null}
-                      hasActiveNote={Boolean(activeNote)}
-                      isFocusedPane={focusedPane === 2}
-                      onFocusPane={() => setFocusedPane(2)}
-                      onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
-                      onSendCaptureToNote={handleSendCaptureToNoteFromDoc}
-                      onSendCaptureToOcclusion={(capName, dataUrl) => {
-                        setOcclusionInitialImage({ name: capName, dataUrl });
-                        setShowImageOcclusionModal(true);
-                      }}
-                      onNotify={notify}
-                    />
+                        path={secondaryTab.path}
+                        name={secondaryTab.name}
+                        theme={theme}
+                        initialPage={docJumpPages[secondaryTab.path] ?? null}
+                        hasActiveNote={Boolean(activeNote)}
+                        isFocusedPane={focusedPane === 2}
+                        onFocusPane={() => setFocusedPane(2)}
+                        onInsertMarkdownIntoNote={handleInsertMarkdownFromDoc}
+                        onSendCaptureToNote={handleSendCaptureToNoteFromDoc}
+                        onSendCaptureToOcclusion={(capName, dataUrl) => {
+                          setOcclusionInitialImage({ name: capName, dataUrl });
+                          setShowImageOcclusionModal(true);
+                        }}
+                        onNotify={notify}
+                      />
                     </React.Suspense>
                   ) : secondaryTab?.kind === 'note' ? (() => {
                     const secNote = snapshot.notes.find((n) => n.id === secondaryTab.noteId);
@@ -3290,14 +3454,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                             theme={theme}
                             config={snapshot.config}
                             attachmentUrls={attachmentUrls}
-                            onToggleTask={isSameAsActive ? handleToggleTask : () => {}}
+                            onToggleTask={isSameAsActive ? handleToggleTask : () => { }}
                             onRunActionButton={handleRunActionButton}
                             onSaveDatabases={async (nextDbs) => {
                               await notesApi.saveNotionDatabases(nextDbs);
                               await refreshWorkspace();
                             }}
-                            onSortTableColumn={() => {}}
-                            onUpdateImageLayout={() => {}}
+                            onSortTableColumn={() => { }}
+                            onUpdateImageLayout={() => { }}
                             onPlayAudioTimestamp={(attId, sec, lbl) => {
                               void handlePlayAudioTimestamp(attId, sec, lbl);
                             }}
@@ -3315,10 +3479,10 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                             onOpenAttachmentOs={(att) => {
                               notesApi.openFileInOs(resolveAttachmentOsPath(att.rel_path)).catch((e) => notify(String(e)));
                             }}
-                            onRunOcr={async () => {}}
-                            onRemoveAttachment={async () => {}}
-                            onCropAttachment={async () => {}}
-                            onEditSketch={() => {}}
+                            onRunOcr={async () => { }}
+                            onRemoveAttachment={async () => { }}
+                            onCropAttachment={async () => { }}
+                            onEditSketch={() => { }}
                             onRequestUnlock={() => setLockModalMode('unlock')}
                           />
                         </div>
@@ -3423,11 +3587,14 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
             onOpenVaultSync={() => setVaultSyncTab('vault')}
             onOpenFlashcards={() => setShowFlashcardsModal(true)}
             onOpenLessons={() => setShowLessonsModal(true)}
+            onOpenDevopsLessons={() => setShowDevopsLessonsModal(true)}
             onOpenMedicalStudio={() => setShowMedicalStudioModal(true)}
             onOpenImageOcclusion={() => {
               setOcclusionInitialImage(null);
               setShowImageOcclusionModal(true);
             }}
+            onOpenPageStyle={() => setShowPageStyleModal(true)}
+            onOpenInkNotebook={() => setShowInkNotebookModal(true)}
             onOpenAudioReader={() => setShowAudioReaderModal(true)}
             onOpenCommandPalette={() => setShowCommandPalette(true)}
             onLockAll={triggerGlobalLock}
@@ -3544,43 +3711,55 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
                   onClick={() => setFoldAllSignal((n) => n + 1)}
                   className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer hover:opacity-85"
                   style={{ borderColor: theme.border, color: theme.text }}
-                  title="Replier ou déplier toutes les sections H1–H3"
+                  title="Replier ou déplier toutes les sections H1–H3 et blocs (Mermaid, Algo, Code)"
                 >
-                  {editorMeta.foldedCount > 0 ? 'Déplier tout' : 'Plier H1–H3'}
+                  {editorMeta.foldedCount > 0 ? 'Déplier tout' : 'Plier tout'}
                 </button>
               )}
               <span className="hidden sm:inline font-mono text-[10px] opacity-75 px-1">UTF-8 · LF</span>
             </>
           )}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={async () => {
-                const next = Math.max(12, snapshot.config.font_size_px - 1);
-                await notesApi.saveConfig({ ...snapshot.config, font_size_px: next });
-                await refreshWorkspace();
-              }}
-              className="px-1.5 py-0.5 rounded border hover:opacity-80 cursor-pointer"
-              style={{ borderColor: theme.border }}
-              title="Réduire la taille du texte"
-            >
-              A−
-            </button>
-            <span>{snapshot.config.font_size_px}px</span>
-            <button
-              type="button"
-              onClick={async () => {
-                const next = Math.min(22, snapshot.config.font_size_px + 1);
-                await notesApi.saveConfig({ ...snapshot.config, font_size_px: next });
-                await refreshWorkspace();
-              }}
-              className="px-1.5 py-0.5 rounded border hover:opacity-80 cursor-pointer"
-              style={{ borderColor: theme.border }}
-              title="Agrandir la taille du texte"
-            >
-              A+
-            </button>
-          </div>
+          {(() => {
+            void pageStyleRev;
+            const pDir = activeNote
+              ? resolveEffectiveNotePageDirective(activeNote.id, draftContent)
+              : {};
+            const activeFontPx = pDir.size ?? snapshot.config.font_size_px;
+            const applyFontDelta = async (delta: number) => {
+              const next = Math.max(11, Math.min(28, activeFontPx + delta));
+              if (activeNote) {
+                saveNotePageStyle(activeNote.id, { size: next });
+              }
+              setSnapshot((prev) =>
+                prev ? { ...prev, config: { ...prev.config, font_size_px: next } } : prev,
+              );
+              await notesApi.saveConfig({ ...snapshot.config, font_size_px: next });
+              await refreshWorkspace();
+            };
+            return (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void applyFontDelta(-1)}
+                  className="px-1.5 py-0.5 rounded border hover:opacity-80 cursor-pointer"
+                  style={{ borderColor: theme.border }}
+                  title="Réduire la taille du texte"
+                >
+                  A−
+                </button>
+                <span data-status-font-size="1">{activeFontPx}px</span>
+                <button
+                  type="button"
+                  onClick={() => void applyFontDelta(1)}
+                  className="px-1.5 py-0.5 rounded border hover:opacity-80 cursor-pointer"
+                  style={{ borderColor: theme.border }}
+                  title="Agrandir la taille du texte"
+                >
+                  A+
+                </button>
+              </div>
+            );
+          })()}
         </div>
       </footer>
 
@@ -3626,890 +3805,977 @@ export const NotesStudioView: React.FC<NotesStudioViewProps> = ({
 
       {/* Modals */}
       <React.Suspense fallback={null}>
-      {showSettings && (
-        <NotesSettingsModal
-          config={snapshot.config}
-          externalMdMode={Boolean(snapshot.external_md_mode)}
-          onSave={async (cfg: NotesStudioConfig) => {
-            await notesApi.saveConfig(cfg);
-            await refreshWorkspace();
-            notify('Préférences Notes Pro enregistrées.');
-          }}
-          onOpenVaultSync={() => {
-            setShowSettings(false);
-            setVaultSyncTab('vault');
-          }}
-          onBackupZip={() => {
-            setShowSettings(false);
-            setBackupZipPassword('');
-            setShowBackupZipModal(true);
-          }}
-          onOpenMaintenance={() => {
-            setShowSettings(false);
-            setShowMaintenanceModal(true);
-          }}
-          onCheckUpdates={() => {
-            void runGithubUpdateCheck(true);
-          }}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
-
-      {showUpdateModal && (
-        <NotesUpdateModal
-          theme={theme}
-          updateInfo={updateInfo}
-          checking={checkingUpdate}
-          onRecheck={() => runGithubUpdateCheck(true)}
-          onIgnoreVersion={(ver) => {
-            try {
-              window.localStorage.setItem('notebook.ignoredUpdateVersion', ver);
-            } catch {
-              // ignore
-            }
-            notify(`Notification ignorée pour v${ver}.`);
-          }}
-          onNotify={notify}
-          onClose={() => setShowUpdateModal(false)}
-        />
-      )}
-
-      {vaultSyncTab && (
-        <VaultAndSyncModal
-          theme={theme}
-          dataDir={snapshot.data_dir}
-          externalMdMode={Boolean(snapshot.external_md_mode)}
-          recentVaults={snapshot.recent_vaults}
-          activeNote={activeNote}
-          initialTab={vaultSyncTab}
-          onRefreshWorkspace={async () => {
-            await refreshWorkspace();
-            await refreshFilteredList(searchQuery, section, activeTag);
-          }}
-          onNotify={notify}
-          onClose={() => setVaultSyncTab(null)}
-        />
-      )}
-
-      {customizingTag && (
-        <TagCustomizerModal
-          tag={customizingTag}
-          initialMeta={snapshot.tag_metas[customizingTag]}
-          theme={theme}
-          onSaveMeta={async (meta: TagMeta) => {
-            await notesApi.setTagMeta(meta);
-            await refreshWorkspace();
-          }}
-          onRenameTag={async (oldT, newT) => {
-            const cnt = await notesApi.renameTag(oldT, newT);
-            await refreshWorkspace();
-            notify(`Tag renommé dans ${cnt} note(s).`);
-          }}
-          onClose={() => setCustomizingTag(null)}
-        />
-      )}
-
-      {lockModalMode && activeNote && (
-        <NoteLockModal
-          mode={lockModalMode}
-          noteTitle={activeNote.title}
-          theme={theme}
-          onConfirm={async (pw, permanent) => {
-            if (lockModalMode === 'lock') {
-              await flushPendingSave();
-              await notesApi.lockNote(activeNote.id, pw);
-              setDraftContent('');
-              notify('Note chiffrée avec succès (AES-256-GCM).');
-            } else {
-              const res = await notesApi.unlockNote(activeNote.id, pw, Boolean(permanent));
-              setDraftContent(res.plaintext);
-              if (!permanent) {
-                setUnlockedPlaintext((p) => ({
-                  ...p,
-                  [activeNote.id]: { text: res.plaintext, password: pw },
-                }));
-              } else {
-                setUnlockedPlaintext((p) => {
-                  const copy = { ...p };
-                  delete copy[activeNote.id];
-                  return copy;
-                });
-              }
-              notify(permanent ? 'Chiffrement retiré.' : 'Note déverrouillée pour cette session.');
-            }
-            await refreshWorkspace();
-          }}
-          onClose={() => setLockModalMode(null)}
-        />
-      )}
-
-      {showExportModal && activeNote && (
-        <NoteExportModal
-          note={activeNote}
-          allTags={allTagsList}
-          theme={theme}
-          onCopyLink={async () => {
-            await notesApi.copyText(`notebook://note/${activeNote.id}`);
-            notify('Lien direct copié dans le presse-papiers !');
-          }}
-          onExportWikiBook={async (tagFilter, format) => {
-            try {
-              const normTag = tagFilter?.trim().toLowerCase() || null;
-              const targetTexts = snapshot.notes
-                .filter((n) => !n.is_trashed && !n.is_locked)
-                .filter(
-                  (n) =>
-                    !normTag ||
-                    n.tags.some((t) => t === normTag || t.startsWith(`${normTag}/`)),
-                )
-                .map((n) => n.content);
-              const mermaidSvgs = {
-                ...(await preRenderMermaidSvgs(targetTexts)),
-                ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs(targetTexts),
-              };
-              const out = await notesApi.exportWikiBook(
-                tagFilter,
-                format,
-                null,
-                Object.keys(mermaidSvgs).length > 0 ? mermaidSvgs : null,
-              );
-              notify(`Livre Wiki (${format}) enregistré : ${out}`);
-            } catch (e) {
-              if (!String(e).includes('annulé')) notify(String(e));
-            }
-          }}
-          onExport={async (fmt) => {
-            try {
-              if (fmt === 'jpg') {
-                const jpgUrl = await renderNoteToJpgDataUrl(activeNote, draftContent, snapshot.config.theme);
-                const saved = await notesApi.saveJpgExport(activeNote.title, jpgUrl);
-                notify(`Export JPG réussi : ${saved}`);
-                return;
-              }
-              const needsVectorSvgs = ['pdf', 'pdf_normal', 'pdf_interactive', 'html'].includes(fmt);
-              const mermaidSvgs = needsVectorSvgs
-                ? {
-                    ...(await preRenderMermaidSvgs([draftContent, activeNote.content])),
-                    ...(await import('../components/ScienceRenderers')).preRenderScienceSvgs([draftContent, activeNote.content]),
-                  }
-                : {};
-              const saved = await notesApi.exportFile(
-                activeNote.id,
-                fmt,
-                null,
-                activeNote.is_locked ? draftContent : null,
-                Object.keys(mermaidSvgs).length > 0 ? mermaidSvgs : null,
-              );
-              notify(`Export ${fmt.toUpperCase()} enregistré : ${saved}`);
-            } catch (e) {
-              if (!String(e).includes('annulé')) notify(String(e));
-            }
-          }}
-          onClose={() => setShowExportModal(false)}
-        />
-      )}
-
-      {sketchTarget && activeNote && (
-        <SketchPadModal
-          initialName={sketchTarget === 'new' ? 'croquis.png' : sketchTarget.name}
-          initialStrokes={(() => {
-            if (sketchTarget === 'new' || !sketchTarget.sketch_strokes_json) return [];
-            try {
-              return JSON.parse(sketchTarget.sketch_strokes_json) as SketchStroke[];
-            } catch {
-              return [];
-            }
-          })()}
-          theme={theme}
-          onSave={async (name, dataUrl, strokesJson) => {
-            if (sketchTarget === 'new') {
-              const res = await notesApi.addAttachmentDataUrl(activeNote.id, name, dataUrl, strokesJson, false);
-              insertAttachmentImageIntoPage(res.attachment, dataUrl);
-              notify('Croquis ajouté dans la page !');
-            } else {
-              const res = await notesApi.updateAttachmentImage(
-                activeNote.id,
-                sketchTarget.id,
-                dataUrl,
-                strokesJson,
-              );
-              setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: dataUrl }));
-              notify('Croquis mis à jour !');
-            }
-            await refreshWorkspace();
-          }}
-          onClose={() => setSketchTarget(null)}
-        />
-      )}
-
-      {cropTarget && activeNote && (
-        <ImageCropModal
-          imageName={cropTarget.att.name}
-          sourceDataUrl={cropTarget.dataUrl}
-          theme={theme}
-          onSave={async (newUrl) => {
-            const res = await notesApi.updateAttachmentImage(activeNote.id, cropTarget.att.id, newUrl, null);
-            setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: newUrl }));
-            await refreshWorkspace();
-            notify('Image redimensionnée / recadrée.');
-          }}
-          onClose={() => setCropTarget(null)}
-        />
-      )}
-
-      {showWebcamModal && activeNote && (
-        <WebcamCaptureModal
-          theme={theme}
-          onCapture={async (dataUrl) => {
-            const res = await notesApi.addAttachmentDataUrl(activeNote.id, 'photo_webcam.png', dataUrl, null, true);
-            insertAttachmentImageIntoPage(res.attachment, dataUrl);
-            await refreshWorkspace();
-            notify('Photo capturée et ajoutée dans la page.');
-          }}
-          onClose={() => setShowWebcamModal(false)}
-        />
-      )}
-
-      {showTableModal && activeNote && (
-        <TableInsertModal
-          theme={theme}
-          onInsert={(md) => {
-            const trimmed = draftContent.replace(/\n+$/, '');
-            const cleanTable = md.trim();
-            const next = trimmed ? `${trimmed}\n\n${cleanTable}\n` : `${cleanTable}\n`;
-            setDraftContent(next);
-            scheduleDraftSave(draftTitle, next);
-          }}
-          onClose={() => setShowTableModal(false)}
-        />
-      )}
-
-      {showLinkPreviewModal && activeNote && (
-        <WebLinkPreviewModal
-          theme={theme}
-          onConfirm={async (url) => {
-            await notesApi.fetchLinkPreview(activeNote.id, url);
-            await refreshWorkspace();
-            notify('Aperçu de lien Web ajouté.');
-          }}
-          onClose={() => setShowLinkPreviewModal(false)}
-        />
-      )}
-
-      {showGraphModal && (
-        <KnowledgeGraphModal
-          notes={snapshot.notes}
-          activeNoteId={selectedId}
-          theme={theme}
-          onSelectNote={async (id) => {
-            const target = snapshot.notes.find((n) => n.id === id);
-            if (target) await selectNote(target);
-          }}
-          onClose={() => setShowGraphModal(false)}
-        />
-      )}
-
-      {showTemplatesModal && (
-        <TemplatesModal
-          templates={snapshot.templates ?? []}
-          activeTitle={draftTitle}
-          activeContent={draftContent}
-          canSaveActive={Boolean(activeNote && !activeNote.is_locked)}
-          theme={theme}
-          onCreateFromTemplate={async (tpl) => {
-            await flushPendingSave();
-            const curFolder = snapshot.folders?.find((f) => f.id === (activeNote?.folder_id ?? activeFolderId))?.name ?? 'Racine';
-            const expanded = applyTemplateVariables(tpl.content, { folderName: curFolder, title: tpl.name });
-            const created = await notesApi.create({ title: '', content: expanded, folder_id: activeFolderId ?? undefined });
-            await refreshWorkspace();
-            await refreshFilteredList(searchQuery, section, activeTag);
-            await selectNote(created);
-            notify(`Note créée depuis « ${tpl.name} ».`);
-          }}
-          onInsertTemplateIntoCurrent={(tpl) => {
-            if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
-            const curFolder = snapshot.folders?.find((f) => f.id === activeNote.folder_id)?.name ?? 'Racine';
-            const expanded = applyTemplateVariables(tpl.content, { folderName: curFolder, title: draftTitle });
-            const next = `${draftContent}\n${expanded}`;
-            setDraftContent(next);
-            scheduleDraftSave(draftTitle, next);
-            notify(`Modèle « ${tpl.name} » inséré.`);
-          }}
-          onSaveCurrentAsTemplate={async (args) => {
-            await notesApi.saveTemplate(args);
-            await refreshWorkspace();
-            notify(`Modèle « ${args.name} » sauvegardé.`);
-          }}
-          onDeleteCustomTemplate={async (id) => {
-            await notesApi.deleteTemplate(id);
-            await refreshWorkspace();
-            notify('Modèle personnalisé supprimé.');
-          }}
-          onClose={() => setShowTemplatesModal(false)}
-        />
-      )}
-
-      {showHistoryModal && activeNote && (
-        <VersionHistoryModal
-          note={activeNote}
-          currentContent={draftContent}
-          theme={theme}
-          onCreateSnapshot={async () => {
-            await flushPendingSave();
-            await notesApi.saveSnapshot(activeNote.id, 'Instantané manuel');
-            await refreshWorkspace();
-            notify('Instantané enregistré dans l’historique.');
-          }}
-          onRestoreRevision={async (revId) => {
-            const restored = await notesApi.restoreRevision(activeNote.id, revId);
-            await refreshWorkspace();
-            setDraftTitle(restored.title);
-            setDraftContent(restored.content);
-            notify('Version antérieure restaurée.');
-          }}
-          onClose={() => setShowHistoryModal(false)}
-        />
-      )}
-
-      {showGlobalTasksModal && (
-        <GlobalTasksModal
-          notes={snapshot.notes}
-          theme={theme}
-          onToggleTask={async (noteId, lineIdx) => {
-            const updated = await notesApi.toggleTaskLine(noteId, lineIdx);
-            if (activeNote && activeNote.id === noteId) {
-              setDraftContent(updated.content);
-            }
-            await refreshWorkspace();
-          }}
-          onJumpToNote={async (noteId) => {
-            const target = snapshot.notes.find((n) => n.id === noteId);
-            if (target) await selectNote(target);
-          }}
-          onClose={() => setShowGlobalTasksModal(false)}
-        />
-      )}
-
-      {showDatabaseModal && (
-        <NotesDatabaseModal
-          notes={snapshot.notes}
-          databases={notionDatabases}
-          theme={theme}
-          onSaveDatabases={async (nextDbs) => {
-            await notesApi.saveNotionDatabases(nextDbs);
-            await refreshWorkspace();
-          }}
-          onInsertLinkedView={(snippet) => {
-            if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
-            const next = `${draftContent.replace(/\n+$/, '')}\n\n${snippet}\n`;
-            setDraftContent(next);
-            scheduleDraftSave(draftTitle, next);
-          }}
-          onNotify={(msg) => {
-            notify(msg);
-            notesApi.sendDesktopNotification('Note-Book', msg).catch(() => {});
-          }}
-          onSelectNote={(n) => {
-            void selectNote(n);
-          }}
-          onUpdateNoteContent={async (n, nextContent) => {
-            await notesApi.save({ id: n.id, title: n.title, content: nextContent });
-            if (activeNote?.id === n.id) setDraftContent(nextContent);
-            await refreshWorkspace();
-          }}
-          onCreateNoteWithProp={async (status) => {
-            const created = await notesApi.create({
-              title: `Tâche — ${status}`,
-              content: setNoteProperty('# Nouvelle fiche\n\nDescription...\n', 'statut', status),
-            });
-            await refreshWorkspace();
-            await refreshFilteredList(searchQuery, section, activeTag);
-            await selectNote(created);
-          }}
-          onClose={() => setShowDatabaseModal(false)}
-        />
-      )}
-
-      {showCanvasModal && (
-        <InfiniteCanvasModal
-          notes={snapshot.notes}
-          canvases={canvasDocs}
-          theme={theme}
-          hasActiveNote={Boolean(activeNote)}
-          onSaveCanvases={async (nextCanvases) => {
-            await notesApi.saveCanvases(nextCanvases);
-            await refreshWorkspace();
-          }}
-          onUpdateNoteContent={async (n, nextContent) => {
-            await notesApi.save({ id: n.id, title: n.title, content: nextContent });
-            if (activeNote?.id === n.id) setDraftContent(nextContent);
-            await refreshWorkspace();
-          }}
-          onInsertMarkdownIntoNote={(md) => {
-            handleInsertMarkdownFromDoc(md);
-          }}
-          onInsertImageIntoNote={async (capName, dataUrl) => {
-            await handleSendCaptureToNoteFromDoc(capName, dataUrl, `### Canvas : ${capName.replace(/\.png$/, '')}`);
-            setShowCanvasModal(false);
-          }}
-          onClose={() => setShowCanvasModal(false)}
-        />
-      )}
-
-      {showCommandPalette && (
-        <NotesCommandPalette
-          notes={snapshot.notes}
-          commands={quickCommands}
-          theme={theme}
-          onSelectNote={(n) => {
-            void selectNote(n);
-          }}
-          onSelectExternalDoc={(hit) => {
-            const pg = Math.max(1, hit.page_or_section || 1);
-            setDocJumpPages((prev) => ({ ...prev, [hit.path]: pg }));
-            openExternalDoc(
-              {
-                name: hit.name,
-                path: hit.path,
-                ext: hit.ext,
-                kind: hit.kind,
-                size_bytes: 0,
-              },
-              Boolean(activeNote),
-            );
-          }}
-          onClose={() => setShowCommandPalette(false)}
-        />
-      )}
-
-      {showSlideshowModal && activeNote && (
-        <NoteSlideshowModal
-          note={activeNote}
-          content={draftContent}
-          allNotes={snapshot.notes}
-          theme={theme}
-          config={snapshot.config}
-          attachmentUrls={attachmentUrls}
-          onClose={() => setShowSlideshowModal(false)}
-        />
-      )}
-
-      {showVoiceMemoModal && activeNote && (
-        <NoteVoiceMemoModal
-          theme={theme}
-          onSaveRecordedAudio={async (filename, wavDataUrl) => {
-            if (activeNote.is_read_only || activeNote.is_locked) return null;
-            const res = await notesApi.addAttachmentDataUrl(activeNote.id, filename, wavDataUrl, null, true);
-            setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: wavDataUrl }));
-            await refreshWorkspace();
-            return res.attachment.id;
-          }}
-          onInsertTranscript={(md) => {
-            if (activeNote.is_read_only || activeNote.is_locked) return;
-            const trimmed = draftContent.replace(/\n+$/, '');
-            const next = trimmed ? `${trimmed}\n\n${md}\n` : `${md}\n`;
-            setDraftContent(next);
-            scheduleDraftSave(draftTitle, next);
-            notify('Mémo vocal & marqueurs insérés ✓');
-          }}
-          onClose={() => setShowVoiceMemoModal(false)}
-        />
-      )}
-
-      {showFlashcardsModal && (
-        <NoteFlashcardsModal
-          notes={snapshot.notes.map((n) => (n.id === selectedId ? { ...n, content: draftContent } : n))}
-          activeNoteId={selectedId}
-          attachmentUrls={attachmentUrls}
-          theme={theme}
-          onInsertSampleCard={(md) => {
-            if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
-            const next = `${draftContent.replace(/\n+$/, '')}\n\n${md}\n`;
-            setDraftContent(next);
-            scheduleDraftSave(draftTitle, next);
-            notify('Contenu ajouté à la note active.');
-          }}
-          onClose={() => setShowFlashcardsModal(false)}
-        />
-      )}
-
-      {showMedicalStudioModal && (
-        <React.Suspense fallback={null}>
-          <MedicalStudioModal
-            activeNoteWritable={Boolean(
-              activeNote && !activeNote.is_read_only && (!activeNote.is_locked || unlockedPlaintext[activeNote.id]),
-            )}
-            theme={theme}
-            onInsertMarkdown={(md) => {
-              if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
-                notify('Ouvrez ou déverrouillez d’abord une note modifiable.');
-                return;
-              }
-              const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
-              const next = `${draftContent}${sep}${md.trim()}\n`;
-              setDraftContent(next);
-              scheduleDraftSave(draftTitle, next);
-              notify('Données médicales insérées dans la note ✓');
-            }}
-            onOpenOcclusion={() => {
-              setOcclusionInitialImage(null);
-              setShowImageOcclusionModal(true);
-            }}
-            onClose={() => setShowMedicalStudioModal(false)}
-          />
-        </React.Suspense>
-      )}
-
-      {showImageOcclusionModal && (
-        <React.Suspense fallback={null}>
-          <ImageOcclusionModal
-            key={occlusionEditState ? `occ-edit-${occlusionEditState.lineIndex}` : 'occ-new'}
-            activeNote={activeNote}
-            initialImage={occlusionInitialImage}
-            initialEdit={occlusionEditState}
-            theme={theme}
-            onUpdateOcclusionBlock={(lineIdx, nextBody) => {
-              if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) return;
-              const next = updateFencedCodeBlockAtLine(draftContent, lineIdx, nextBody);
-              if (next !== draftContent) {
-                setDraftContent(next);
-                scheduleDraftSave(draftTitle, next);
-                notify('Caches Image Occlusion mis à jour ✓');
-              }
-            }}
-            onInsertOcclusionBlock={async (filename, dataUrl, occMd) => {
-              if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
-                notify('Ouvrez ou déverrouillez d’abord une note modifiable.');
-                return;
-              }
-              let finalMd = occMd;
-              if (dataUrl) {
-                const res = await notesApi.addAttachmentDataUrl(activeNote.id, filename, dataUrl, null, true);
-                setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: dataUrl }));
-                finalMd = occMd.replace('__ATT_SRC__', `attachment:${res.attachment.id}`);
-              }
-              const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
-              const next = `${draftContent}${sep}${finalMd.trim()}\n`;
-              setDraftContent(next);
-              scheduleDraftSave(draftTitle, next);
-              await refreshWorkspace();
-              notify('Image Occlusion & cartes SM-2 ajoutées à la note ✓');
-            }}
-            onClose={() => {
-              setShowImageOcclusionModal(false);
-              setOcclusionInitialImage(null);
-              setOcclusionEditState(null);
-            }}
-          />
-        </React.Suspense>
-      )}
-
-      {audioPlayerState && (
-        <div
-          data-audio-timestamp-player="1"
-          className="fixed bottom-9 right-5 z-40 rounded-xl border shadow-2xl p-2.5 flex items-center gap-2.5 text-xs"
-          style={{ background: theme.cardBg, borderColor: theme.accent, color: theme.text }}
-        >
-          <div className="max-w-[180px] truncate font-semibold" style={{ color: theme.heading }}>
-            {audioPlayerState.label}
-          </div>
-          <audio
-            ref={audioElemRef}
-            src={audioPlayerState.url}
-            controls
-            onLoadedMetadata={(e) => {
-              const el = e.currentTarget;
-              if (audioPlayerState.startSec > 0) {
-                el.currentTime = audioPlayerState.startSec;
-                void el.play().catch(() => {});
-              }
-            }}
-            className="h-8 max-w-[230px]"
-          />
-          <button
-            type="button"
-            onClick={() => setAudioPlayerState(null)}
-            className="p-1 rounded hover:opacity-75 cursor-pointer"
-            title="Fermer le lecteur"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {showAudioReaderModal && activeNote && (
-        <NoteAudioReaderModal
-          title={draftTitle}
-          content={draftContent}
-          theme={theme}
-          onClose={() => setShowAudioReaderModal(false)}
-        />
-      )}
-
-      {showLessonsModal && (
-        <React.Suspense fallback={null}>
-          <MathLessonsModal
-            theme={theme}
+        {showSettings && (
+          <NotesSettingsModal
             config={snapshot.config}
-            allNotes={snapshot.notes}
-            attachmentUrls={attachmentUrls}
-            hasActiveNote={Boolean(activeNote)}
-            onImportSingleLesson={async (lesson) => {
+            externalMdMode={Boolean(snapshot.external_md_mode)}
+            onSave={async (cfg: NotesStudioConfig) => {
+              if (activeNote && cfg.font_size_px !== snapshot.config.font_size_px) {
+                saveNotePageStyle(activeNote.id, { size: cfg.font_size_px });
+              }
+              await notesApi.saveConfig(cfg);
+              await refreshWorkspace();
+              notify('Préférences Notes Pro enregistrées.');
+            }}
+            onOpenVaultSync={() => {
+              setShowSettings(false);
+              setVaultSyncTab('vault');
+            }}
+            onBackupZip={() => {
+              setShowSettings(false);
+              setBackupZipPassword('');
+              setShowBackupZipModal(true);
+            }}
+            onOpenMaintenance={() => {
+              setShowSettings(false);
+              setShowMaintenanceModal(true);
+            }}
+            onCheckUpdates={() => {
+              void runGithubUpdateCheck(true);
+            }}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+
+        {showUpdateModal && (
+          <NotesUpdateModal
+            theme={theme}
+            updateInfo={updateInfo}
+            checking={checkingUpdate}
+            onRecheck={() => runGithubUpdateCheck(true)}
+            onIgnoreVersion={(ver) => {
+              try {
+                window.localStorage.setItem('notebook.ignoredUpdateVersion', ver);
+              } catch {
+                // ignore
+              }
+              notify(`Notification ignorée pour v${ver}.`);
+            }}
+            onNotify={notify}
+            onClose={() => setShowUpdateModal(false)}
+          />
+        )}
+
+        {vaultSyncTab && (
+          <VaultAndSyncModal
+            theme={theme}
+            dataDir={snapshot.data_dir}
+            externalMdMode={Boolean(snapshot.external_md_mode)}
+            recentVaults={snapshot.recent_vaults}
+            activeNote={activeNote}
+            initialTab={vaultSyncTab}
+            onRefreshWorkspace={async () => {
+              await refreshWorkspace();
+              await refreshFilteredList(searchQuery, section, activeTag);
+            }}
+            onNotify={notify}
+            onClose={() => setVaultSyncTab(null)}
+          />
+        )}
+
+        {customizingTag && (
+          <TagCustomizerModal
+            tag={customizingTag}
+            initialMeta={snapshot.tag_metas[customizingTag]}
+            theme={theme}
+            onSaveMeta={async (meta: TagMeta) => {
+              await notesApi.setTagMeta(meta);
+              await refreshWorkspace();
+            }}
+            onRenameTag={async (oldT, newT) => {
+              const cnt = await notesApi.renameTag(oldT, newT);
+              await refreshWorkspace();
+              notify(`Tag renommé dans ${cnt} note(s).`);
+            }}
+            onClose={() => setCustomizingTag(null)}
+          />
+        )}
+
+        {lockModalMode && activeNote && (
+          <NoteLockModal
+            mode={lockModalMode}
+            noteTitle={activeNote.title}
+            theme={theme}
+            onConfirm={async (pw, permanent) => {
+              if (lockModalMode === 'lock') {
+                await flushPendingSave();
+                await notesApi.lockNote(activeNote.id, pw);
+                setDraftContent('');
+                notify('Note chiffrée avec succès (AES-256-GCM).');
+              } else {
+                const res = await notesApi.unlockNote(activeNote.id, pw, Boolean(permanent));
+                setDraftContent(res.plaintext);
+                if (!permanent) {
+                  setUnlockedPlaintext((p) => ({
+                    ...p,
+                    [activeNote.id]: { text: res.plaintext, password: pw },
+                  }));
+                } else {
+                  setUnlockedPlaintext((p) => {
+                    const copy = { ...p };
+                    delete copy[activeNote.id];
+                    return copy;
+                  });
+                }
+                notify(permanent ? 'Chiffrement retiré.' : 'Note déverrouillée pour cette session.');
+              }
+              await refreshWorkspace();
+            }}
+            onClose={() => setLockModalMode(null)}
+          />
+        )}
+
+        {showExportModal && activeNote && (
+          <NoteExportModal
+            note={activeNote}
+            allTags={allTagsList}
+            theme={theme}
+            onCopyLink={async () => {
+              await notesApi.copyText(`notebook://note/${activeNote.id}`);
+              notify('Lien direct copié dans le presse-papiers !');
+            }}
+            onExportWikiBook={async (tagFilter, format) => {
+              try {
+                const out = await exportWikiBookWithVectors({ notes: snapshot.notes, tagFilter, format });
+                notify(`Livre Wiki (${format}) enregistré : ${out}`);
+              } catch (e) {
+                if (!String(e).includes('annulé')) notify(String(e));
+              }
+            }}
+            onExport={async (fmt) => {
+              try {
+                const res = await exportNoteWithVectors({
+                  note: activeNote,
+                  draftContent,
+                  format: fmt,
+                  themeId: snapshot.config.theme,
+                });
+                notify(res.message);
+              } catch (e) {
+                if (!String(e).includes('annulé')) notify(String(e));
+              }
+            }}
+            onClose={() => setShowExportModal(false)}
+          />
+        )}
+
+        {sketchTarget && activeNote && (
+          <SketchPadModal
+            initialName={sketchTarget === 'new' ? 'croquis.png' : sketchTarget.name}
+            initialStrokes={(() => {
+              if (sketchTarget === 'new' || !sketchTarget.sketch_strokes_json) return [];
+              try {
+                return JSON.parse(sketchTarget.sketch_strokes_json) as SketchStroke[];
+              } catch {
+                return [];
+              }
+            })()}
+            theme={theme}
+            onSave={async (name, dataUrl, strokesJson) => {
+              if (sketchTarget === 'new') {
+                const res = await notesApi.addAttachmentDataUrl(activeNote.id, name, dataUrl, strokesJson, false);
+                insertAttachmentImageIntoPage(res.attachment, dataUrl);
+                notify('Croquis ajouté dans la page !');
+              } else {
+                const res = await notesApi.updateAttachmentImage(
+                  activeNote.id,
+                  sketchTarget.id,
+                  dataUrl,
+                  strokesJson,
+                );
+                setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: dataUrl }));
+                notify('Croquis mis à jour !');
+              }
+              await refreshWorkspace();
+            }}
+            onClose={() => setSketchTarget(null)}
+          />
+        )}
+
+        {cropTarget && activeNote && (
+          <ImageCropModal
+            imageName={cropTarget.att.name}
+            sourceDataUrl={cropTarget.dataUrl}
+            theme={theme}
+            onSave={async (newUrl) => {
+              const res = await notesApi.updateAttachmentImage(activeNote.id, cropTarget.att.id, newUrl, null);
+              setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: newUrl }));
+              await refreshWorkspace();
+              notify('Image redimensionnée / recadrée.');
+            }}
+            onClose={() => setCropTarget(null)}
+          />
+        )}
+
+        {showWebcamModal && activeNote && (
+          <WebcamCaptureModal
+            theme={theme}
+            onCapture={async (dataUrl) => {
+              const res = await notesApi.addAttachmentDataUrl(activeNote.id, 'photo_webcam.png', dataUrl, null, true);
+              insertAttachmentImageIntoPage(res.attachment, dataUrl);
+              await refreshWorkspace();
+              notify('Photo capturée et ajoutée dans la page.');
+            }}
+            onClose={() => setShowWebcamModal(false)}
+          />
+        )}
+
+        {showTableModal && activeNote && (
+          <TableInsertModal
+            theme={theme}
+            onInsert={(md) => {
+              const trimmed = draftContent.replace(/\n+$/, '');
+              const cleanTable = md.trim();
+              const next = trimmed ? `${trimmed}\n\n${cleanTable}\n` : `${cleanTable}\n`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+            }}
+            onClose={() => setShowTableModal(false)}
+          />
+        )}
+
+        {showLinkPreviewModal && activeNote && (
+          <WebLinkPreviewModal
+            theme={theme}
+            onConfirm={async (url) => {
+              await notesApi.fetchLinkPreview(activeNote.id, url);
+              await refreshWorkspace();
+              notify('Aperçu de lien Web ajouté.');
+            }}
+            onClose={() => setShowLinkPreviewModal(false)}
+          />
+        )}
+
+        {showGraphModal && (
+          <KnowledgeGraphModal
+            notes={snapshot.notes}
+            activeNoteId={selectedId}
+            theme={theme}
+            onSelectNote={async (id) => {
+              const target = snapshot.notes.find((n) => n.id === id);
+              if (target) await selectNote(target);
+            }}
+            onClose={() => setShowGraphModal(false)}
+          />
+        )}
+
+        {showTemplatesModal && (
+          <TemplatesModal
+            templates={snapshot.templates ?? []}
+            activeTitle={draftTitle}
+            activeContent={draftContent}
+            canSaveActive={Boolean(activeNote && !activeNote.is_locked)}
+            theme={theme}
+            onCreateFromTemplate={async (tpl) => {
               await flushPendingSave();
-              const existingFolder = (snapshot.folders ?? []).find(
-                (f) => f.name.toLowerCase().includes('leçons maths') || f.name.toLowerCase().includes('lecons maths'),
-              );
-              const folder = existingFolder ?? (await notesApi.createFolder({ name: '📚 Leçons Maths' }));
+              const curFolder = snapshot.folders?.find((f) => f.id === (activeNote?.folder_id ?? activeFolderId))?.name ?? 'Racine';
+              const expanded = applyTemplateVariables(tpl.content, { folderName: curFolder, title: tpl.name });
+              const created = await notesApi.create({ title: '', content: expanded, folder_id: activeFolderId ?? undefined });
+              await refreshWorkspace();
+              await refreshFilteredList(searchQuery, section, activeTag);
+              await selectNote(created);
+              notify(`Note créée depuis « ${tpl.name} ».`);
+            }}
+            onInsertTemplateIntoCurrent={(tpl) => {
+              if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
+              const curFolder = snapshot.folders?.find((f) => f.id === activeNote.folder_id)?.name ?? 'Racine';
+              const expanded = applyTemplateVariables(tpl.content, { folderName: curFolder, title: draftTitle });
+              const next = `${draftContent}\n${expanded}`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+              notify(`Modèle « ${tpl.name} » inséré.`);
+            }}
+            onSaveCurrentAsTemplate={async (args) => {
+              await notesApi.saveTemplate(args);
+              await refreshWorkspace();
+              notify(`Modèle « ${args.name} » sauvegardé.`);
+            }}
+            onDeleteCustomTemplate={async (id) => {
+              await notesApi.deleteTemplate(id);
+              await refreshWorkspace();
+              notify('Modèle personnalisé supprimé.');
+            }}
+            onClose={() => setShowTemplatesModal(false)}
+          />
+        )}
+
+        {showHistoryModal && activeNote && (
+          <VersionHistoryModal
+            note={activeNote}
+            currentContent={draftContent}
+            theme={theme}
+            onCreateSnapshot={async () => {
+              await flushPendingSave();
+              await notesApi.saveSnapshot(activeNote.id, 'Instantané manuel');
+              await refreshWorkspace();
+              notify('Instantané enregistré dans l’historique.');
+            }}
+            onRestoreRevision={async (revId) => {
+              const restored = await notesApi.restoreRevision(activeNote.id, revId);
+              await refreshWorkspace();
+              setDraftTitle(restored.title);
+              setDraftContent(restored.content);
+              notify('Version antérieure restaurée.');
+            }}
+            onClose={() => setShowHistoryModal(false)}
+          />
+        )}
+
+        {showGlobalTasksModal && (
+          <GlobalTasksModal
+            notes={snapshot.notes}
+            theme={theme}
+            onToggleTask={async (noteId, lineIdx) => {
+              const updated = await notesApi.toggleTaskLine(noteId, lineIdx);
+              if (activeNote && activeNote.id === noteId) {
+                setDraftContent(updated.content);
+              }
+              await refreshWorkspace();
+            }}
+            onJumpToNote={async (noteId) => {
+              const target = snapshot.notes.find((n) => n.id === noteId);
+              if (target) await selectNote(target);
+            }}
+            onClose={() => setShowGlobalTasksModal(false)}
+          />
+        )}
+
+        {showDatabaseModal && (
+          <NotesDatabaseModal
+            notes={snapshot.notes}
+            databases={notionDatabases}
+            theme={theme}
+            onSaveDatabases={async (nextDbs) => {
+              await notesApi.saveNotionDatabases(nextDbs);
+              await refreshWorkspace();
+            }}
+            onInsertLinkedView={(snippet) => {
+              if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
+              const next = `${draftContent.replace(/\n+$/, '')}\n\n${snippet}\n`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+            }}
+            onNotify={(msg) => {
+              notify(msg);
+              notesApi.sendDesktopNotification('Note-Book', msg).catch(() => { });
+            }}
+            onSelectNote={(n) => {
+              void selectNote(n);
+            }}
+            onUpdateNoteContent={async (n, nextContent) => {
+              await notesApi.save({ id: n.id, title: n.title, content: nextContent });
+              if (activeNote?.id === n.id) setDraftContent(nextContent);
+              await refreshWorkspace();
+            }}
+            onCreateNoteWithProp={async (status) => {
               const created = await notesApi.create({
-                title: lesson.title,
-                content: lesson.markdown,
-                folder_id: folder.id,
+                title: `Tâche — ${status}`,
+                content: setNoteProperty('# Nouvelle fiche\n\nDescription...\n', 'statut', status),
               });
               await refreshWorkspace();
               await refreshFilteredList(searchQuery, section, activeTag);
               await selectNote(created);
-              setShowLessonsModal(false);
-              notify(`Leçon « ${lesson.shortTitle} » ajoutée dans « ${folder.name} » ✓`);
             }}
-            onImportAllLessonsFolder={async () => {
-              await flushPendingSave();
-              const existingFolder = (snapshot.folders ?? []).find(
-                (f) => f.name.toLowerCase().includes('leçons maths') || f.name.toLowerCase().includes('lecons maths'),
+            onClose={() => setShowDatabaseModal(false)}
+          />
+        )}
+
+        {showPageStyleModal && (
+          <React.Suspense fallback={null}>
+            {(() => {
+              void pageStyleRev;
+              const pDir = resolveEffectiveNotePageDirective(activeNote?.id, draftContent);
+              return (
+                <PageStylePickerModal
+                  theme={theme}
+                  currentMode={pDir.mode ?? snapshot.config.page_layout_mode ?? 'continuous'}
+                  currentFormat={(pDir.format ?? snapshot.config.page_format ?? 'a4_portrait') as PageFormatId}
+                  currentTemplate={(pDir.template ?? snapshot.config.paper_template ?? 'blank') as PaperTemplateId}
+                  currentTint={(pDir.tint ?? snapshot.config.paper_tint ?? 'theme') as PaperTintId}
+                  currentFont={pDir.font ?? snapshot.config.font_body}
+                  currentSize={pDir.size ?? snapshot.config.font_size_px}
+                  currentCover={pDir.cover ?? 'none'}
+                  currentCoverSub={pDir.coverSub ?? ''}
+                  hasActiveNote={Boolean(activeNote)}
+                  onApplyToActiveNote={(nextStyle) => {
+                    if (!activeNote) return;
+                    saveNotePageStyle(activeNote.id, nextStyle);
+                    const cleaned = stripNotePageDirective(draftContent);
+                    if (cleaned !== draftContent && !activeNote.is_read_only && (!activeNote.is_locked || unlockedPlaintext[activeNote.id])) {
+                      setDraftContent(cleaned);
+                      scheduleDraftSave(draftTitle, cleaned);
+                    }
+                    notify(`Mise en page appliquée : ${nextStyle.mode === 'paged' ? 'Mode Pages' : 'Continu'} · ${getPaperTemplateSpec(nextStyle.template).label} ✓`);
+                  }}
+                  onSaveAsDefault={async (nextStyle) => {
+                    if (activeNote) {
+                      saveNotePageStyle(activeNote.id, nextStyle);
+                    }
+                    await notesApi.saveConfig({
+                      ...snapshot.config,
+                      page_layout_mode: nextStyle.mode,
+                      page_format: nextStyle.format,
+                      paper_template: nextStyle.template,
+                      paper_tint: nextStyle.tint,
+                      font_body: nextStyle.font ? resolveBodyFontValue(nextStyle.font) : snapshot.config.font_body,
+                      font_size_px: nextStyle.size ?? snapshot.config.font_size_px,
+                    });
+                    await refreshWorkspace();
+                    notify('Type de page et police par défaut enregistrés ✓');
+                  }}
+                  onInsertPageBreak={() => {
+                    if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
+                    const trimmed = draftContent.replace(/\n+$/, '');
+                    const next = trimmed ? `${trimmed}\n\n<!-- pagebreak -->\n\n` : '<!-- pagebreak -->\n\n';
+                    setDraftContent(next);
+                    scheduleDraftSave(draftTitle, next);
+                    notify('Saut de page inséré ✓');
+                  }}
+                  onOpenInkNotebook={() => setShowInkNotebookModal(true)}
+                  onClose={() => setShowPageStyleModal(false)}
+                />
               );
-              const folder = existingFolder ?? (await notesApi.createFolder({ name: '📚 Leçons Maths' }));
-              let lastCreated: NoteRecord | null = null;
-              for (const lesson of MATH_LESSONS_CATALOG) {
-                const already = snapshot.notes.find(
-                  (n) => !n.is_trashed && n.folder_id === folder.id && n.title.trim() === lesson.title.trim(),
-                );
-                if (!already) {
-                  lastCreated = await notesApi.create({
-                    title: lesson.title,
-                    content: lesson.markdown,
-                    folder_id: folder.id,
-                  });
+            })()}
+          </React.Suspense>
+        )}
+
+        {showInkNotebookModal && (
+          <React.Suspense fallback={null}>
+            {(() => {
+              const pDir = parseNotePageDirective(draftContent);
+              return (
+                <InkNotebookModal
+                  theme={theme}
+                  activeNoteWritable={Boolean(
+                    activeNote && !activeNote.is_read_only && (!activeNote.is_locked || unlockedPlaintext[activeNote.id]),
+                  )}
+                  initialFormat={(pDir.format ?? snapshot.config.page_format ?? 'a4_portrait') as PageFormatId}
+                  initialTemplate={(pDir.template ?? snapshot.config.paper_template ?? 'seyes') as PaperTemplateId}
+                  initialTint={(pDir.tint ?? snapshot.config.paper_tint ?? 'cream') as PaperTintId}
+                  onSavePagesToNote={async (pages) => {
+                    if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) return;
+                    const snippets: string[] = [];
+                    for (const pg of pages) {
+                      const res = await notesApi.addAttachmentDataUrl(activeNote.id, pg.name, pg.dataUrl, null, false);
+                      setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: pg.dataUrl }));
+                      snippets.push(`![${pg.name}](attachment:${res.attachment.id})`);
+                    }
+                    const trimmed = draftContent.replace(/\n+$/, '');
+                    const joined = snippets.join('\n\n<!-- pagebreak -->\n\n');
+                    const next = trimmed ? `${trimmed}\n\n<!-- pagebreak -->\n\n${joined}\n` : `${joined}\n`;
+                    setDraftContent(next);
+                    scheduleDraftSave(draftTitle, next);
+                    await refreshWorkspace();
+                    notify(`${pages.length} page(s) manuscrites insérée(s) dans la note ✓`);
+                  }}
+                  onClose={() => setShowInkNotebookModal(false)}
+                />
+              );
+            })()}
+          </React.Suspense>
+        )}
+
+        {showCanvasModal && (
+          <InfiniteCanvasModal
+            notes={snapshot.notes}
+            canvases={canvasDocs}
+            theme={theme}
+            hasActiveNote={Boolean(activeNote)}
+            onSaveCanvases={async (nextCanvases) => {
+              await notesApi.saveCanvases(nextCanvases);
+              await refreshWorkspace();
+            }}
+            onUpdateNoteContent={async (n, nextContent) => {
+              await notesApi.save({ id: n.id, title: n.title, content: nextContent });
+              if (activeNote?.id === n.id) setDraftContent(nextContent);
+              await refreshWorkspace();
+            }}
+            onInsertMarkdownIntoNote={(md) => {
+              handleInsertMarkdownFromDoc(md);
+            }}
+            onInsertImageIntoNote={async (capName, dataUrl) => {
+              await handleSendCaptureToNoteFromDoc(capName, dataUrl, `### Canvas : ${capName.replace(/\.png$/, '')}`);
+              setShowCanvasModal(false);
+            }}
+            onClose={() => setShowCanvasModal(false)}
+          />
+        )}
+
+        {showCommandPalette && (
+          <NotesCommandPalette
+            notes={snapshot.notes}
+            commands={quickCommands}
+            theme={theme}
+            onSelectNote={(n) => {
+              void selectNote(n);
+            }}
+            onSelectExternalDoc={(hit) => {
+              const pg = Math.max(1, hit.page_or_section || 1);
+              setDocJumpPages((prev) => ({ ...prev, [hit.path]: pg }));
+              openExternalDoc(
+                {
+                  name: hit.name,
+                  path: hit.path,
+                  ext: hit.ext,
+                  kind: hit.kind,
+                  size_bytes: 0,
+                },
+                Boolean(activeNote),
+              );
+            }}
+            onClose={() => setShowCommandPalette(false)}
+          />
+        )}
+
+        {showSlideshowModal && activeNote && (
+          <NoteSlideshowModal
+            note={activeNote}
+            content={draftContent}
+            allNotes={snapshot.notes}
+            theme={theme}
+            config={snapshot.config}
+            attachmentUrls={attachmentUrls}
+            onClose={() => setShowSlideshowModal(false)}
+          />
+        )}
+
+        {showVoiceMemoModal && activeNote && (
+          <NoteVoiceMemoModal
+            theme={theme}
+            onSaveRecordedAudio={async (filename, wavDataUrl) => {
+              if (activeNote.is_read_only || activeNote.is_locked) return null;
+              const res = await notesApi.addAttachmentDataUrl(activeNote.id, filename, wavDataUrl, null, true);
+              setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: wavDataUrl }));
+              await refreshWorkspace();
+              return res.attachment.id;
+            }}
+            onInsertTranscript={(md) => {
+              if (activeNote.is_read_only || activeNote.is_locked) return;
+              const trimmed = draftContent.replace(/\n+$/, '');
+              const next = trimmed ? `${trimmed}\n\n${md}\n` : `${md}\n`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+              notify('Mémo vocal & marqueurs insérés ✓');
+            }}
+            onClose={() => setShowVoiceMemoModal(false)}
+          />
+        )}
+
+        {showFlashcardsModal && (
+          <NoteFlashcardsModal
+            notes={snapshot.notes.map((n) => (n.id === selectedId ? { ...n, content: draftContent } : n))}
+            folders={snapshot.folders ?? []}
+            activeNoteId={selectedId}
+            attachmentUrls={attachmentUrls}
+            theme={theme}
+            onInsertSampleCard={(md) => {
+              if (!activeNote || activeNote.is_read_only || activeNote.is_locked) return;
+              const next = `${draftContent.replace(/\n+$/, '')}\n\n${md}\n`;
+              setDraftContent(next);
+              scheduleDraftSave(draftTitle, next);
+              notify('Contenu ajouté à la note active.');
+            }}
+            onClose={() => setShowFlashcardsModal(false)}
+          />
+        )}
+
+        {showMedicalStudioModal && (
+          <React.Suspense fallback={null}>
+            <MedicalStudioModal
+              activeNoteWritable={Boolean(
+                activeNote && !activeNote.is_read_only && (!activeNote.is_locked || unlockedPlaintext[activeNote.id]),
+              )}
+              theme={theme}
+              onInsertMarkdown={(md) => {
+                if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
+                  notify('Ouvrez ou déverrouillez d’abord une note modifiable.');
+                  return;
                 }
-              }
+                const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
+                const next = `${draftContent}${sep}${md.trim()}\n`;
+                setDraftContent(next);
+                scheduleDraftSave(draftTitle, next);
+                notify('Données médicales insérées dans la note ✓');
+              }}
+              onOpenOcclusion={() => {
+                setOcclusionInitialImage(null);
+                setShowImageOcclusionModal(true);
+              }}
+              onClose={() => setShowMedicalStudioModal(false)}
+            />
+          </React.Suspense>
+        )}
+
+        {showImageOcclusionModal && (
+          <React.Suspense fallback={null}>
+            <ImageOcclusionModal
+              key={occlusionEditState ? `occ-edit-${occlusionEditState.lineIndex}` : 'occ-new'}
+              activeNote={activeNote}
+              initialImage={occlusionInitialImage}
+              initialEdit={occlusionEditState}
+              theme={theme}
+              onUpdateOcclusionBlock={(lineIdx, nextBody) => {
+                if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) return;
+                const next = updateFencedCodeBlockAtLine(draftContent, lineIdx, nextBody);
+                if (next !== draftContent) {
+                  setDraftContent(next);
+                  scheduleDraftSave(draftTitle, next);
+                  notify('Caches Image Occlusion mis à jour ✓');
+                }
+              }}
+              onInsertOcclusionBlock={async (filename, dataUrl, occMd) => {
+                if (!activeNote || activeNote.is_read_only || (activeNote.is_locked && !unlockedPlaintext[activeNote.id])) {
+                  notify('Ouvrez ou déverrouillez d’abord une note modifiable.');
+                  return;
+                }
+                let finalMd = occMd;
+                if (dataUrl) {
+                  const res = await notesApi.addAttachmentDataUrl(activeNote.id, filename, dataUrl, null, true);
+                  setAttachmentUrls((prev) => ({ ...prev, [res.attachment.id]: dataUrl }));
+                  finalMd = occMd.replace('__ATT_SRC__', `attachment:${res.attachment.id}`);
+                }
+                const sep = draftContent.endsWith('\n\n') ? '' : draftContent.endsWith('\n') ? '\n' : '\n\n';
+                const next = `${draftContent}${sep}${finalMd.trim()}\n`;
+                setDraftContent(next);
+                scheduleDraftSave(draftTitle, next);
+                await refreshWorkspace();
+                notify('Image Occlusion & cartes SM-2 ajoutées à la note ✓');
+              }}
+              onClose={() => {
+                setShowImageOcclusionModal(false);
+                setOcclusionInitialImage(null);
+                setOcclusionEditState(null);
+              }}
+            />
+          </React.Suspense>
+        )}
+
+        {audioPlayerState && (
+          <div
+            data-audio-timestamp-player="1"
+            className="fixed bottom-9 right-5 z-40 rounded-xl border shadow-2xl p-2.5 flex items-center gap-2.5 text-xs"
+            style={{ background: theme.cardBg, borderColor: theme.accent, color: theme.text }}
+          >
+            <div className="max-w-[180px] truncate font-semibold" style={{ color: theme.heading }}>
+              {audioPlayerState.label}
+            </div>
+            <audio
+              ref={audioElemRef}
+              src={audioPlayerState.url}
+              controls
+              onLoadedMetadata={(e) => {
+                const el = e.currentTarget;
+                if (audioPlayerState.startSec > 0) {
+                  el.currentTime = audioPlayerState.startSec;
+                  void el.play().catch(() => { });
+                }
+              }}
+              className="h-8 max-w-[230px]"
+            />
+            <button
+              type="button"
+              onClick={() => setAudioPlayerState(null)}
+              className="p-1 rounded hover:opacity-75 cursor-pointer"
+              title="Fermer le lecteur"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {showAudioReaderModal && activeNote && (
+          <NoteAudioReaderModal
+            title={draftTitle}
+            content={draftContent}
+            theme={theme}
+            onClose={() => setShowAudioReaderModal(false)}
+          />
+        )}
+
+        {showLessonsModal && (
+          <React.Suspense fallback={null}>
+            <MathLessonsModal
+              theme={theme}
+              config={snapshot.config}
+              allNotes={snapshot.notes}
+              attachmentUrls={attachmentUrls}
+              hasActiveNote={Boolean(activeNote)}
+              onImportSingleLesson={async (lesson) => {
+                await flushPendingSave();
+                const { folder, created } = await importSingleMathLessonToFolder({
+                  lesson,
+                  folders: snapshot.folders ?? [],
+                });
+                await refreshWorkspace();
+                await refreshFilteredList(searchQuery, section, activeTag);
+                await selectNote(created);
+                setShowLessonsModal(false);
+                notify(`Leçon « ${lesson.shortTitle} » ajoutée dans « ${folder.name} » ✓`);
+              }}
+              onImportAllLessonsFolder={async () => {
+                await flushPendingSave();
+                const lastCreated = await importAllMathLessonsToFolder({
+                  folders: snapshot.folders ?? [],
+                  existingNotes: snapshot.notes,
+                });
+                await refreshWorkspace();
+                await refreshFilteredList(searchQuery, section, activeTag);
+                if (lastCreated) await selectNote(lastCreated);
+                setShowLessonsModal(false);
+                notify(`Les ${MATH_LESSONS_CATALOG.length} leçons complètes ont été importées dans « 📚 Leçons Maths » ✓`);
+              }}
+              onInsertSnippetIntoNote={(md) => handleInsertMarkdownFromDoc(md)}
+              onOpenOriginalPdf={async (lesson) => {
+                const mountedHit = mountedFiles.find(
+                  (f) =>
+                    f.name.toLowerCase() === lesson.pdfFilename.toLowerCase() ||
+                    f.name.toLowerCase() === lesson.pdfDecomposedFilename.toLowerCase(),
+                );
+                if (mountedHit) {
+                  setShowLessonsModal(false);
+                  openExternalDoc(mountedHit, Boolean(activeNote));
+                  return;
+                }
+                const candidates = [
+                  `c:\\layeflowRUST\\note-book\\${lesson.pdfDecomposedFilename}`,
+                  `c:\\layeflowRUST\\note-book\\${lesson.pdfFilename}`,
+                ];
+                for (const cand of candidates) {
+                  try {
+                    await notesApi.readExternalDoc(cand);
+                    setShowLessonsModal(false);
+                    openExternalDoc(
+                      { name: lesson.pdfFilename, path: cand, ext: 'pdf', kind: 'pdf', size_bytes: 0 },
+                      Boolean(activeNote),
+                    );
+                    return;
+                  } catch {
+                    // try next candidate
+                  }
+                }
+                notify(`Montez ou sélectionnez le fichier « ${lesson.pdfFilename} » depuis l’explorateur de fichiers.`);
+                try {
+                  const picked = await notesApi.mountExternalFiles(null);
+                  setMountedFiles(picked);
+                  const latest = picked.find(
+                    (f) =>
+                      f.name.toLowerCase().includes(lesson.pdfFilename.toLowerCase().slice(0, 8)),
+                  );
+                  if (latest) {
+                    setShowLessonsModal(false);
+                    openExternalDoc(latest, Boolean(activeNote));
+                  }
+                } catch {
+                  // user cancelled
+                }
+              }}
+              onOpenInCas={(casMode) => setLessonCasMode(casMode)}
+              onClose={() => setShowLessonsModal(false)}
+            />
+          </React.Suspense>
+        )}
+
+        {showDevopsLessonsModal && (
+          <React.Suspense fallback={null}>
+            <DevopsLessonsModal
+              theme={theme}
+              config={snapshot.config}
+              allNotes={snapshot.notes}
+              attachmentUrls={attachmentUrls}
+              hasActiveNote={Boolean(activeNote)}
+              onImportSingleLesson={async (lesson) => {
+                await flushPendingSave();
+                const { folder, created } = await importSingleDevopsLessonToFolder({
+                  lesson,
+                  folders: snapshot.folders ?? [],
+                });
+                await refreshWorkspace();
+                await refreshFilteredList(searchQuery, section, activeTag);
+                await selectNote(created);
+                setShowDevopsLessonsModal(false);
+                notify(`Cours « ${lesson.shortTitle} » importé dans « ${folder.name} » ✓`);
+              }}
+              onImportAllLessonsFolder={async () => {
+                await flushPendingSave();
+                const lastCreated = await importAllDevopsLessonsToFolder({
+                  folders: snapshot.folders ?? [],
+                  existingNotes: snapshot.notes,
+                });
+                await refreshWorkspace();
+                await refreshFilteredList(searchQuery, section, activeTag);
+                if (lastCreated) await selectNote(lastCreated);
+                setShowDevopsLessonsModal(false);
+                notify(`Les ${DEVOPS_LESSONS_CATALOG.length} cours Docker & CI/CD ont été importés dans « 🐳 Cours Docker & CI/CD » ✓`);
+              }}
+              onInsertSnippetIntoNote={(md) => handleInsertMarkdownFromDoc(md)}
+              onClose={() => setShowDevopsLessonsModal(false)}
+            />
+          </React.Suspense>
+        )}
+
+        {showAlgoModal && (
+          <div
+            className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowAlgoModal(false);
+            }}
+          >
+            <div
+              className="w-full max-w-[96vw] h-[92vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
+            >
+              <React.Suspense
+                fallback={
+                  <div className="p-8 text-center text-xs" style={{ color: theme.muted }}>
+                    Chargement du Labo Algorithmes…
+                  </div>
+                }
+              >
+                <AlgoStudioView
+                  theme={theme}
+                  onClose={() => setShowAlgoModal(false)}
+                  onInsertedToNote={() => setShowAlgoModal(false)}
+                />
+              </React.Suspense>
+            </div>
+          </div>
+        )}
+
+        {lessonCasMode && (
+          <React.Suspense fallback={null}>
+            <MathFormulaBuilderModal
+              theme={theme}
+              initialMode="science"
+              initialScienceTool="calculus"
+              initialCalcMode={lessonCasMode}
+              onInsert={(md) => handleInsertMarkdownFromDoc(md)}
+              onClose={() => setLessonCasMode(null)}
+            />
+          </React.Suspense>
+        )}
+
+        {showMaintenanceModal && (
+          <VaultMaintenanceModal
+            notes={snapshot.notes}
+            theme={theme}
+            onJumpToNoteId={(id) => {
+              const target = snapshot.notes.find((n) => n.id === id);
+              if (target) void selectNote(target);
+            }}
+            onCreateMissingNote={async (title) => {
+              await notesApi.create({ title, content: `# ${title}\n\n` });
               await refreshWorkspace();
               await refreshFilteredList(searchQuery, section, activeTag);
-              if (lastCreated) await selectNote(lastCreated);
-              setShowLessonsModal(false);
-              notify(`Les ${MATH_LESSONS_CATALOG.length} leçons complètes ont été importées dans « 📚 Leçons Maths » ✓`);
+              notify(`Note manquante « ${title} » créée.`);
             }}
-            onInsertSnippetIntoNote={(md) => handleInsertMarkdownFromDoc(md)}
-            onOpenOriginalPdf={async (lesson) => {
-              const mountedHit = mountedFiles.find(
-                (f) =>
-                  f.name.toLowerCase() === lesson.pdfFilename.toLowerCase() ||
-                  f.name.toLowerCase() === lesson.pdfDecomposedFilename.toLowerCase(),
-              );
-              if (mountedHit) {
-                setShowLessonsModal(false);
-                openExternalDoc(mountedHit, Boolean(activeNote));
-                return;
-              }
-              const candidates = [
-                `c:\\layeflowRUST\\note-book\\${lesson.pdfDecomposedFilename}`,
-                `c:\\layeflowRUST\\note-book\\${lesson.pdfFilename}`,
-              ];
-              for (const cand of candidates) {
+            onRemoveAttachment={async (noteId, attId) => {
+              await notesApi.removeAttachment(noteId, attId);
+              await refreshWorkspace();
+              notify('Pièce jointe orpheline supprimée.');
+            }}
+            onTrashDuplicate={async (noteId) => {
+              await notesApi.setFlags({ id: noteId, is_trashed: true });
+              await refreshWorkspace();
+              await refreshFilteredList(searchQuery, section, activeTag);
+              notify('Doublon déplacé dans la corbeille.');
+            }}
+            onClose={() => setShowMaintenanceModal(false)}
+          />
+        )}
+
+        {showBackupZipModal && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setShowBackupZipModal(false);
                 try {
-                  await notesApi.readExternalDoc(cand);
-                  setShowLessonsModal(false);
-                  openExternalDoc(
-                    { name: lesson.pdfFilename, path: cand, ext: 'pdf', kind: 'pdf', size_bytes: 0 },
-                    Boolean(activeNote),
+                  const zipPath = await notesApi.backupWorkspaceZip(
+                    null,
+                    backupZipPassword.trim() ? backupZipPassword.trim() : null,
                   );
-                  return;
-                } catch {
-                  // try next candidate
+                  notify(
+                    backupZipPassword.trim()
+                      ? `Sauvegarde ZIP chiffrée AES-256 enregistrée : ${zipPath}`
+                      : `Sauvegarde ZIP enregistrée : ${zipPath}`,
+                  );
+                } catch (err) {
+                  if (!String(err).includes('annulée')) notify(String(err));
+                } finally {
+                  setBackupZipPassword('');
                 }
-              }
-              notify(`Montez ou sélectionnez le fichier « ${lesson.pdfFilename} » depuis l’explorateur de fichiers.`);
-              try {
-                const picked = await notesApi.mountExternalFiles(null);
-                setMountedFiles(picked);
-                const latest = picked.find(
-                  (f) =>
-                    f.name.toLowerCase().includes(lesson.pdfFilename.toLowerCase().slice(0, 8)),
-                );
-                if (latest) {
-                  setShowLessonsModal(false);
-                  openExternalDoc(latest, Boolean(activeNote));
-                }
-              } catch {
-                // user cancelled
-              }
-            }}
-            onOpenInCas={(casMode) => setLessonCasMode(casMode)}
-            onClose={() => setShowLessonsModal(false)}
-          />
-        </React.Suspense>
-      )}
-
-      {showAlgoModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowAlgoModal(false);
-          }}
-        >
-          <div
-            className="w-full max-w-[96vw] h-[92vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
-            style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-          >
-            <React.Suspense
-              fallback={
-                <div className="p-8 text-center text-xs" style={{ color: theme.muted }}>
-                  Chargement du Labo Algorithmes…
-                </div>
-              }
+              }}
+              className="w-full max-w-md rounded-2xl border shadow-2xl p-5 space-y-4 text-xs"
+              style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
             >
-              <AlgoStudioView
-                theme={theme}
-                onClose={() => setShowAlgoModal(false)}
-                onInsertedToNote={() => setShowAlgoModal(false)}
-              />
-            </React.Suspense>
-          </div>
-        </div>
-      )}
-
-      {lessonCasMode && (
-        <React.Suspense fallback={null}>
-          <MathFormulaBuilderModal
-            theme={theme}
-            initialMode="science"
-            initialScienceTool="calculus"
-            initialCalcMode={lessonCasMode}
-            onInsert={(md) => handleInsertMarkdownFromDoc(md)}
-            onClose={() => setLessonCasMode(null)}
-          />
-        </React.Suspense>
-      )}
-
-      {showMaintenanceModal && (
-        <VaultMaintenanceModal
-          notes={snapshot.notes}
-          theme={theme}
-          onJumpToNoteId={(id) => {
-            const target = snapshot.notes.find((n) => n.id === id);
-            if (target) void selectNote(target);
-          }}
-          onCreateMissingNote={async (title) => {
-            await notesApi.create({ title, content: `# ${title}\n\n` });
-            await refreshWorkspace();
-            await refreshFilteredList(searchQuery, section, activeTag);
-            notify(`Note manquante « ${title} » créée.`);
-          }}
-          onRemoveAttachment={async (noteId, attId) => {
-            await notesApi.removeAttachment(noteId, attId);
-            await refreshWorkspace();
-            notify('Pièce jointe orpheline supprimée.');
-          }}
-          onTrashDuplicate={async (noteId) => {
-            await notesApi.setFlags({ id: noteId, is_trashed: true });
-            await refreshWorkspace();
-            await refreshFilteredList(searchQuery, section, activeTag);
-            notify('Doublon déplacé dans la corbeille.');
-          }}
-          onClose={() => setShowMaintenanceModal(false)}
-        />
-      )}
-
-      {showBackupZipModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setShowBackupZipModal(false);
-              try {
-                const zipPath = await notesApi.backupWorkspaceZip(
-                  null,
-                  backupZipPassword.trim() ? backupZipPassword.trim() : null,
-                );
-                notify(
-                  backupZipPassword.trim()
-                    ? `Sauvegarde ZIP chiffrée AES-256 enregistrée : ${zipPath}`
-                    : `Sauvegarde ZIP enregistrée : ${zipPath}`,
-                );
-              } catch (err) {
-                if (!String(err).includes('annulée')) notify(String(err));
-              } finally {
-                setBackupZipPassword('');
-              }
-            }}
-            className="w-full max-w-md rounded-2xl border shadow-2xl p-5 space-y-4 text-xs"
-            style={{ background: theme.cardBg, borderColor: theme.border, color: theme.text }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="font-bold text-sm flex items-center gap-2" style={{ color: theme.heading }}>
-                <Lock className="w-4 h-4" style={{ color: theme.accent }} /> Sauvegarde ZIP du coffre
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-sm flex items-center gap-2" style={{ color: theme.heading }}>
+                  <Lock className="w-4 h-4" style={{ color: theme.accent }} /> Sauvegarde ZIP du coffre
+                </div>
+                <button type="button" onClick={() => setShowBackupZipModal(false)} className="cursor-pointer opacity-70 hover:opacity-100">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button type="button" onClick={() => setShowBackupZipModal(false)} className="cursor-pointer opacity-70 hover:opacity-100">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="opacity-80">
-              Laissez vide pour un ZIP standard lisible directement, ou saisissez un mot de passe pour chiffrer l’archive en AES-256-GCM.
-            </p>
-            <input
-              type="password"
-              value={backupZipPassword}
-              onChange={(e) => setBackupZipPassword(e.target.value)}
-              placeholder="Mot de passe ZIP AES-256 (optionnel)"
-              className="w-full px-3 py-2 rounded-lg border bg-transparent outline-none"
-              style={{ borderColor: theme.border }}
-              autoFocus
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowBackupZipModal(false)}
-                className="px-3 py-1.5 rounded-lg border cursor-pointer"
+              <p className="opacity-80">
+                Laissez vide pour un ZIP standard lisible directement, ou saisissez un mot de passe pour chiffrer l’archive en AES-256-GCM.
+              </p>
+              <input
+                type="password"
+                value={backupZipPassword}
+                onChange={(e) => setBackupZipPassword(e.target.value)}
+                placeholder="Mot de passe ZIP AES-256 (optionnel)"
+                className="w-full px-3 py-2 rounded-lg border bg-transparent outline-none"
                 style={{ borderColor: theme.border }}
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-lg text-white font-semibold cursor-pointer"
-                style={{ background: theme.accent }}
-              >
-                Créer la sauvegarde ZIP
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {vaultLockedOverlay && (
-        <div
-          className="fixed inset-0 z-50 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center"
-          style={{ background: 'rgba(12, 13, 18, 0.92)', color: theme.text }}
-        >
-          <div className="p-4 rounded-2xl mb-4" style={{ background: theme.accentSoft, color: theme.accent }}>
-            <Lock className="w-8 h-8" />
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBackupZipModal(false)}
+                  className="px-3 py-1.5 rounded-lg border cursor-pointer"
+                  style={{ borderColor: theme.border }}
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg text-white font-semibold cursor-pointer"
+                  style={{ background: theme.accent }}
+                >
+                  Créer la sauvegarde ZIP
+                </button>
+              </div>
+            </form>
           </div>
-          <h2 className="text-lg font-bold mb-1" style={{ color: theme.heading }}>
-            Espace Notes Pro verrouillé
-          </h2>
-          <p className="text-xs max-w-sm mb-5 opacity-75">
-            Vos notes déverrouillées en mémoire ont été masquées par sécurité{snapshot.config.auto_lock_minutes ? ` (inactivité ${snapshot.config.auto_lock_minutes} min)` : ''}.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              lastActivityRef.current = Date.now();
-              setVaultLockedOverlay(false);
-            }}
-            className="px-5 py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-90 inline-flex items-center gap-2"
-            style={{ background: theme.accent }}
+        )}
+
+        {vaultLockedOverlay && (
+          <div
+            className="fixed inset-0 z-50 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center"
+            style={{ background: 'rgba(12, 13, 18, 0.92)', color: theme.text }}
           >
-            <Unlock className="w-4 h-4" /> Déverrouiller Notes Pro
-          </button>
-        </div>
-      )}
+            <div className="p-4 rounded-2xl mb-4" style={{ background: theme.accentSoft, color: theme.accent }}>
+              <Lock className="w-8 h-8" />
+            </div>
+            <h2 className="text-lg font-bold mb-1" style={{ color: theme.heading }}>
+              Espace Notes Pro verrouillé
+            </h2>
+            <p className="text-xs max-w-sm mb-5 opacity-75">
+              Vos notes déverrouillées en mémoire ont été masquées par sécurité{snapshot.config.auto_lock_minutes ? ` (inactivité ${snapshot.config.auto_lock_minutes} min)` : ''}.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                lastActivityRef.current = Date.now();
+                setVaultLockedOverlay(false);
+              }}
+              className="px-5 py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-90 inline-flex items-center gap-2"
+              style={{ background: theme.accent }}
+            >
+              <Unlock className="w-4 h-4" /> Déverrouiller Notes Pro
+            </button>
+          </div>
+        )}
       </React.Suspense>
     </div>
   );

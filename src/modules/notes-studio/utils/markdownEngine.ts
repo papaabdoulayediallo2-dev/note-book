@@ -1,4 +1,5 @@
 import type { NoteRecord, TagMeta } from '../types';
+import { resolveBodyFontValue } from './tagIconsCatalog.ts';
 
 export interface TocHeading {
   id: string;
@@ -220,6 +221,7 @@ export type InlineSegment =
   | { kind: 'kbd'; keys: string[] }
   | { kind: 'footnoteRef'; id: string }
   | { kind: 'color'; hex: string; children: InlineSegment[] }
+  | { kind: 'font'; fontId: string; fontFamily: string; children: InlineSegment[] }
   | { kind: 'badge'; label: string; tone: string }
   | { kind: 'progress'; percent: number; label: string }
   | { kind: 'actionButton'; label: string; actionType: string; payload: string }
@@ -236,6 +238,7 @@ export type MarkdownBlock =
   | { type: 'heading'; id: string; level: number; raw: string; segments: InlineSegment[]; lineIndex: number }
   | { type: 'flashcard'; question: InlineSegment[]; answer: InlineSegment[]; lineIndex: number }
   | { type: 'paragraph'; segments: InlineSegment[]; lineIndex: number }
+  | { type: 'spacer'; lines: number; lineIndex: number }
   | { type: 'blockquote'; lines: InlineSegment[][]; lineIndex: number }
   | { type: 'callout'; variant: string; title: string; lines: InlineSegment[][]; lineIndex: number }
   | { type: 'toggle'; summary: string; body: string; lineIndex: number }
@@ -319,19 +322,32 @@ export function hasRtlCharacters(text: string): boolean {
 export function extractHeadingsToc(markdown: string): TocHeading[] {
   const lines = markdown.split(/\r?\n/);
   const toc: TocHeading[] = [];
-  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trimStart();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
+    const fm = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        continue;
+      }
+      if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && trimmed.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
     }
-    if (inFence) continue;
+    if (fenceChar) continue;
     const m = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (m) {
       const rawHeading = m[2].trim();
       const text = rawHeading
-        .replace(/\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]([\s\S]*?)\[\/color\]/g, '$1')
+        .replace(/\[color:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\]([\s\S]*?)\[\/color\]/gi, '$1')
+        .replace(/\{(?:[rbvpo]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):([^\n{}]*)\}/gi, '$1')
+        .replace(/\[font:[A-Za-z0-9_-]+\]([\s\S]*?)\[\/font\]/gi, '$1')
+        .replace(/\{f:[A-Za-z0-9_-]+:([^\n{}]*)\}/gi, '$1')
         .replace(/\[badge:([^\]|\n]+)(?:\|[a-zA-Z]+)?\]/g, '$1')
         .replace(/\[kbd:([^\n\]]+)\]/g, '$1')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
@@ -356,15 +372,25 @@ export function extractHeadingsToc(markdown: string): TocHeading[] {
 export function extractTasks(markdown: string): TaskLineItem[] {
   const lines = markdown.split(/\r?\n/);
   const items: TaskLineItem[] = [];
-  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const trimmed = raw.trimStart();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
+    const fm = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        continue;
+      }
+      if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && trimmed.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
     }
-    if (inFence) continue;
+    if (fenceChar) continue;
     const m = raw.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$/);
     if (m) {
       items.push({
@@ -486,14 +512,24 @@ interface MdTableSpan {
 
 function findMarkdownTables(lines: string[]): MdTableSpan[] {
   const tables: MdTableSpan[] = [];
-  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trimStart();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
+    const fm = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fenceChar) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        continue;
+      }
+      if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && trimmed.slice(fm[1].length).trim() === '') {
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
     }
-    if (inFence) continue;
+    if (fenceChar) continue;
     if (
       i + 1 < lines.length &&
       lines[i].includes('|') &&
@@ -1152,12 +1188,72 @@ export function parseInlineMarkdown(input: string, depth = 0): InlineSegment[] {
         .slice(i)
         .match(/^\[color:(#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}))\]([\s\S]*?)\[\/color\]/);
       if (colorMatch) {
-        out.push({
-          kind: 'color',
-          hex: colorMatch[1],
-          children: parseInlineMarkdown(colorMatch[2], depth + 1),
-        });
+        if (colorMatch[2].length > 0) {
+          out.push({
+            kind: 'color',
+            hex: colorMatch[1],
+            children: parseInlineMarkdown(colorMatch[2], depth + 1),
+          });
+        }
         i += colorMatch[0].length;
+        continue;
+      }
+    }
+    if (input[i] === '{') {
+      const shortColorMatch = input
+        .slice(i)
+        .match(/^\{(r|b|v|p|o|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):([^\n{}]*)\}/i);
+      if (shortColorMatch) {
+        if (shortColorMatch[2].length > 0) {
+          const shortHexMap: Record<string, string> = {
+            r: '#dc2626',
+            b: '#2563eb',
+            v: '#16a34a',
+            p: '#9333ea',
+            o: '#ea580c',
+          };
+          const rawCode = shortColorMatch[1].toLowerCase();
+          out.push({
+            kind: 'color',
+            hex: shortHexMap[rawCode] ?? rawCode,
+            children: parseInlineMarkdown(shortColorMatch[2], depth + 1),
+          });
+        }
+        i += shortColorMatch[0].length;
+        continue;
+      }
+    }
+    if (input.startsWith('[font:', i)) {
+      const fontMatch = input
+        .slice(i)
+        .match(/^\[font:([A-Za-z0-9_-]+)\]([\s\S]*?)\[\/font\]/i);
+      if (fontMatch) {
+        if (fontMatch[2].length > 0) {
+          out.push({
+            kind: 'font',
+            fontId: fontMatch[1],
+            fontFamily: resolveBodyFontValue(fontMatch[1]),
+            children: parseInlineMarkdown(fontMatch[2], depth + 1),
+          });
+        }
+        i += fontMatch[0].length;
+        continue;
+      }
+    }
+    if (input[i] === '{') {
+      const shortFontMatch = input
+        .slice(i)
+        .match(/^\{f:([A-Za-z0-9_-]+):([^\n{}]*)\}/i);
+      if (shortFontMatch) {
+        if (shortFontMatch[2].length > 0) {
+          out.push({
+            kind: 'font',
+            fontId: shortFontMatch[1],
+            fontFamily: resolveBodyFontValue(shortFontMatch[1]),
+            children: parseInlineMarkdown(shortFontMatch[2], depth + 1),
+          });
+        }
+        i += shortFontMatch[0].length;
         continue;
       }
     }
@@ -1335,20 +1431,43 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
     const trimmed = raw.trim();
 
     if (!trimmed) {
-      i += 1;
+      const startBlankLine = i;
+      let blankCount = 0;
+      while (i < lines.length && !lines[i].trim()) {
+        blankCount += 1;
+        i += 1;
+      }
+      // Preserve intentional extra blank lines (>= 2 consecutive empty lines)
+      if (blocks.length > 0 && blankCount >= 2) {
+        blocks.push({ type: 'spacer', lines: blankCount - 1, lineIndex: startBlankLine });
+      }
       continue;
     }
 
     // Fenced code / Mermaid / Sticky Post-it block
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      const fence = trimmed.slice(0, 3);
-      const rawInfo = trimmed.slice(3).trim();
+    const fenceOpenMatch = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
+    if (fenceOpenMatch) {
+      const fence = fenceOpenMatch[1];
+      const fenceChar = fence[0];
+      const fenceLen = fence.length;
+      const rawInfo = fenceOpenMatch[2].trim();
       const [firstToken, ...restTokens] = rawInfo.split(/\s+/);
       const lang = (firstToken || '').toLowerCase();
       const startLine = i;
       i += 1;
       const bodyLines: string[] = [];
-      while (i < lines.length && !lines[i].trimStart().startsWith(fence)) {
+      while (i < lines.length) {
+        const ct = lines[i].trim();
+        let isClose = ct.length >= fenceLen;
+        if (isClose) {
+          for (let ci = 0; ci < ct.length; ci += 1) {
+            if (ct[ci] !== fenceChar) {
+              isClose = false;
+              break;
+            }
+          }
+        }
+        if (isClose) break;
         bodyLines.push(lines[i]);
         i += 1;
       }
@@ -2000,13 +2119,15 @@ export function updateFencedCodeBlockAtLine(
   content: string,
   fenceLineIndex: number,
   nextCode: string,
+  nextLang?: string,
 ): string {
   const lines = content.split(/\r?\n/);
   const openLine = lines[fenceLineIndex];
   if (openLine === undefined) return content;
-  const fenceMatch = openLine.trim().match(/^(`{3,}|~{3,})/);
+  const fenceMatch = openLine.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
   if (!fenceMatch) return content;
-  const fence = fenceMatch[1];
+  const indent = fenceMatch[1];
+  const fence = fenceMatch[2];
   const fenceChar = fence[0];
   let closeIdx = lines.length - 1;
   for (let i = fenceLineIndex + 1; i < lines.length; i += 1) {
@@ -2016,7 +2137,11 @@ export function updateFencedCodeBlockAtLine(
       break;
     }
   }
+  const nextOpenLine =
+    nextLang !== undefined
+      ? `${indent}${fence}${nextLang.trim()}`
+      : openLine;
   const cleanBody = nextCode.replace(/\r\n/g, '\n').replace(/\n$/, '');
   const bodyLines = cleanBody ? cleanBody.split('\n') : [];
-  return [...lines.slice(0, fenceLineIndex + 1), ...bodyLines, ...lines.slice(closeIdx)].join('\n');
+  return [...lines.slice(0, fenceLineIndex), nextOpenLine, ...bodyLines, ...lines.slice(closeIdx)].join('\n');
 }

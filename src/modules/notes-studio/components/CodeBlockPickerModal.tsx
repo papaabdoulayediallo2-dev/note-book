@@ -6,12 +6,14 @@ import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 interface CodeBlockPickerModalProps {
   theme: NotesThemePreset;
   onInsert: (codeFenceMarkdown: string) => void;
+  onOpenInCodeMirror?: (langId: string, initialCode: string) => void;
   onClose: () => void;
 }
 
 export const CodeBlockPickerModal: React.FC<CodeBlockPickerModalProps> = ({
   theme,
   onInsert,
+  onOpenInCodeMirror,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
@@ -116,20 +118,39 @@ export const CodeBlockPickerModal: React.FC<CodeBlockPickerModalProps> = ({
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 content-start" style={{ background: theme.listBg }}>
           {filtered.map((lang) => (
-            <button
+            <div
               key={lang.id}
-              type="button"
-              onClick={() => insertLanguage(lang.id, lang.snippet)}
-              className="p-2.5 rounded-xl border text-left hover:opacity-90 cursor-pointer"
+              className="p-2.5 rounded-xl border text-left flex flex-col justify-between gap-2"
               style={{ background: theme.cardBg, borderColor: theme.border }}
             >
-              <div className="font-bold truncate" style={{ color: theme.heading }}>
-                {lang.label}
-              </div>
-              <div className="text-[10px] font-mono mt-0.5 truncate" style={{ color: theme.accent }}>
-                ```{lang.id}
-              </div>
-            </button>
+              <button
+                type="button"
+                onClick={() => insertLanguage(lang.id, lang.snippet)}
+                className="text-left hover:opacity-90 cursor-pointer"
+              >
+                <div className="font-bold truncate" style={{ color: theme.heading }}>
+                  {lang.label}
+                </div>
+                <div className="text-[10px] font-mono mt-0.5 truncate" style={{ color: theme.accent }}>
+                  ```{lang.id}
+                </div>
+              </button>
+              {onOpenInCodeMirror && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const body = includeStarter && lang.snippet ? lang.snippet : '// Votre code ici...';
+                    onClose();
+                    onOpenInCodeMirror(lang.id, body);
+                  }}
+                  className="px-2 py-0.5 rounded border text-[10px] font-semibold text-center hover:opacity-85 cursor-pointer"
+                  style={{ borderColor: theme.border, color: theme.muted }}
+                  title={`Écrire du ${lang.label} dans CodeMirror IDE`}
+                >
+                  CodeMirror IDE
+                </button>
+              )}
+            </div>
           ))}
         </div>
 
@@ -146,6 +167,20 @@ export const CodeBlockPickerModal: React.FC<CodeBlockPickerModalProps> = ({
             className="px-2.5 py-1 rounded-lg border bg-transparent outline-none flex-1 min-w-[160px]"
             style={{ borderColor: theme.border }}
           />
+          {onOpenInCodeMirror && (
+            <button
+              type="button"
+              onClick={() => {
+                const targetLang = customLang.trim().toLowerCase() || 'python';
+                onClose();
+                onOpenInCodeMirror(targetLang, '');
+              }}
+              className="px-3 py-1 rounded-lg border font-semibold cursor-pointer hover:opacity-85"
+              style={{ borderColor: theme.accent, color: theme.accent }}
+            >
+              Ouvrir CodeMirror IDE
+            </button>
+          )}
           <button
             type="button"
             onClick={() => insertLanguage(customLang.trim().toLowerCase() || 'text')}

@@ -21,6 +21,7 @@ import {
   Superscript,
 } from 'lucide-react';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { formatShortColorOpenTag } from '../utils/editorHelpers';
 
 export const CALLOUT_PRESETS: Array<{
   variant: string;
@@ -88,6 +89,7 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 80, left: 16 });
   const [progressPct, setProgressPct] = useState(65);
   const [progressLabel, setProgressLabel] = useState('Avancement');
+  const [customTextHex, setCustomTextHex] = useState('#e11d48');
   const rootRef = useRef<HTMLDivElement | null>(null);
   const portalRef = useRef<HTMLDivElement | null>(null);
 
@@ -407,20 +409,38 @@ export const ToolbarRichPopovers: React.FC<ToolbarRichPopoversProps> = ({
                 <div className="text-[10px] font-bold uppercase mb-1.5" style={{ color: theme.muted }}>
                   Couleur de texte sur sélection
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {TEXT_COLORS.map((tc) => (
                     <button
                       key={tc.hex}
                       type="button"
                       title={tc.label}
                       onClick={() => {
-                        wrapOrInsert(`[color:${tc.hex}]`, '[/color]', 'texte coloré');
+                        wrapOrInsert(formatShortColorOpenTag(tc.hex), '}', 'texte coloré');
                         setOpenMenu(null);
                       }}
                       className="w-6 h-6 rounded-lg border cursor-pointer hover:scale-110 transition-transform"
                       style={{ background: tc.hex, borderColor: 'rgba(255,255,255,0.25)' }}
                     />
                   ))}
+                  <label
+                    title="Couleur personnalisée libre"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer hover:opacity-85"
+                    style={{ borderColor: theme.border, background: theme.appBg }}
+                  >
+                    <input
+                      type="color"
+                      value={customTextHex}
+                      onChange={(e) => {
+                        const hex = e.target.value;
+                        setCustomTextHex(hex);
+                        wrapOrInsert(formatShortColorOpenTag(hex), '}', 'texte coloré');
+                        setOpenMenu(null);
+                      }}
+                      className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+                    />
+                    <span>Libre</span>
+                  </label>
                 </div>
               </div>
 

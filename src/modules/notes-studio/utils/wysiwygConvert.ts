@@ -62,6 +62,8 @@ export function segmentsToHtml(segs: InlineSegment[]): string {
           return `<sup data-fn-ref="${escapeHtml(s.id)}">[${escapeHtml(s.id)}]</sup>`;
         case 'color':
           return `<span data-color-hex="${escapeHtml(s.hex)}" style="color:${escapeHtml(s.hex)};">${segmentsToHtml(s.children)}</span>`;
+        case 'font':
+          return `<span data-font-id="${escapeHtml(s.fontId)}" style="font-family:${escapeHtml(s.fontFamily)};">${segmentsToHtml(s.children)}</span>`;
         case 'badge':
           return `<span data-badge-label="${escapeHtml(s.label)}" data-badge-tone="${escapeHtml(s.tone)}" style="display:inline-block;padding:1px 8px;margin:0 2px;border-radius:9999px;font-size:0.78em;font-weight:700;border:1px solid currentColor;">${escapeHtml(s.label)}</span>`;
         case 'progress':
@@ -114,6 +116,8 @@ export function markdownToWysiwygHtml(
           return `<div data-flashcard="1" style="border:1px solid rgba(148,163,184,0.35);border-radius:8px;padding:8px 12px;margin:8px 0;background:rgba(248,250,252,0.7);"><div style="font-weight:600;">${segmentsToHtml(b.question)}</div><div style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(148,163,184,0.35);font-size:0.95em;"><strong>Réponse :</strong> ${segmentsToHtml(b.answer)}</div></div>`;
         case 'paragraph':
           return `<p>${segmentsToHtml(b.segments).replace(/\n/g, '<br/>') || '<br/>'}</p>`;
+        case 'spacer':
+          return Array.from({ length: Math.max(1, b.lines) }, () => '<p><br/></p>').join('');
         case 'blockquote':
           return `<blockquote>${b.lines.map((l) => `<p>${segmentsToHtml(l) || '<br/>'}</p>`).join('')}</blockquote>`;
         case 'callout':

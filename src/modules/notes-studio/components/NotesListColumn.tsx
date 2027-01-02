@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   Folder,
@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NoteFolder, NoteRecord, NotesSidebarSection } from '../types';
+import { computeVirtualWindow } from '../utils/listVirtualization';
 import { extractHighlightedSnippet } from '../utils/wikiFeatures';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
 import { ItemContextMenu, type SidebarListContextTarget } from './ItemContextMenu';
@@ -130,6 +131,9 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<SidebarListContextTarget | null>(null);
   const [newSubfolderParentId, setNewSubfolderParentId] = useState<string | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const [virtualScrollTop, setVirtualScrollTop] = useState(0);
+  const [virtualViewportHeight, setVirtualViewportHeight] = useState(560);
 
   const folderOptions = useMemo(() => flattenFoldersTree(folders), [folders]);
   const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
@@ -377,10 +381,16 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
 
       {/* Scrollable Folders & Note Cards */}
       <div
+        ref={listScrollRef}
+        data-notes-virtual-list="1"
         className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5"
         onScroll={(e) => {
           const el = e.currentTarget;
-          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80 && listLimit < visibleNotes.length) {
+          setVirtualScrollTop(el.scrollTop);
+          if (el.clientHeight > 0 && el.clientHeight !== virtualViewportHeight) {
+            setVirtualViewportHeight(el.clientHeight);
+          }
+          if (visibleNotes.length <= 50 && el.scrollTop + el.clientHeight >= el.scrollHeight - 80 && listLimit < visibleNotes.length) {
             onIncreaseLimit();
           }
         }}
@@ -537,8 +547,23 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
             )}
           </div>
         ) : (
+          (() => {
+            const effectiveNotes = visibleNotes.length > 50 ? visibleNotes : visibleNotes.slice(0, listLimit);
+            const vWin = moveMenuNoteId
+              ? { startIdx: 0, endIdx: effectiveNotes.length, topSpacerPx: 0, bottomSpacerPx: 0, isVirtualized: false }
+              : computeVirtualWindow({
+                  totalCount: effectiveNotes.length,
+                  itemHeight: 94,
+                  scrollTop: virtualScrollTop,
+                  viewportHeight: virtualViewportHeight,
+                  overscan: 6,
+                  threshold: 50,
+                });
+            const windowedNotes = effectiveNotes.slice(vWin.startIdx, vWin.endIdx);
+            return (
           <>
-            {visibleNotes.slice(0, listLimit).map((n) => {
+            {vWin.topSpacerPx > 0 && <div style={{ height: vWin.topSpacerPx }} aria-hidden="true" />}
+            {windowedNotes.map((n) => {
               const selected = n.id === selectedId;
               const checkedMerge = selectedIds.includes(n.id);
               const hit = searchQuery.trim() && !n.is_locked ? extractHighlightedSnippet(n, searchQuery) : null;
@@ -708,7 +733,8 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
                 </div>
               );
             })}
-            {listLimit < visibleNotes.length && (
+            {vWin.bottomSpacerPx > 0 && <div style={{ height: vWin.bottomSpacerPx }} aria-hidden="true" />}
+            {!vWin.isVirtualized && listLimit < visibleNotes.length && (
               <button
                 type="button"
                 onClick={onIncreaseLimit}
@@ -719,6 +745,8 @@ export const NotesListColumn: React.FC<NotesListColumnProps> = ({
               </button>
             )}
           </>
+            );
+          })()
         )}
       </div>
 

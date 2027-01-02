@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Bold,
   Brush,
@@ -29,7 +28,6 @@ import {
   Underline,
   Undo2,
   Workflow,
-  X,
   Zap,
 } from 'lucide-react';
 import type { Snippet } from '../../../types';
@@ -47,7 +45,6 @@ import {
   type NoteImageWrap,
   type ResizeHandleDir,
 } from '../utils/markdownEngine';
-import { MERMAID_TEMPLATES } from '../utils/editorHelpers';
 import {
   filterSlashCommands,
   type SlashCommandItem,
@@ -60,19 +57,52 @@ import {
   type WordSuggestionItem,
 } from '../utils/wordAutocomplete';
 import type { SnippetMatchResult } from '../utils/snippetExpand';
-import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { resolveBodyFontValue, type NotesThemePreset } from '../utils/tagIconsCatalog';
+import { NotebookCoverCard } from './NotebookCoverCard';
 import { escapeHtml, markdownToWysiwygHtml } from '../utils/wysiwygConvert';
+import {
+  getPageFormatSpec,
+  getPaperSurfaceCss,
+  getPaperTemplateSpec,
+  NOTE_PAGE_STYLE_EVENT,
+  resolveEffectiveNotePageDirective,
+  saveNotePageStyle,
+  type PageFormatId,
+  type PageLayoutMode,
+  type PaperTemplateId,
+  type PaperTintId,
+} from '../utils/inkNotebookEngine';
 import { AutocompletePopup, type CaretPopupAnchor } from './AutocompletePopup';
 import { CodeBlockPickerModal } from './CodeBlockPickerModal';
 const MathFormulaBuilderModal = React.lazy(() =>
   import('./MathFormulaBuilderModal').then((m) => ({ default: m.MathFormulaBuilderModal })),
+);
+const MermaidBuilderModal = React.lazy(() =>
+  import('./MermaidBuilderModal').then((m) => ({ default: m.MermaidBuilderModal })),
+);
+const CodeBlockEditorModal = React.lazy(() =>
+  import('./CodeBlockEditorModal').then((m) => ({ default: m.CodeBlockEditorModal })),
 );
 import {
   NoteSnippetFormPromptModal,
   NoteSnippetQuickModal,
 } from './NoteSnippetQuickModal';
 import { StickyNoteModal } from './StickyNoteModal';
+import { BicPenToolbar } from './BicPenToolbar';
+import { WordFontToolbar } from './WordFontToolbar';
 import { ToolbarRichPopovers } from './ToolbarRichPopovers';
+
+function normalizeCssColorHex(raw?: string | null): string | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase();
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(s)) return s;
+  const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+  if (rgb) {
+    const h = (n: string) => Math.max(0, Math.min(255, Number(n) || 0)).toString(16).padStart(2, '0');
+    return `#${h(rgb[1])}${h(rgb[2])}${h(rgb[3])}`;
+  }
+  return null;
+}
 
 function nodeInlineToMarkdown(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -109,8 +139,32 @@ function nodeInlineToMarkdown(node: Node): string {
   if (tag === 'br') return '\n';
 
   const inner = Array.from(el.childNodes).map(nodeInlineToMarkdown).join('');
-  if (el.dataset.colorHex && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(el.dataset.colorHex)) {
-    return inner.trim() ? `[color:${el.dataset.colorHex}]${inner}[/color]` : '';
+  const explicitColorHex =
+    (el.dataset.colorHex && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(el.dataset.colorHex)
+      ? el.dataset.colorHex
+      : null) ||
+    (tag === 'font' ? normalizeCssColorHex(el.getAttribute('color')) : null) ||
+    (tag === 'span' && el.style.color ? normalizeCssColorHex(el.style.color) : null);
+  if (explicitColorHex) {
+    if (!inner) return '';
+    if (!inner.trim()) return inner;
+    const shortMap: Record<string, string> = {
+      '#dc2626': 'r',
+      '#2563eb': 'b',
+      '#16a34a': 'v',
+      '#9333ea': 'p',
+      '#ea580c': 'o',
+    };
+    const hexLower = explicitColorHex.toLowerCase();
+    if (!inner.includes('{') && !inner.includes('}') && !inner.includes('\n')) {
+      return `{${shortMap[hexLower] ?? hexLower}:${inner}}`;
+    }
+    return `[color:${hexLower}]${inner}[/color]`;
+  }
+  const explicitFontId = el.dataset.fontId?.trim();
+  if (explicitFontId) {
+    if (!inner) return '';
+    return inner.trim() ? `[font:${explicitFontId}]${inner}[/font]` : inner;
   }
   if (tag === 'sup') return inner.trim() ? `<sup>${inner}</sup>` : '';
   if (tag === 'sub') return inner.trim() ? `<sub>${inner}</sub>` : '';
@@ -377,10 +431,8 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   const [showCodePicker, setShowCodePicker] = useState(false);
   const [showStickyModal, setShowStickyModal] = useState(false);
   const [showSnippetModal, setShowSnippetModal] = useState(false);
-  const [showMermaidTemplates, setShowMermaidTemplates] = useState(false);
-  const [mermaidPos, setMermaidPos] = useState<{ top: number; left: number }>({ top: 80, left: 16 });
-  const mermaidBtnRef = useRef<HTMLButtonElement | null>(null);
-  const mermaidPortalRef = useRef<HTMLDivElement | null>(null);
+  const [showMermaidBuilder, setShowMermaidBuilder] = useState(false);
+  const [codeIdeInit, setCodeIdeInit] = useState<{ lang: string; code: string } | null>(null);
   const [dragFilesOver, setDragFilesOver] = useState(false);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -658,11 +710,50 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
 
   const initializedNoteIdRef = useRef<string>('');
 
+  const contentRef = useRef<string>(content);
+  contentRef.current = content;
+
+  const [pageStyleRev, setPageStyleRev] = useState(0);
+  const [bicPenColor, setBicPenColor] = useState<string | null>(null);
+  useEffect(() => {
+    const handler = () => setPageStyleRev((r) => r + 1);
+    window.addEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+    return () => window.removeEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+  }, []);
+
+  const pageDir = useMemo(() => resolveEffectiveNotePageDirective(note.id, content), [note.id, content, pageStyleRev]);
+  const effectiveLayoutMode: PageLayoutMode = pageDir.mode ?? config.page_layout_mode ?? 'continuous';
+  const effectivePageFormat: PageFormatId = (pageDir.format ?? config.page_format ?? 'a4_portrait') as PageFormatId;
+  const effectivePaperTpl: PaperTemplateId = (pageDir.template ?? config.paper_template ?? 'blank') as PaperTemplateId;
+  const effectivePaperTint: PaperTintId = (pageDir.tint ?? config.paper_tint ?? 'theme') as PaperTintId;
+  const effectiveFontFamily = resolveBodyFontValue(pageDir.font, config.font_body);
+  const effectiveFontSizePx = pageDir.size ?? config.font_size_px;
+  const effectiveCover = pageDir.cover ?? 'none';
+  const formatSpec = useMemo(() => getPageFormatSpec(effectivePageFormat), [effectivePageFormat]);
+  const templateSpec = useMemo(() => getPaperTemplateSpec(effectivePaperTpl), [effectivePaperTpl]);
+  const exactLineHeightPx = Math.max(16, Math.round(effectiveFontSizePx * config.line_height));
+  const paperCss = useMemo(
+    () => getPaperSurfaceCss(effectivePaperTpl, effectivePaperTint, theme, exactLineHeightPx),
+    [effectivePaperTpl, effectivePaperTint, theme, exactLineHeightPx],
+  );
+  const hasStyledPaper = effectivePaperTpl !== 'blank' || effectivePaperTint !== 'theme';
+  const leftPaperPadPx =
+    effectivePaperTpl === 'cornell' || effectivePaperTpl === 'cornell_grid'
+      ? 196
+      : effectivePaperTpl === 'seyes' ||
+          effectivePaperTpl === 'exam_sheet' ||
+          effectivePaperTpl === 'ecn_item' ||
+          effectivePaperTpl === 'medical_soap' ||
+          effectivePaperTpl === 'prescription'
+        ? 84
+        : undefined;
+
   useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
     if (initializedNoteIdRef.current !== note.id || content !== lastEmittedMdRef.current) {
-      el.innerHTML = markdownToWysiwygHtml(content, attachmentUrls);
+      const cleanHtmlSrc = content.replace(/<!--\s*page-style:[^>]+-->\s*/gi, '');
+      el.innerHTML = markdownToWysiwygHtml(cleanHtmlSrc, attachmentUrls);
       lastEmittedMdRef.current = content;
       initializedNoteIdRef.current = note.id;
       setSelectedImgEl(null);
@@ -687,9 +778,226 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
   const syncFromDom = () => {
     const el = editorRef.current;
     if (!el || note.is_read_only || note.is_locked) return;
-    const nextMd = wysiwygDomToMarkdown(el);
+    const bodyMd = wysiwygDomToMarkdown(el);
+    const dirMatch = contentRef.current.match(/^\s*(<!--\s*page-style:[^>]+-->)\s*/i);
+    const nextMd = dirMatch ? `${dirMatch[1]}\n\n${bodyMd}` : bodyMd;
     lastEmittedMdRef.current = nextMd;
     onChangeContent(nextMd);
+  };
+
+  const restoreOrGetWysiwygRange = (): { root: HTMLElement; sel: Selection; range: Range } | null => {
+    const root = editorRef.current;
+    if (!root || note.is_read_only || note.is_locked) return null;
+    const saved =
+      savedWysiwygRangeRef.current && root.contains(savedWysiwygRangeRef.current.commonAncestorContainer)
+        ? savedWysiwygRangeRef.current
+        : null;
+    root.focus();
+    const sel = window.getSelection();
+    if (!sel) return null;
+    if (saved) {
+      sel.removeAllRanges();
+      sel.addRange(saved);
+      savedWysiwygRangeRef.current = null;
+    }
+    if (sel.rangeCount === 0 || !root.contains(sel.anchorNode)) {
+      const r = document.createRange();
+      r.selectNodeContents(root);
+      r.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    return { root, sel, range: sel.getRangeAt(0) };
+  };
+
+  const applyWysiwygPenColor = (rawHex: string) => {
+    const hex = normalizeCssColorHex(rawHex) ?? '#dc2626';
+    const ctx = restoreOrGetWysiwygRange();
+    if (!ctx) return;
+    const { root, sel, range } = ctx;
+    if (!root.contains(range.commonAncestorContainer)) return;
+
+    if (!range.collapsed) {
+      const span = document.createElement('span');
+      span.dataset.colorHex = hex;
+      span.style.color = hex;
+      const frag = range.extractContents();
+      frag.querySelectorAll('span[data-color-hex], font[color]').forEach((child) => {
+        while (child.firstChild) child.parentNode?.insertBefore(child.firstChild, child);
+        child.parentNode?.removeChild(child);
+      });
+      span.appendChild(frag);
+      range.insertNode(span);
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(span);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+      syncFromDom();
+      return;
+    }
+
+    // If caret is inside a single word in a text node, color that word in 1 click
+    if (range.startContainer.nodeType === Node.TEXT_NODE) {
+      const txt = range.startContainer.textContent ?? '';
+      const pos = range.startOffset;
+      if (pos > 0 && pos < txt.length && !/\s/.test(txt[pos - 1]) && !/\s/.test(txt[pos])) {
+        let s = pos;
+        let e = pos;
+        while (s > 0 && !/\s/.test(txt[s - 1])) s -= 1;
+        while (e < txt.length && !/\s/.test(txt[e])) e += 1;
+        if (e > s) {
+          const wordRange = document.createRange();
+          wordRange.setStart(range.startContainer, s);
+          wordRange.setEnd(range.startContainer, e);
+          const span = document.createElement('span');
+          span.dataset.colorHex = hex;
+          span.style.color = hex;
+          span.appendChild(wordRange.extractContents());
+          wordRange.insertNode(span);
+          const afterR = document.createRange();
+          afterR.selectNodeContents(span);
+          afterR.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(afterR);
+          syncFromDom();
+          return;
+        }
+      }
+    }
+
+    setBicPenColor(hex);
+  };
+
+  const exitWysiwygColorSpan = (sel: Selection, colorEl: HTMLElement) => {
+    const spacer = document.createTextNode('\u200B');
+    colorEl.after(spacer);
+    const r = document.createRange();
+    r.setStart(spacer, 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  };
+
+  const clearWysiwygPenColor = () => {
+    setBicPenColor(null);
+    const ctx = restoreOrGetWysiwygRange();
+    if (!ctx) return;
+    const { sel, range } = ctx;
+    if (!range.collapsed) {
+      const ancestor =
+        range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.commonAncestorContainer as HTMLElement)
+          : range.commonAncestorContainer.parentElement;
+      const enclosing = ancestor?.closest('span[data-color-hex], font[color]') as HTMLElement | null;
+      if (enclosing && enclosing.textContent === range.toString()) {
+        const parent = enclosing.parentNode;
+        while (enclosing.firstChild) parent?.insertBefore(enclosing.firstChild, enclosing);
+        parent?.removeChild(enclosing);
+        syncFromDom();
+        return;
+      }
+      const frag = range.extractContents();
+      frag.querySelectorAll('span[data-color-hex], font[color]').forEach((child) => {
+        while (child.firstChild) child.parentNode?.insertBefore(child.firstChild, child);
+        child.parentNode?.removeChild(child);
+      });
+      range.insertNode(frag);
+      syncFromDom();
+      return;
+    }
+    const anchorEl =
+      sel.anchorNode?.nodeType === Node.ELEMENT_NODE
+        ? (sel.anchorNode as HTMLElement)
+        : sel.anchorNode?.parentElement ?? null;
+    const enclosing = anchorEl?.closest('span[data-color-hex], font[color]') as HTMLElement | null;
+    if (enclosing) exitWysiwygColorSpan(sel, enclosing);
+  };
+
+  const applyWysiwygWordFont = (fontId: string) => {
+    const ctx = restoreOrGetWysiwygRange();
+    if (!ctx) return;
+    const { sel, range } = ctx;
+    const family = resolveBodyFontValue(fontId);
+
+    const wrapRange = (targetRange: Range, collapseToEnd: boolean) => {
+      const span = document.createElement('span');
+      span.dataset.fontId = fontId;
+      span.style.fontFamily = family;
+      const frag = targetRange.extractContents();
+      frag.querySelectorAll('span[data-font-id]').forEach((child) => {
+        while (child.firstChild) child.parentNode?.insertBefore(child.firstChild, child);
+        child.parentNode?.removeChild(child);
+      });
+      span.appendChild(frag);
+      targetRange.insertNode(span);
+      const nextR = document.createRange();
+      nextR.selectNodeContents(span);
+      if (collapseToEnd) nextR.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(nextR);
+      syncFromDom();
+    };
+
+    if (!range.collapsed) {
+      wrapRange(range, false);
+      return;
+    }
+
+    if (range.startContainer.nodeType === Node.TEXT_NODE) {
+      const txt = range.startContainer.textContent ?? '';
+      const pos = range.startOffset;
+      if (pos > 0 && pos < txt.length && !/\s/.test(txt[pos - 1]) && !/\s/.test(txt[pos])) {
+        let s = pos;
+        let e = pos;
+        while (s > 0 && !/\s/.test(txt[s - 1])) s -= 1;
+        while (e < txt.length && !/\s/.test(txt[e])) e += 1;
+        if (e > s) {
+          const wordRange = document.createRange();
+          wordRange.setStart(range.startContainer, s);
+          wordRange.setEnd(range.startContainer, e);
+          wrapRange(wordRange, true);
+        }
+      }
+    }
+  };
+
+  const clearWysiwygWordFont = () => {
+    const ctx = restoreOrGetWysiwygRange();
+    if (!ctx) return;
+    const { sel, range } = ctx;
+    if (!range.collapsed) {
+      const ancestor =
+        range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.commonAncestorContainer as HTMLElement)
+          : range.commonAncestorContainer.parentElement;
+      const enclosing = ancestor?.closest('span[data-font-id]') as HTMLElement | null;
+      if (enclosing && enclosing.textContent === range.toString()) {
+        const parent = enclosing.parentNode;
+        while (enclosing.firstChild) parent?.insertBefore(enclosing.firstChild, enclosing);
+        parent?.removeChild(enclosing);
+        syncFromDom();
+        return;
+      }
+      const frag = range.extractContents();
+      frag.querySelectorAll('span[data-font-id]').forEach((child) => {
+        while (child.firstChild) child.parentNode?.insertBefore(child.firstChild, child);
+        child.parentNode?.removeChild(child);
+      });
+      range.insertNode(frag);
+      syncFromDom();
+      return;
+    }
+    const anchorEl =
+      sel.anchorNode?.nodeType === Node.ELEMENT_NODE
+        ? (sel.anchorNode as HTMLElement)
+        : sel.anchorNode?.parentElement ?? null;
+    const enclosing = anchorEl?.closest('span[data-font-id]') as HTMLElement | null;
+    if (enclosing) {
+      const parent = enclosing.parentNode;
+      while (enclosing.firstChild) parent?.insertBefore(enclosing.firstChild, enclosing);
+      parent?.removeChild(enclosing);
+      syncFromDom();
+    }
   };
 
   const exec = (cmd: string, val?: string) => {
@@ -705,25 +1013,6 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
     document.execCommand(cmd, false, val);
     syncFromDom();
   };
-
-  useEffect(() => {
-    if (!showMermaidTemplates) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (mermaidBtnRef.current?.contains(target) || mermaidPortalRef.current?.contains(target)) return;
-      setShowMermaidTemplates(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowMermaidTemplates(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [showMermaidTemplates]);
 
   const insertSnippetViaMarkdown = (snippet: string) => {
     const root = editorRef.current;
@@ -1302,76 +1591,18 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         <button type="button" onMouseDown={() => { const s = window.getSelection(); savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null; }} onClick={() => setShowMathBuilder(true)} title="Insérer une formule mathématique" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Sigma className="w-3.5 h-3.5" /></button>
         <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('notebook:open-algo-studio'))} title="Labo Algorithmes (Graphes, Tris, Arbres, IA, Archi)" className="p-1 rounded-md hover:opacity-80 cursor-pointer"><Network className="w-3.5 h-3.5" /></button>
         <button
-          ref={mermaidBtnRef}
           type="button"
           onMouseDown={(e) => {
             e.preventDefault();
             const s = window.getSelection();
             savedWysiwygRangeRef.current = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null;
           }}
-          onClick={(e) => {
-            if (showMermaidTemplates) {
-              setShowMermaidTemplates(false);
-              return;
-            }
-            const rect = e.currentTarget.getBoundingClientRect();
-            const estW = Math.min(540, window.innerWidth - 16);
-            setMermaidPos({
-              top: Math.max(8, Math.min(window.innerHeight - 200, rect.bottom + 6)),
-              left: Math.max(8, Math.min(window.innerWidth - estW - 8, rect.left)),
-            });
-            setShowMermaidTemplates(true);
-          }}
-          title="Modèles Mermaid (Flowchart, SQL ER, Gantt...)"
+          onClick={() => setShowMermaidBuilder(true)}
+          title="Éditeur visuel Mermaid (Flowchart, Séquence, ER, Gantt, Mindmap...)"
           className="p-1 rounded-md hover:opacity-80 cursor-pointer"
         >
           <Workflow className="w-3.5 h-3.5" />
         </button>
-
-        {showMermaidTemplates && typeof document !== 'undefined' && createPortal(
-          <div
-            ref={mermaidPortalRef}
-            data-mermaid-templates-popover="1"
-            style={{
-              position: 'fixed',
-              top: mermaidPos.top,
-              left: mermaidPos.left,
-              zIndex: 9999,
-              width: 'min(540px, calc(100vw - 16px))',
-              maxHeight: '70vh',
-              overflowY: 'auto',
-              background: theme.cardBg,
-              borderColor: theme.border,
-              color: theme.text,
-            }}
-            className="p-3 rounded-xl border shadow-2xl space-y-2"
-          >
-            <div className="flex items-center justify-between text-[11px] font-bold" style={{ color: theme.heading }}>
-              <span>Modèles Mermaid en 1 clic</span>
-              <button type="button" onClick={() => setShowMermaidTemplates(false)} className="p-0.5 rounded hover:bg-white/10 cursor-pointer">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-              {MERMAID_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => {
-                    insertSnippetViaMarkdown(`\n\`\`\`mermaid\n${tpl.code}\n\`\`\`\n`);
-                    setShowMermaidTemplates(false);
-                  }}
-                  className="text-left p-2 rounded-lg border hover:opacity-85 cursor-pointer"
-                  style={{ background: theme.appBg, borderColor: theme.border }}
-                >
-                  <div className="text-[11px] font-semibold" style={{ color: theme.accent }}>{tpl.label}</div>
-                  <div className="text-[10px] opacity-70 truncate">{tpl.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>,
-          document.body,
-        )}
 
         <div className="w-px h-4 mx-0.5" style={{ background: theme.border }} />
 
@@ -1381,8 +1612,71 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
           onOpenStickyModal={() => setShowStickyModal(true)}
           onInsertSnippet={insertSnippetViaMarkdown}
           onWrapInline={(before, after, placeholder) => {
+            const colorM = before.match(
+              /^(?:\[color:(#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}))\]|\{(r|b|v|p|o|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}):)$/i,
+            );
+            if (colorM) {
+              const shortMap: Record<string, string> = {
+                r: '#dc2626',
+                b: '#2563eb',
+                v: '#16a34a',
+                p: '#9333ea',
+                o: '#ea580c',
+              };
+              const rawToken = (colorM[1] || colorM[2] || '#dc2626').toLowerCase();
+              applyWysiwygPenColor(shortMap[rawToken] ?? rawToken);
+              return;
+            }
             const sel = window.getSelection()?.toString() || placeholder;
             insertSnippetViaMarkdown(`${before}${sel}${after}`);
+          }}
+        />
+
+        <BicPenToolbar
+          theme={theme}
+          disabled={note.is_read_only}
+          activePenColor={bicPenColor}
+          onMouseDownPreserve={() => {
+            const sel = window.getSelection();
+            savedWysiwygRangeRef.current = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
+          }}
+          onApplyColor={applyWysiwygPenColor}
+          onTogglePenMode={(hex) => {
+            if (bicPenColor) {
+              clearWysiwygPenColor();
+            } else {
+              const ctx = restoreOrGetWysiwygRange();
+              if (ctx && !ctx.range.collapsed) {
+                applyWysiwygPenColor(hex);
+              } else {
+                setBicPenColor(hex.toLowerCase());
+              }
+            }
+          }}
+          onClearColor={clearWysiwygPenColor}
+        />
+        {bicPenColor && (
+          <span
+            data-bic-active-badge="1"
+            className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full border"
+            style={{ borderColor: bicPenColor, color: bicPenColor, background: `${bicPenColor}14` }}
+          >
+            Bic actif · Échap = normal
+          </span>
+        )}
+
+        <WordFontToolbar
+          theme={theme}
+          disabled={note.is_read_only}
+          onMouseDownPreserve={() => {
+            const sel = window.getSelection();
+            savedWysiwygRangeRef.current = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
+          }}
+          onApplyWordFont={applyWysiwygWordFont}
+          onClearWordFont={clearWysiwygWordFont}
+          onApplyPageFont={(fontId) => {
+            saveNotePageStyle(note.id, { font: fontId });
+            window.dispatchEvent(new Event(NOTE_PAGE_STYLE_EVENT));
           }}
         />
 
@@ -1502,12 +1796,58 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
           </button>
         </div>
       )}
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+      <div className={`flex-1 min-h-0 overflow-y-auto ${effectiveLayoutMode === 'paged' ? 'px-1.5 sm:px-2 py-2.5' : 'px-4 sm:px-5 py-4'}`}>
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className="mx-auto w-full space-y-3"
-          style={{ maxWidth: `${config.editor_width_px}px` }}
+          className={`mx-auto w-full space-y-3 ${effectiveLayoutMode === 'paged' ? 'rounded-xl border shadow-xl py-5 px-5 transition-all' : ''}`}
+          style={{
+            maxWidth:
+              effectiveLayoutMode === 'paged'
+                ? effectivePageFormat === 'a5_notebook' || effectivePageFormat === 'bristol_a5'
+                  ? `${formatSpec.widthPx}px`
+                  : '100%'
+                : '100%',
+            minHeight: effectiveLayoutMode === 'paged' ? `${Math.round(formatSpec.heightPx * 0.88)}px` : undefined,
+            borderColor: effectiveLayoutMode === 'paged' ? (hasStyledPaper ? paperCss.ruleHex : theme.border) : undefined,
+            ...(hasStyledPaper || effectiveLayoutMode === 'paged'
+              ? {
+                  backgroundColor: paperCss.backgroundColor,
+                  color: paperCss.color,
+                  paddingLeft: leftPaperPadPx ? `${leftPaperPadPx}px` : undefined,
+                  paddingRight: hasStyledPaper ? '28px' : undefined,
+                  paddingTop: hasStyledPaper && effectiveLayoutMode !== 'paged' ? '22px' : undefined,
+                  paddingBottom: hasStyledPaper && effectiveLayoutMode !== 'paged' ? '22px' : undefined,
+                  borderRadius: '14px',
+                }
+              : {}),
+          }}
         >
+          {effectiveCover !== 'none' && (
+            <div className="mb-4">
+              <NotebookCoverCard
+                coverId={effectiveCover}
+                title={title}
+                subtitle={pageDir.coverSub}
+                fontFamily={effectiveFontFamily}
+                maxWidthPx={
+                  effectiveLayoutMode === 'paged'
+                    ? effectivePageFormat === 'a5_notebook' || effectivePageFormat === 'bristol_a5'
+                      ? formatSpec.widthPx
+                      : 2400
+                    : 2400
+                }
+              />
+            </div>
+          )}
+          {(effectiveLayoutMode === 'paged' || hasStyledPaper) && (
+            <div
+              className="flex items-center justify-between text-[10.5px] pb-1.5 mb-1 border-b opacity-75"
+              style={{ borderColor: paperCss.ruleHex, color: paperCss.color }}
+            >
+              <span>Mode {effectiveLayoutMode === 'paged' ? 'Pages' : 'Continu'} · {formatSpec.shortLabel}</span>
+              <span className="font-semibold">{templateSpec.label}</span>
+            </div>
+          )}
           <input
             type="text"
             value={title}
@@ -1516,8 +1856,8 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             placeholder="Titre de la note..."
             className={`notes-title-input w-full text-2xl font-bold bg-transparent outline-none focus:outline-none focus-visible:outline-none border-b pb-2 ${!toolbarExpanded ? 'pr-36' : ''}`}
             style={{
-              color: theme.heading,
-              borderColor: theme.border,
+              color: hasStyledPaper ? paperCss.color : theme.heading,
+              borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border,
               fontFamily: config.font_heading,
             }}
           />
@@ -1760,7 +2100,81 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
                   return;
                 }
               }
+              if (e.key === 'Escape' && bicPenColor) {
+                e.preventDefault();
+                clearWysiwygPenColor();
+                return;
+              }
               const ctrl = e.ctrlKey || e.metaKey;
+              if (
+                bicPenColor &&
+                !ctrl &&
+                !e.altKey &&
+                !e.metaKey &&
+                !note.is_read_only &&
+                !note.is_locked &&
+                e.key.length === 1
+              ) {
+                const root = editorRef.current;
+                const sel = window.getSelection();
+                if (root && sel && sel.isCollapsed && sel.anchorNode && root.contains(sel.anchorNode)) {
+                  const anchorEl =
+                    sel.anchorNode.nodeType === Node.ELEMENT_NODE
+                      ? (sel.anchorNode as HTMLElement)
+                      : sel.anchorNode.parentElement;
+                  const curSpan = anchorEl?.closest('span[data-color-hex]') as HTMLElement | null;
+                  if (curSpan && curSpan.dataset.colorHex?.toLowerCase() === bicPenColor.toLowerCase()) {
+                    // Let browser type natively inside matching color span
+                  } else {
+                    e.preventDefault();
+                    const range = sel.getRangeAt(0);
+                    const span = document.createElement('span');
+                    span.dataset.colorHex = bicPenColor;
+                    span.style.color = bicPenColor;
+                    const txtNode = document.createTextNode(e.key);
+                    span.appendChild(txtNode);
+                    if (curSpan && sel.isCollapsed) {
+                      const tailRange = document.createRange();
+                      tailRange.setStart(range.startContainer, range.startOffset);
+                      tailRange.setEndAfter(curSpan.lastChild ?? curSpan);
+                      const tailFrag = tailRange.extractContents();
+                      if (tailFrag.textContent && tailFrag.textContent.length > 0) {
+                        const afterSpan = document.createElement('span');
+                        afterSpan.dataset.colorHex = curSpan.dataset.colorHex || '';
+                        if (curSpan.style.color) afterSpan.style.color = curSpan.style.color;
+                        afterSpan.appendChild(tailFrag);
+                        curSpan.after(span, afterSpan);
+                      } else {
+                        curSpan.after(span);
+                      }
+                      if (!curSpan.textContent) curSpan.remove();
+                    } else {
+                      range.deleteContents();
+                      if (range.startContainer === root) {
+                        const p = document.createElement('p');
+                        p.appendChild(span);
+                        root.appendChild(p);
+                      } else {
+                        const hostP = anchorEl?.closest('p, div, li, td, th, blockquote, h1, h2, h3, h4, h5, h6');
+                        range.insertNode(span);
+                        if (hostP && hostP !== root) {
+                          const loneBr = Array.from(hostP.childNodes).find(
+                            (n) => n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName.toLowerCase() === 'br',
+                          );
+                          if (loneBr && loneBr === hostP.lastChild) loneBr.remove();
+                        }
+                      }
+                    }
+                    const nextR = document.createRange();
+                    nextR.setStart(txtNode, txtNode.length);
+                    nextR.collapse(true);
+                    sel.removeAllRanges();
+                    sel.addRange(nextR);
+                    syncFromDom();
+                    return;
+                  }
+                }
+              }
               const k = e.key.toLowerCase();
               if (
                 e.altKey &&
@@ -1980,10 +2394,17 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
             }}
             className="min-h-[380px] outline-none prose prose-sm max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:my-2.5 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:my-2 [&_blockquote]:border-l-4 [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:my-2 [&_pre]:p-3 [&_pre]:rounded-xl [&_pre]:font-mono [&_pre]:text-[13px] [&_pre]:overflow-x-auto [&_pre]:my-2 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:p-2 [&_td]:border [&_td]:p-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6"
             style={{
-              color: theme.text,
-              fontFamily: config.font_body,
-              fontSize: `${config.font_size_px}px`,
-              lineHeight: config.line_height,
+              color: hasStyledPaper ? paperCss.color : theme.text,
+              fontFamily: effectiveFontFamily,
+              fontSize: `${effectiveFontSizePx}px`,
+              lineHeight: hasStyledPaper ? `${exactLineHeightPx}px` : config.line_height,
+              ...(hasStyledPaper
+                ? {
+                    backgroundImage: paperCss.backgroundImage,
+                    backgroundSize: paperCss.backgroundSize,
+                    backgroundPosition: '0 0',
+                  }
+                : {}),
             }}
           />
         </div>
@@ -2081,12 +2502,38 @@ export const NoteWysiwygEditor: React.FC<NoteWysiwygEditorProps> = ({
         </React.Suspense>
       )}
 
+      {showMermaidBuilder && (
+        <React.Suspense fallback={null}>
+          <MermaidBuilderModal
+            theme={theme}
+            onInsert={insertSnippetViaMarkdown}
+            onClose={() => setShowMermaidBuilder(false)}
+          />
+        </React.Suspense>
+      )}
+
       {showCodePicker && (
         <CodeBlockPickerModal
           theme={theme}
           onInsert={insertSnippetViaMarkdown}
+          onOpenInCodeMirror={(langId, snippet) => setCodeIdeInit({ lang: langId, code: snippet })}
           onClose={() => setShowCodePicker(false)}
         />
+      )}
+
+      {codeIdeInit && (
+        <React.Suspense fallback={null}>
+          <CodeBlockEditorModal
+            theme={theme}
+            initialLang={codeIdeInit.lang}
+            initialCode={codeIdeInit.code}
+            mode="insert"
+            onSave={(nextCode, nextLang) =>
+              insertSnippetViaMarkdown(`\n\`\`\`${nextLang}\n${nextCode}\n\`\`\`\n`)
+            }
+            onClose={() => setCodeIdeInit(null)}
+          />
+        </React.Suspense>
       )}
 
       {showStickyModal && (

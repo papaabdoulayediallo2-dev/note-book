@@ -15,10 +15,12 @@ import {
   Target,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { notesApi } from '../api';
-import type { NoteRecord } from '../types';
+import type { NoteFolder, NoteRecord } from '../types';
 import { parseInlineMarkdown, serializeQcmBlock } from '../utils/markdownEngine';
 import { computeConcoursDiscordanceScore } from '../utils/medicalSuiteEngine';
 import type { NotesThemePreset } from '../utils/tagIconsCatalog';
@@ -126,6 +128,7 @@ interface ExamAttempt {
 
 interface NoteFlashcardsModalProps {
   notes: NoteRecord[];
+  folders?: NoteFolder[];
   activeNoteId: string | null;
   attachmentUrls?: Record<string, string>;
   theme: NotesThemePreset;
@@ -135,6 +138,7 @@ interface NoteFlashcardsModalProps {
 
 export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
   notes,
+  folders = [],
   activeNoteId,
   attachmentUrls,
   theme,
@@ -178,22 +182,62 @@ export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
   const [autoExtractList, setAutoExtractList] = useState<AutoExtractedFlashcard[] | null>(null);
   const [autoSelectedIdx, setAutoSelectedIdx] = useState<Record<number, boolean>>({});
 
-  // Exam timer states
-  const [examMinutes, setExamMinutes] = useState<number>(5);
+  // Exam timer & Multi-dossier Épreuve Blanche states
+  const [examMinutes, setExamMinutes] = useState<number>(20);
   const [examRunning, setExamRunning] = useState(false);
   const [examFinished, setExamFinished] = useState(false);
-  const [examRemainingSec, setExamRemainingSec] = useState(300);
+  const [examRemainingSec, setExamRemainingSec] = useState(1200);
   const [examAttempts, setExamAttempts] = useState<ExamAttempt[]>([]);
+  const [examFolderIds, setExamFolderIds] = useState<string[]>([]);
+  const [examDpQcmOnly, setExamDpQcmOnly] = useState<boolean>(false);
+
+  // Hands-free SM-2 Audio mode states
+  const [audioLoopActive, setAudioLoopActive] = useState(false);
+  const [audioPauseSec, setAudioPauseSec] = useState<number>(4);
+  const [audioPhaseLabel, setAudioPhaseLabel] = useState<string>('');
+  const audioTimerRef = useRef<number | null>(null);
+
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const ankiInputRef = useRef<HTMLInputElement | null>(null);
   const [occSrcCache, setOccSrcCache] = useState<Record<string, string>>(() => ({
     ...(attachmentUrls ?? {}),
   }));
 
-  const allScopeCards = useMemo(
-    () => extractFlashcards(notes, scope === 'active' ? activeNoteId : null),
-    [notes, scope, activeNoteId],
-  );
+  const availableExamFolders = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of notes) {
+      if (n.is_trashed || n.is_locked) continue;
+      const fid = n.folder_id || '__root__';
+      counts.set(fid, (counts.get(fid) || 0) + 1);
+    }
+    const items: Array<{ id: string; name: string; count: number }> = [];
+    counts.forEach((count, fid) => {
+      if (fid === '__root__') {
+        items.push({ id: '__root__', name: 'Notes racine', count });
+      } else {
+        const f = folders.find((fl) => fl.id === fid);
+        items.push({ id: fid, name: f?.name || fid, count });
+      }
+    });
+    return items.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  }, [notes, folders]);
+
+  const effectiveScopeNotes = useMemo(() => {
+    if (studyMode === 'exam' && examFolderIds.length > 0) {
+      const sel = new Set(examFolderIds);
+      return notes.filter((n) => sel.has(n.folder_id || '__root__'));
+    }
+    return notes;
+  }, [studyMode, examFolderIds, notes]);
+
+  const allScopeCards = useMemo(() => {
+    const useActive = studyMode === 'exam' && examFolderIds.length > 0 ? null : scope === 'active' ? activeNoteId : null;
+    let extracted = extractFlashcards(effectiveScopeNotes, useActive);
+    if (studyMode === 'exam' && examDpQcmOnly) {
+      extracted = extracted.filter((c) => c.kind === 'qcm');
+    }
+    return extracted;
+  }, [effectiveScopeNotes, scope, activeNoteId, studyMode, examFolderIds, examDpQcmOnly]);
 
   const weakCount = useMemo(
     () => allScopeCards.filter((c) => Boolean(outcomesMap[c.id]?.isWeak)).length,
@@ -211,6 +255,81 @@ export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
   }, [allScopeCards, weakOnly, dueOnly, studyMode, progressMap, outcomesMap]);
 
   const current = cards[Math.min(cardIdx, Math.max(0, cards.length - 1))] ?? null;
+
+  const stopHandsFreeAudio = () => {
+    if (audioTimerRef.current !== null) {
+      window.clearTimeout(audioTimerRef.current);
+      audioTimerRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setAudioPhaseLabel('');
+  };
+
+  useEffect(() => {
+    if (!audioLoopActive || studyMode !== 'sm2' || !current) {
+      stopHandsFreeAudio();
+      return;
+    }
+    let cancelled = false;
+    const cleanSpeech = (txt: string) =>
+      txt.replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`#>]/g, ' ').replace(/\s+/g, ' ').trim();
+    const synth = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
+
+    const speakUtterance = (text: string, onDone: () => void) => {
+      if (cancelled) return;
+      if (!synth) {
+        audioTimerRef.current = window.setTimeout(onDone, 1800);
+        return;
+      }
+      try {
+        synth.cancel();
+        const u = new SpeechSynthesisUtterance(cleanSpeech(text));
+        u.lang = 'fr-FR';
+        u.rate = 1.02;
+        u.onend = () => {
+          if (!cancelled) onDone();
+        };
+        u.onerror = () => {
+          if (!cancelled) onDone();
+        };
+        synth.speak(u);
+      } catch {
+        audioTimerRef.current = window.setTimeout(onDone, 1800);
+      }
+    };
+
+    setRevealed(false);
+    setAudioPhaseLabel('Lecture question…');
+    speakUtterance(current.question, () => {
+      if (cancelled) return;
+      setAudioPhaseLabel(`Réflexion (${audioPauseSec}s)…`);
+      audioTimerRef.current = window.setTimeout(() => {
+        if (cancelled) return;
+        setRevealed(true);
+        setAudioPhaseLabel('Lecture réponse…');
+        speakUtterance(current.answer, () => {
+          if (cancelled) return;
+          setAudioPhaseLabel('Carte suivante…');
+          audioTimerRef.current = window.setTimeout(() => {
+            if (cancelled) return;
+            setRevealed(false);
+            setCardIdx((i) => (cards.length > 0 ? (i + 1) % cards.length : 0));
+          }, 1400);
+        });
+      }, Math.max(1, audioPauseSec) * 1000);
+    });
+
+    return () => {
+      cancelled = true;
+      stopHandsFreeAudio();
+    };
+  }, [audioLoopActive, studyMode, current?.id, audioPauseSec, cards.length]);
 
   useEffect(() => {
     const raw = current?.occlusion?.imageSrc;
@@ -609,6 +728,27 @@ export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
   const examTotalPoints = Number(
     examAttempts.reduce((sum, a) => sum + (a.points ?? (a.correct ? 1 : 0)), 0).toFixed(2),
   );
+  const examScoreOutOf20 =
+    examAttempts.length > 0 ? Math.round((examTotalPoints / examAttempts.length) * 200) / 10 : 0;
+
+  const examTagBreakdown = useMemo(() => {
+    const map = new Map<string, { total: number; pts: number }>();
+    for (const att of examAttempts) {
+      const n = notes.find((x) => x.id === att.card.noteId);
+      const disc = n?.tags && n.tags.length > 0 ? `#${n.tags[0]}` : att.card.noteTitle;
+      const cur = map.get(disc) ?? { total: 0, pts: 0 };
+      cur.total += 1;
+      cur.pts += att.points ?? (att.correct ? 1 : 0);
+      map.set(disc, cur);
+    }
+    return Array.from(map.entries()).map(([discipline, v]) => ({
+      discipline,
+      total: v.total,
+      pts: Math.round(v.pts * 100) / 100,
+      pct: Math.round((v.pts / Math.max(1, v.total)) * 100),
+      outOf20: Math.round((v.pts / Math.max(1, v.total)) * 200) / 10,
+    }));
+  }, [examAttempts, notes]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
@@ -763,10 +903,37 @@ export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
               </button>
             )}
             {studyMode === 'sm2' && (
-              <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
-                <input type="checkbox" checked={dueOnly} onChange={(e) => { setDueOnly(e.target.checked); setCardIdx(0); }} />
-                <span>Uniquement à réviser</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
+                  <input type="checkbox" checked={dueOnly} onChange={(e) => { setDueOnly(e.target.checked); setCardIdx(0); }} />
+                  <span>Uniquement à réviser</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setAudioLoopActive((a) => !a)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    borderColor: audioLoopActive ? '#10b981' : theme.border,
+                    background: audioLoopActive ? 'rgba(16,185,129,0.16)' : theme.cardBg,
+                    color: audioLoopActive ? '#10b981' : theme.muted,
+                  }}
+                  title="Révision Audio mains-libres (lit question → pause → réponse)"
+                >
+                  {audioLoopActive ? <Volume2 className="w-3 h-3 animate-pulse" /> : <VolumeX className="w-3 h-3" />}
+                  {audioLoopActive ? audioPhaseLabel || 'Audio actif' : 'Audio mains-libres'}
+                </button>
+                <select
+                  value={audioPauseSec}
+                  onChange={(e) => setAudioPauseSec(Number(e.target.value))}
+                  className="px-1.5 py-0.5 rounded border text-[10.5px] bg-transparent outline-none"
+                  style={{ borderColor: theme.border, color: theme.muted }}
+                  title="Pause entre question et réponse"
+                >
+                  {[2, 3, 4, 5, 8].map((s) => (
+                    <option key={s} value={s}>Pause {s}s</option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
 
@@ -1284,32 +1451,96 @@ export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
               </div>
             </div>
           ) : studyMode === 'exam' && !examRunning && !examFinished ? (
-            <div className="p-6 rounded-2xl border text-center space-y-3" style={{ background: theme.appBg, borderColor: theme.border }}>
-              <Clock className="w-8 h-8 mx-auto" style={{ color: theme.accent }} />
-              <div className="text-base font-bold" style={{ color: theme.heading }}>
-                Prêt pour l&apos;examen chronométré ?
+            <div className="p-6 rounded-2xl border space-y-4" style={{ background: theme.appBg, borderColor: theme.border }}>
+              <div className="text-center space-y-2">
+                <Clock className="w-8 h-8 mx-auto" style={{ color: theme.accent }} />
+                <div className="text-base font-bold" style={{ color: theme.heading }}>
+                  Épreuve Blanche Multi-Dossiers (QCM + Dossiers Progressifs / 20)
+                </div>
+                <p className="opacity-80">
+                  {cards.length} question(s) sélectionnées · Durée : {examMinutes} minutes · Barème par discordances sur 20.
+                </p>
               </div>
-              <p className="opacity-80">
-                {cards.length} question(s) (QCM et textes à trous) en {examMinutes} minutes avec correction complète à la fin.
-              </p>
-              <button
-                type="button"
-                onClick={startExam}
-                className="px-4 py-2 rounded-xl text-white font-semibold cursor-pointer"
-                style={{ background: theme.accent }}
-              >
-                Lancer l&apos;épreuve
-              </button>
+
+              {availableExamFolders.length > 0 && (
+                <div className="p-3.5 rounded-xl border space-y-2" style={{ background: theme.cardBg, borderColor: theme.border }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-bold" style={{ color: theme.heading }}>
+                      Filtrer les dossiers / items ({examFolderIds.length === 0 ? 'Tous' : `${examFolderIds.length} sélectionné(s)`})
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={examDpQcmOnly}
+                        onChange={(e) => { setExamDpQcmOnly(e.target.checked); setCardIdx(0); }}
+                      />
+                      <span>Uniquement DP + QCM (Concours)</span>
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setExamFolderIds([]); setCardIdx(0); }}
+                      className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer"
+                      style={{
+                        borderColor: examFolderIds.length === 0 ? theme.accent : theme.border,
+                        background: examFolderIds.length === 0 ? theme.accentSoft : 'transparent',
+                        color: examFolderIds.length === 0 ? theme.accent : theme.text,
+                      }}
+                    >
+                      Tous les dossiers
+                    </button>
+                    {availableExamFolders.map((f) => {
+                      const active = examFolderIds.includes(f.id);
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => {
+                            setExamFolderIds((prev) =>
+                              prev.includes(f.id) ? prev.filter((x) => x !== f.id) : [...prev, f.id],
+                            );
+                            setCardIdx(0);
+                          }}
+                          className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer"
+                          style={{
+                            borderColor: active ? theme.accent : theme.border,
+                            background: active ? theme.accentSoft : 'transparent',
+                            color: active ? theme.accent : theme.text,
+                          }}
+                        >
+                          {active ? '✓ ' : ''}{f.name} ({f.count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  disabled={cards.length === 0}
+                  onClick={startExam}
+                  className="px-5 py-2 rounded-xl text-white font-semibold cursor-pointer disabled:opacity-40"
+                  style={{ background: theme.accent }}
+                >
+                  Lancer l&apos;épreuve ({cards.length} questions)
+                </button>
+              </div>
             </div>
           ) : studyMode === 'exam' && examFinished ? (
             <div className="space-y-4">
               <div className="p-5 rounded-2xl border text-center space-y-2" style={{ background: theme.appBg, borderColor: theme.accent }}>
                 <Award className="w-8 h-8 mx-auto" style={{ color: '#f59e0b' }} />
-                <div className="text-lg font-bold" style={{ color: theme.heading }}>
-                  Note finale : {examScoreCount} / {Math.max(1, examAttempts.length)} ({Math.round((examScoreCount / Math.max(1, examAttempts.length)) * 100)}%)
+                <div className="text-2xl font-extrabold font-mono" style={{ color: theme.accent }}>
+                  {examScoreOutOf20} / 20
+                </div>
+                <div className="text-sm font-bold" style={{ color: theme.heading }}>
+                  {examScoreCount} / {Math.max(1, examAttempts.length)} sans faute ({Math.round((examScoreCount / Math.max(1, examAttempts.length)) * 100)}%)
                   {examTotalPoints !== examScoreCount && (
                     <span className="ml-2 text-xs font-mono" style={{ color: theme.accent }}>
-                      · Barème Discordances : {examTotalPoints} / {Math.max(1, examAttempts.length)} pts
+                      · Score pondéré discordances : {examTotalPoints} pts
                     </span>
                   )}
                 </div>
@@ -1317,6 +1548,23 @@ export const NoteFlashcardsModal: React.FC<NoteFlashcardsModalProps> = ({
                   Temps restant : {formatTimerSec(examRemainingSec)}
                 </div>
               </div>
+              {examTagBreakdown.length > 0 && (
+                <div className="p-3.5 rounded-xl border space-y-2" style={{ background: theme.appBg, borderColor: theme.border }}>
+                  <div className="font-bold text-[11.5px]" style={{ color: theme.heading }}>
+                    Bilan par discipline / matière
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {examTagBreakdown.map((b) => (
+                      <div key={b.discipline} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px]" style={{ background: theme.cardBg, borderColor: theme.border }}>
+                        <span className="font-semibold truncate">{b.discipline}</span>
+                        <span className="font-mono font-bold" style={{ color: b.outOf20 >= 12 ? '#10b981' : b.outOf20 >= 8 ? '#f59e0b' : '#ef4444' }}>
+                          {b.outOf20}/20 ({b.pct}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="space-y-2">
                 {examAttempts.map((att, idx) => (
                   <div

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlarmClock,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Code2,
   Copy,
   Crop,
   ExternalLink,
@@ -36,13 +37,20 @@ import {
   hasRtlCharacters,
   parseInlineMarkdown,
   parseMarkdownBlocks,
-  tokenizeCodeLine,
   type InlineSegment,
   type MarkdownBlock,
   type NoteImageMeta,
   type StickyNoteItem,
 } from '../utils/markdownEngine';
-import type { NotesThemePreset } from '../utils/tagIconsCatalog';
+import { resolveBodyFontCssProps, resolveBodyFontValue, type NotesThemePreset } from '../utils/tagIconsCatalog';
+import {
+  getCodeLanguageLabel,
+  tokenizeCodeBlockLines,
+} from '../utils/codeMirrorLanguages';
+import { NotebookCoverCard } from './NotebookCoverCard';
+const CodeBlockEditorModal = React.lazy(() =>
+  import('./CodeBlockEditorModal').then((m) => ({ default: m.CodeBlockEditorModal })),
+);
 import {
   applyDbAutomationsOnRowChange,
   queryDbRows,
@@ -50,6 +58,21 @@ import {
   type NotionDatabase,
 } from '../utils/relationalDbEngine';
 import { resolveDynamicEmbed, resolveNoteByTitleOrAlias } from '../utils/wikiFeatures';
+import {
+  computeCharsPerLine,
+  computeLinesPerPage,
+  getPageFormatSpec,
+  getPaperSurfaceCss,
+  getPaperTemplateSpec,
+  NOTE_PAGE_STYLE_EVENT,
+  resolveEffectiveNotePageDirective,
+  splitMarkdownIntoPages,
+  type NotebookCoverId,
+  type PageFormatId,
+  type PageLayoutMode,
+  type PaperTemplateId,
+  type PaperTintId,
+} from '../utils/inkNotebookEngine';
 import { InlineMathSpan, MathBlockView, MermaidBlockView } from './MathMermaidRenderer';
 const DbViewsRenderer = React.lazy(() =>
   import('./DbViewsRenderer').then((m) => ({ default: m.DbViewsRenderer })),
@@ -75,6 +98,9 @@ const DossierProgressifBlockView = React.lazy(() =>
 const OcclusionBlockView = React.lazy(() =>
   import('./OcclusionBlockView').then((m) => ({ default: m.OcclusionBlockView })),
 );
+const ImageCompareBlockView = React.lazy(() =>
+  import('./ImageCompareBlockView').then((m) => ({ default: m.ImageCompareBlockView })),
+);
 import { NoteWordImage } from './NoteWordImage';
 import { QcmBlockView } from './QcmBlockView';
 import { StickyNoteCard } from './StickyNoteModal';
@@ -82,6 +108,55 @@ import { StickyNoteCard } from './StickyNoteModal';
 const AlgoBlockView = React.lazy(() =>
   import('./AlgoBlockView').then((m) => ({ default: m.AlgoBlockView })),
 );
+
+export const RuledGridSnapBlock: React.FC<{
+  stepPx: number;
+  enabled: boolean;
+  opaqueBg?: string;
+  children: React.ReactNode;
+}> = ({ stepPx, enabled, opaqueBg, children }) => {
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const [padBottom, setPadBottom] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!enabled || stepPx <= 0) {
+      setPadBottom(0);
+      return;
+    }
+    const el = innerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h <= 0) {
+        setPadBottom(0);
+        return;
+      }
+      const rem = h % stepPx;
+      const nextPad = rem === 0 ? 0 : stepPx - rem;
+      setPadBottom((prev) => (prev === nextPad ? prev : nextPad));
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [enabled, stepPx, children]);
+
+  if (!enabled) return <>{children}</>;
+
+  return (
+    <div style={{ paddingBottom: padBottom > 0 ? `${padBottom}px` : undefined }}>
+      <div
+        ref={innerRef}
+        className="flow-root"
+        style={opaqueBg ? { backgroundColor: opaqueBg, borderRadius: '10px' } : undefined}
+      >
+        {children}
+      </div>
+    </div>
+  );
+};
 
 interface NoteMarkdownRendererProps {
   note: NoteRecord;
@@ -103,7 +178,7 @@ interface NoteMarkdownRendererProps {
   allNotes?: NoteRecord[];
   onSortTableColumn?: (tableLineIndex: number, colIdx: number, dir: 'asc' | 'desc') => void;
   onUpdateImageLayout?: (lineIndex: number, patch: Partial<NoteImageMeta>) => void;
-  onUpdateCodeBlock?: (lineIndex: number, nextCode: string) => void;
+  onUpdateCodeBlock?: (lineIndex: number, nextCode: string, nextLang?: string) => void;
   onEditOcclusion?: (code: string, lineIndex: number, resolvedSrc: string) => void;
   onPlayAudioTimestamp?: (attachmentId: string, seconds: number, label: string) => void;
   transclusionDepth?: number;
@@ -111,6 +186,7 @@ interface NoteMarkdownRendererProps {
   notionDatabases?: NotionDatabase[];
   onRunActionButton?: (actionType: string, payload: string, label: string) => void;
   onSaveDatabases?: (next: NotionDatabase[]) => Promise<void>;
+  onInsertPageBreak?: () => void;
 }
 
 export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.memo(({
@@ -141,17 +217,97 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
   notionDatabases = [],
   onRunActionButton,
   onSaveDatabases,
+  onInsertPageBreak,
 }) => {
   const [collapsedSections, setCollapsedSections] = useState<Record<number, boolean>>({});
   const [collapsedLists, setCollapsedLists] = useState<Record<number, boolean>>({});
   const [copiedLine, setCopiedLine] = useState<number | null>(null);
+  const [editingCodeBlock, setEditingCodeBlock] = useState<{
+    lineIndex: number;
+    lang: string;
+    code: string;
+  } | null>(null);
   const [revealedClozes, setRevealedClozes] = useState<Record<string, boolean>>({});
   const [revealedFlashcards, setRevealedFlashcards] = useState<Record<number, boolean>>({});
   const [tableSortState, setTableSortState] = useState<Record<number, { col: number; dir: 'asc' | 'desc' }>>({});
 
-  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+  const [pageStyleRev, setPageStyleRev] = useState(0);
+  useEffect(() => {
+    const handler = () => setPageStyleRev((r) => r + 1);
+    window.addEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+    return () => window.removeEventListener(NOTE_PAGE_STYLE_EVENT, handler);
+  }, []);
+
+  const pageDir = useMemo(() => resolveEffectiveNotePageDirective(note.id, content), [note.id, content, pageStyleRev]);
+  const layoutMode: PageLayoutMode = pageDir.mode ?? config.page_layout_mode ?? 'continuous';
+  const pageFormat: PageFormatId = (pageDir.format ?? config.page_format ?? 'a4_portrait') as PageFormatId;
+  const paperTemplate: PaperTemplateId = (pageDir.template ?? config.paper_template ?? 'blank') as PaperTemplateId;
+  const paperTint: PaperTintId = (pageDir.tint ?? config.paper_tint ?? 'theme') as PaperTintId;
+  const effectiveFontFamily = resolveBodyFontValue(pageDir.font, config.font_body);
+  const effectiveFontSizePx = pageDir.size ?? config.font_size_px;
+  const effectiveCover: NotebookCoverId = pageDir.cover ?? 'none';
+  const formatSpec = useMemo(() => getPageFormatSpec(pageFormat), [pageFormat]);
+  const templateSpec = useMemo(() => getPaperTemplateSpec(paperTemplate), [paperTemplate]);
+  const exactLineHeightPx = Math.max(16, Math.round(effectiveFontSizePx * config.line_height));
+  const paperCss = useMemo(
+    () => getPaperSurfaceCss(paperTemplate, paperTint, theme, exactLineHeightPx),
+    [paperTemplate, paperTint, theme, exactLineHeightPx],
+  );
+  const hasStyledPaper = paperTemplate !== 'blank' || paperTint !== 'theme';
+  const isRuledPaper =
+    hasStyledPaper &&
+    [
+      'lined_narrow',
+      'lined_wide',
+      'seyes',
+      'cornell',
+      'cornell_grid',
+      'exam_sheet',
+      'two_columns',
+      'checklist_tracker',
+      'ecn_item',
+      'bristol',
+      'medical_soap',
+      'prescription',
+    ].includes(paperTemplate);
+  const displayContent = useMemo(
+    () => content.replace(/<!--\s*page-style:[^>]+-->\s*/gi, ''),
+    [content],
+  );
+
+  const leftPaperPadPx =
+    paperTemplate === 'cornell' || paperTemplate === 'cornell_grid'
+      ? 196
+      : paperTemplate === 'seyes' ||
+          paperTemplate === 'exam_sheet' ||
+          paperTemplate === 'ecn_item' ||
+          paperTemplate === 'medical_soap' ||
+          paperTemplate === 'prescription'
+        ? 84
+        : 24;
+  const wordLinesPerPage = useMemo(
+    () => computeLinesPerPage(pageFormat, exactLineHeightPx, 115),
+    [pageFormat, exactLineHeightPx],
+  );
+  const wordCharsPerLine = useMemo(
+    () => computeCharsPerLine(pageFormat, effectiveFontSizePx, leftPaperPadPx),
+    [pageFormat, effectiveFontSizePx, leftPaperPadPx],
+  );
+
+  const blocks = useMemo(() => parseMarkdownBlocks(displayContent), [displayContent]);
   const sections = useMemo(() => groupBlocksIntoSections(blocks), [blocks]);
-  const tocHeadings = useMemo(() => extractHeadingsToc(content), [content]);
+  const pagedContentList = useMemo(
+    () =>
+      layoutMode === 'paged'
+        ? splitMarkdownIntoPages(content, pageFormat, true, wordLinesPerPage, wordCharsPerLine)
+        : [],
+    [layoutMode, content, pageFormat, wordLinesPerPage, wordCharsPerLine],
+  );
+  const pagedSectionsList = useMemo(
+    () => pagedContentList.map((pgMd) => groupBlocksIntoSections(parseMarkdownBlocks(pgMd))),
+    [pagedContentList],
+  );
+  const tocHeadings = useMemo(() => extractHeadingsToc(displayContent), [displayContent]);
 
   const isRtl =
     note.direction === 'rtl' || (note.direction === 'auto' && hasRtlCharacters(content));
@@ -272,6 +428,12 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
               {renderInline(seg.children, k)}
             </span>
           );
+        case 'font':
+          return (
+            <span key={k} data-font-id={seg.fontId} style={resolveBodyFontCssProps(seg.fontId)}>
+              {renderInline(seg.children, k)}
+            </span>
+          );
         case 'badge': {
           const toneColors: Record<string, { bg: string; fg: string }> = {
             green: { bg: 'rgba(16,185,129,0.18)', fg: '#10b981' },
@@ -354,7 +516,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
           return (
             <code
               key={k}
-              className="px-1.5 py-0.5 rounded text-[0.88em]"
+              className={`px-1.5 ${isRuledPaper ? 'py-0 leading-tight' : 'py-0.5'} rounded text-[0.88em]`}
               style={{
                 background: theme.codeBg,
                 color: theme.accent,
@@ -412,7 +574,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
               key={k}
               type="button"
               onClick={() => onClickWikiLink(seg.target, seg.section)}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.94em] font-medium cursor-pointer hover:opacity-85"
+              className={`inline-flex items-center gap-1 px-1.5 ${isRuledPaper ? 'py-0 leading-tight' : 'py-0.5'} rounded text-[0.94em] font-medium cursor-pointer hover:opacity-85`}
               style={{ background: theme.accentSoft, color: theme.accent }}
               title={`Ouvrir la note : ${seg.target}${seg.section ? ` (#${seg.section})` : ''}`}
             >
@@ -466,7 +628,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
               key={k}
               type="button"
               onClick={() => onClickTag(seg.tag)}
-              className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.84em] font-semibold mx-0.5 cursor-pointer hover:opacity-85"
+              className={`inline-flex items-center px-2 ${isRuledPaper ? 'py-0 leading-tight align-baseline' : 'py-0.5'} rounded-full text-[0.84em] font-semibold mx-0.5 cursor-pointer hover:opacity-85`}
               style={{ background: theme.accentSoft, color: theme.accent }}
             >
               #{seg.tag}
@@ -476,9 +638,9 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
     });
 
   const renderBlock = (block: MarkdownBlock, keyPrefix: string) => {
-    const spacingStyle: React.CSSProperties = {
-      marginBottom: `${config.paragraph_spacing_px}px`,
-    };
+    const spacingStyle: React.CSSProperties = isRuledPaper
+      ? { marginTop: 0, marginBottom: `${exactLineHeightPx}px`, lineHeight: `${exactLineHeightPx}px` }
+      : { marginBottom: `${config.paragraph_spacing_px}px` };
 
     switch (block.type) {
       case 'heading':
@@ -488,7 +650,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
           <hr
             key={keyPrefix}
             className="my-5 border-t"
-            style={{ borderColor: theme.border }}
+            style={{ borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border }}
           />
         );
       case 'math':
@@ -518,7 +680,7 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
             </React.Suspense>
           );
         }
-        if (langLc === 'variation') {
+        if (langLc === 'variation' || langLc === 'variations') {
           return (
             <React.Suspense key={keyPrefix} fallback={null}>
               <VariationTableBlockView code={block.code} theme={theme} />
@@ -572,6 +734,26 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
             </React.Suspense>
           );
         }
+        if (langLc === 'compare' || langLc === 'comparer') {
+          return (
+            <React.Suspense
+              key={keyPrefix}
+              fallback={
+                <div className="p-3 rounded-xl border text-xs my-2" style={{ borderColor: theme.border, color: theme.muted }}>
+                  Chargement du comparateur d&apos;imagerie…
+                </div>
+              }
+            >
+              <ImageCompareBlockView
+                code={block.code}
+                note={note}
+                attachmentUrls={attachmentUrls}
+                onLoadAttachmentPreview={onLoadAttachmentPreview}
+                theme={theme}
+              />
+            </React.Suspense>
+          );
+        }
         if (langLc === 'algo' || langLc === 'algorithme') {
           return (
             <React.Suspense
@@ -595,6 +777,8 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
             </React.Suspense>
           );
         }
+        const codeLines = block.code.split(/\r?\n/);
+        const tokenizedLines = tokenizeCodeBlockLines(codeLines, block.lang);
         return (
           <div
             key={keyPrefix}
@@ -606,47 +790,78 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
               className="flex items-center justify-between px-3 py-1.5 text-[11px] border-b"
               style={{ borderColor: theme.border, color: theme.muted }}
             >
-              <span className="font-mono uppercase">{block.lang || 'texte'}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onCopyCode(block.code);
-                  setCopiedLine(block.lineIndex);
-                  setTimeout(() => setCopiedLine(null), 1400);
-                }}
-                className="inline-flex items-center gap-1 hover:opacity-80 cursor-pointer"
-                style={{ color: theme.accent }}
-              >
-                <Copy className="w-3 h-3" />
-                {copiedLine === block.lineIndex ? 'Copié' : 'Copier'}
-              </button>
+              <span className="font-mono font-semibold uppercase" style={{ color: theme.heading }}>
+                {getCodeLanguageLabel(block.lang)}
+              </span>
+              <div className="flex items-center gap-2.5">
+                {!note.is_read_only && !note.is_locked && onUpdateCodeBlock && (
+                  <button
+                    type="button"
+                    data-open-codemirror-btn="1"
+                    onClick={() =>
+                      setEditingCodeBlock({
+                        lineIndex: block.lineIndex,
+                        lang: block.lang || 'text',
+                        code: block.code,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 hover:opacity-85 cursor-pointer font-semibold"
+                    style={{ color: theme.accent }}
+                    title="Éditer ce bloc dans CodeMirror IDE (autocomplétion, parenthèses, commentaires)"
+                  >
+                    <Code2 className="w-3 h-3" />
+                    CodeMirror
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCopyCode(block.code);
+                    setCopiedLine(block.lineIndex);
+                    setTimeout(() => setCopiedLine(null), 1400);
+                  }}
+                  className="inline-flex items-center gap-1 hover:opacity-80 cursor-pointer"
+                  style={{ color: theme.accent }}
+                >
+                  <Copy className="w-3 h-3" />
+                  {copiedLine === block.lineIndex ? 'Copié' : 'Copier'}
+                </button>
+              </div>
             </div>
             <pre
               className="p-3 overflow-x-auto text-[13px] leading-relaxed"
               style={{ fontFamily: config.font_code }}
             >
-              {block.code.split(/\r?\n/).map((line, li) => (
+              {codeLines.map((line, li) => (
                 <div key={li}>
                   {line.length === 0
                     ? ' '
-                    : tokenizeCodeLine(line, block.lang).map((tok, ti) => {
+                    : (tokenizedLines[li] ?? []).map((tok, ti) => {
                         const color =
                           tok.type === 'keyword'
                             ? '#f472b6'
-                            : tok.type === 'string'
-                              ? '#34d399'
-                              : tok.type === 'number'
-                                ? '#fbbf24'
-                                : tok.type === 'comment'
-                                  ? '#64748b'
-                                  : theme.text;
+                            : tok.type === 'type'
+                              ? '#38bdf8'
+                              : tok.type === 'builtin'
+                                ? '#facc15'
+                                : tok.type === 'meta'
+                                  ? '#a78bfa'
+                                  : tok.type === 'tag'
+                                    ? '#60a5fa'
+                                    : tok.type === 'string'
+                                      ? '#34d399'
+                                      : tok.type === 'number'
+                                        ? '#fbbf24'
+                                        : tok.type === 'comment'
+                                          ? '#64748b'
+                                          : theme.text;
                         return (
                           <span
                             key={ti}
                             style={{
                               color,
                               fontStyle: tok.type === 'comment' ? 'italic' : 'normal',
-                              fontWeight: tok.type === 'keyword' ? 600 : 400,
+                              fontWeight: tok.type === 'keyword' || tok.type === 'tag' ? 600 : 400,
                             }}
                           >
                             {tok.value}
@@ -1196,29 +1411,50 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
         const visibleItems = isCollapsed ? block.items.slice(0, 4) : block.items;
         return (
           <div key={keyPrefix} style={spacingStyle}>
-            <ul className="space-y-1.5">
+            <ul className={isRuledPaper ? '' : 'space-y-1.5'}>
               {visibleItems.map((it, idx) => (
                 <li
                   key={it.lineIndex}
                   className="flex items-start gap-2.5"
-                  style={{ paddingLeft: `${it.indent * 20}px` }}
+                  style={{
+                    paddingLeft: `${it.indent * 20}px`,
+                    ...(isRuledPaper
+                      ? { minHeight: `${exactLineHeightPx}px`, lineHeight: `${exactLineHeightPx}px` }
+                      : {}),
+                  }}
                 >
                   {it.checked !== null ? (
-                    <input
-                      type="checkbox"
-                      checked={it.checked}
-                      disabled={note.is_read_only}
-                      onChange={() => onToggleTask(it.lineIndex)}
-                      className="mt-1.5 w-4 h-4 rounded accent-rose-500 cursor-pointer shrink-0"
-                    />
+                    <span
+                      className="inline-flex items-center shrink-0"
+                      style={{ height: isRuledPaper ? `${exactLineHeightPx}px` : '1.45em' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={it.checked}
+                        disabled={note.is_read_only}
+                        onChange={() => onToggleTask(it.lineIndex)}
+                        className="w-4 h-4 m-0 rounded accent-rose-500 cursor-pointer shrink-0"
+                      />
+                    </span>
                   ) : it.ordered ? (
-                    <span className="text-xs font-mono mt-1 w-5 text-right shrink-0" style={{ color: theme.accent }}>
+                    <span
+                      className="text-xs font-mono w-5 text-right shrink-0 inline-flex items-center justify-end"
+                      style={{
+                        color: theme.accent,
+                        height: isRuledPaper ? `${exactLineHeightPx}px` : '1.45em',
+                      }}
+                    >
                       {idx + 1}.
                     </span>
                   ) : (
-                    <span className="mt-2 w-1.5 h-1.5 rounded-full shrink-0" style={{ background: theme.accent }} />
+                    <span
+                      className="inline-flex items-center shrink-0"
+                      style={{ height: isRuledPaper ? `${exactLineHeightPx}px` : '1.45em' }}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: theme.accent }} />
+                    </span>
                   )}
-                  <span className={it.checked ? 'line-through opacity-55' : ''}>
+                  <span className={`min-w-0 flex-1 ${it.checked ? 'line-through opacity-55' : ''}`}>
                     {renderInline(it.segments, `${keyPrefix}-li${idx}`)}
                   </span>
                 </li>
@@ -1330,110 +1566,264 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
             {renderInline(block.segments, `${keyPrefix}-p`)}
           </p>
         );
+      case 'spacer':
+        return (
+          <div
+            key={keyPrefix}
+            aria-hidden="true"
+            style={{ height: `${Math.max(1, block.lines) * exactLineHeightPx}px` }}
+          />
+        );
     }
   };
+
+  const renderSectionsBlockList = (secList: typeof sections, keyScope: string) =>
+    secList.map((sec, sIdx) => {
+      const h = sec.heading;
+      const isCollapsed = h ? Boolean(collapsedSections[h.lineIndex]) : false;
+      const headingSize =
+        h?.level === 1
+          ? 'text-[1.75em] border-b pb-2'
+          : h?.level === 2
+            ? 'text-[1.38em]'
+            : h?.level === 3
+              ? 'text-[1.16em]'
+              : 'text-[1.03em]';
+
+      return (
+        <div key={`${keyScope}-${sIdx}`} className={isRuledPaper ? '' : 'mb-2'}>
+          {h &&
+            (() => {
+              const headingNode = (
+                <div
+                  id={`note-heading-${h.id}`}
+                  className={`group flex items-center gap-1.5 font-bold ${isRuledPaper ? 'pt-2 pb-1' : 'mt-4 mb-2'} ${headingSize}`}
+                  style={{
+                    fontFamily: config.font_heading,
+                    color: hasStyledPaper ? paperCss.color : theme.heading,
+                    borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedSections((p) => ({
+                        ...p,
+                        [h.lineIndex]: !p[h.lineIndex],
+                      }))
+                    }
+                    className="opacity-45 group-hover:opacity-100 cursor-pointer shrink-0"
+                    title={isCollapsed ? 'Déplier la section' : 'Plier la section'}
+                    style={{ color: theme.accent }}
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+                  {!config.hide_markdown_in_reading && (
+                    <span className="font-mono text-xs" style={{ color: theme.muted }}>
+                      {'#'.repeat(h.level)}
+                    </span>
+                  )}
+                  <span>{renderInline(h.segments, `${keyScope}-h-${sIdx}`)}</span>
+                  {isCollapsed && sec.blocks.length > 0 && (
+                    <span
+                      className="ml-2 text-xs px-2 py-0.5 rounded-full font-normal"
+                      style={{ background: theme.cardBg, color: theme.muted }}
+                    >
+                      {sec.blocks.length} bloc(s) masqué(s)
+                    </span>
+                  )}
+                </div>
+              );
+              return isRuledPaper ? (
+                <RuledGridSnapBlock stepPx={exactLineHeightPx} enabled={isRuledPaper}>
+                  {headingNode}
+                </RuledGridSnapBlock>
+              ) : (
+                headingNode
+              );
+            })()}
+          {!isCollapsed &&
+            (() => {
+              const rendered: React.ReactNode[] = [];
+              for (let bIdx = 0; bIdx < sec.blocks.length; bIdx++) {
+                const cur = sec.blocks[bIdx];
+                if (cur.type === 'sticky') {
+                  const mergedItems: StickyNoteItem[] = [...cur.items];
+                  while (
+                    bIdx + 1 < sec.blocks.length &&
+                    sec.blocks[bIdx + 1].type === 'sticky'
+                  ) {
+                    bIdx += 1;
+                    const nxt = sec.blocks[bIdx] as Extract<MarkdownBlock, { type: 'sticky' }>;
+                    mergedItems.push(...nxt.items);
+                  }
+                  const node = renderBlock(
+                    { type: 'sticky', items: mergedItems, lineIndex: cur.lineIndex },
+                    `${keyScope}-sec-${sIdx}-blk-${bIdx}`,
+                  );
+                  rendered.push(
+                    isRuledPaper ? (
+                      <RuledGridSnapBlock
+                        key={`${keyScope}-snap-st-${bIdx}`}
+                        stepPx={exactLineHeightPx}
+                        enabled={isRuledPaper}
+                        opaqueBg={paperCss.backgroundColor}
+                      >
+                        {node}
+                      </RuledGridSnapBlock>
+                    ) : (
+                      node
+                    ),
+                  );
+                } else {
+                  const node = renderBlock(cur, `${keyScope}-sec-${sIdx}-blk-${bIdx}`);
+                  rendered.push(
+                    isRuledPaper ? (
+                      <RuledGridSnapBlock
+                        key={`${keyScope}-snap-${bIdx}`}
+                        stepPx={exactLineHeightPx}
+                        enabled={isRuledPaper}
+                        opaqueBg={
+                          cur.type !== 'paragraph' && cur.type !== 'list'
+                            ? paperCss.backgroundColor
+                            : undefined
+                        }
+                      >
+                        {node}
+                      </RuledGridSnapBlock>
+                    ) : (
+                      node
+                    ),
+                  );
+                }
+              }
+              return rendered;
+            })()}
+        </div>
+      );
+    });
 
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="mx-auto w-full px-6 py-5"
+      className={layoutMode === 'paged' ? 'w-full px-1.5 sm:px-2 py-2.5 space-y-4' : 'w-full px-5 py-5'}
       style={{
-        maxWidth: `${config.editor_width_px}px`,
-        fontFamily: config.font_body,
-        fontSize: `${config.font_size_px}px`,
-        lineHeight: config.line_height,
-        color: theme.text,
+        maxWidth: '100%',
+        fontFamily: effectiveFontFamily,
+        fontSize: `${effectiveFontSizePx}px`,
+        lineHeight: isRuledPaper ? `${exactLineHeightPx}px` : config.line_height,
+        color: hasStyledPaper ? paperCss.color : theme.text,
+        ...(layoutMode !== 'paged' && hasStyledPaper
+          ? {
+              backgroundColor: paperCss.backgroundColor,
+              backgroundImage: paperCss.backgroundImage,
+              backgroundSize: paperCss.backgroundSize,
+              backgroundPosition: `0 ${exactLineHeightPx}px`,
+              paddingTop: `${exactLineHeightPx}px`,
+              paddingLeft: `${leftPaperPadPx}px`,
+              borderRadius: '14px',
+              boxShadow: 'inset 0 0 0 1px rgba(148,163,184,0.16)',
+            }
+          : {}),
       }}
     >
-      {sections.map((sec, sIdx) => {
-        const h = sec.heading;
-        const isCollapsed = h ? Boolean(collapsedSections[h.lineIndex]) : false;
-        const headingSize =
-          h?.level === 1
-            ? 'text-[1.75em] border-b pb-2'
-            : h?.level === 2
-              ? 'text-[1.38em]'
-              : h?.level === 3
-                ? 'text-[1.16em]'
-                : 'text-[1.03em]';
-
-        return (
-          <div key={sIdx} className="mb-2">
-            {h && (
-              <div
-                id={`note-heading-${h.id}`}
-                className={`group flex items-center gap-1.5 font-bold mt-4 mb-2 ${headingSize}`}
+      {effectiveCover !== 'none' && (
+        <NotebookCoverCard
+          coverId={effectiveCover}
+          title={note.title}
+          subtitle={pageDir.coverSub}
+          fontFamily={effectiveFontFamily}
+          maxWidthPx={
+            layoutMode === 'paged'
+              ? pageFormat === 'a5_notebook' || pageFormat === 'bristol_a5'
+                ? formatSpec.widthPx
+                : 2400
+              : 2400
+          }
+        />
+      )}
+      {layoutMode === 'paged' ? (
+        <div data-notes-paged-container="1" className="flex flex-col items-center gap-5 w-full">
+          {pagedSectionsList.map((pgSections, pIdx) => (
+            <React.Fragment key={`page-${pIdx}`}>
+              <article
+                data-note-page-sheet={pIdx + 1}
+                className="w-full rounded-xl border shadow-xl flex flex-col relative overflow-hidden"
                 style={{
-                  fontFamily: config.font_heading,
-                  color: theme.heading,
-                  borderColor: theme.border,
+                  maxWidth:
+                    pageFormat === 'a5_notebook' || pageFormat === 'bristol_a5'
+                      ? `${formatSpec.widthPx}px`
+                      : '100%',
+                  minHeight: `${formatSpec.heightPx}px`,
+                  backgroundColor: paperCss.backgroundColor,
+                  borderColor: hasStyledPaper ? paperCss.ruleHex : theme.border,
+                  color: paperCss.color,
                 }}
               >
+                {/* Page Header Strip */}
+                <div
+                  className="px-5 py-2 border-b flex items-center justify-between text-[10.5px] shrink-0"
+                  style={{ borderColor: paperCss.ruleHex, color: paperCss.isLightPaper ? 'rgba(30,41,59,0.65)' : theme.muted }}
+                >
+                  <span className="font-semibold truncate">{note.title || 'Sans titre'}</span>
+                  <span>
+                    {formatSpec.shortLabel} · {templateSpec.label}
+                  </span>
+                </div>
+
+                {paperTemplate === 'medical_soap' && (
+                  <div className="px-5 py-1.5 border-b text-[10px] font-bold tracking-wide" style={{ borderColor: paperCss.marginHex, paddingLeft: `${leftPaperPadPx}px`, color: paperCss.color }}>
+                    OBSERVATION CLINIQUE — S (Subjectif) · O (Objectif) · A (Analyse) · P (Plan)
+                  </div>
+                )}
+
+                <div
+                  className="flex-1 pr-5"
+                  style={{
+                    paddingLeft: `${leftPaperPadPx}px`,
+                    paddingTop: `${exactLineHeightPx}px`,
+                    paddingBottom: `${exactLineHeightPx}px`,
+                    lineHeight: isRuledPaper ? `${exactLineHeightPx}px` : config.line_height,
+                    backgroundImage: paperCss.backgroundImage,
+                    backgroundSize: paperCss.backgroundSize,
+                    backgroundPosition: `0 ${exactLineHeightPx}px`,
+                  }}
+                >
+                  {renderSectionsBlockList(pgSections, `pg-${pIdx}`)}
+                </div>
+
+                {/* Page Footer Number */}
+                <div
+                  className="px-6 py-2 border-t flex items-center justify-between text-[10.5px] shrink-0"
+                  style={{ borderColor: paperCss.ruleHex, color: paperCss.isLightPaper ? 'rgba(30,41,59,0.65)' : theme.muted }}
+                >
+                  <span>Note-Book</span>
+                  <span className="font-mono font-semibold">
+                    Page {pIdx + 1} / {pagedSectionsList.length}
+                  </span>
+                </div>
+              </article>
+
+              {onInsertPageBreak && !note.is_read_only && pIdx === pagedSectionsList.length - 1 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setCollapsedSections((p) => ({
-                      ...p,
-                      [h.lineIndex]: !p[h.lineIndex],
-                    }))
-                  }
-                  className="opacity-45 group-hover:opacity-100 cursor-pointer shrink-0"
-                  title={isCollapsed ? 'Déplier la section' : 'Plier la section'}
-                  style={{ color: theme.accent }}
+                  onClick={onInsertPageBreak}
+                  className="px-3.5 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer hover:opacity-90"
+                  style={{ background: theme.cardBg, borderColor: theme.border, color: theme.accent }}
                 >
-                  {isCollapsed ? (
-                    <ChevronRight className="w-4 h-4" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4" />
-                  )}
+                  + Ajouter Page {pagedSectionsList.length + 1}
                 </button>
-                {!config.hide_markdown_in_reading && (
-                  <span className="font-mono text-xs" style={{ color: theme.muted }}>
-                    {'#'.repeat(h.level)}
-                  </span>
-                )}
-                <span>{renderInline(h.segments, `h-${sIdx}`)}</span>
-                {isCollapsed && sec.blocks.length > 0 && (
-                  <span
-                    className="ml-2 text-xs px-2 py-0.5 rounded-full font-normal"
-                    style={{ background: theme.cardBg, color: theme.muted }}
-                  >
-                    {sec.blocks.length} bloc(s) masqué(s)
-                  </span>
-                )}
-              </div>
-            )}
-            {!isCollapsed &&
-              (() => {
-                // Merge adjacent sticky blocks into a single flex row so back-to-back Post-its align side by side
-                const rendered: React.ReactNode[] = [];
-                for (let bIdx = 0; bIdx < sec.blocks.length; bIdx++) {
-                  const cur = sec.blocks[bIdx];
-                  if (cur.type === 'sticky') {
-                    const mergedItems: StickyNoteItem[] = [...cur.items];
-                    while (
-                      bIdx + 1 < sec.blocks.length &&
-                      sec.blocks[bIdx + 1].type === 'sticky'
-                    ) {
-                      bIdx += 1;
-                      const nxt = sec.blocks[bIdx] as Extract<MarkdownBlock, { type: 'sticky' }>;
-                      mergedItems.push(...nxt.items);
-                    }
-                    rendered.push(
-                      renderBlock(
-                        { type: 'sticky', items: mergedItems, lineIndex: cur.lineIndex },
-                        `sec-${sIdx}-blk-${bIdx}`,
-                      ),
-                    );
-                  } else {
-                    rendered.push(renderBlock(cur, `sec-${sIdx}-blk-${bIdx}`));
-                  }
-                }
-                return rendered;
-              })()}
-          </div>
-        );
-      })}
+              )}
+            </React.Fragment>
+          ))}
+        </div>
+      ) : (
+        renderSectionsBlockList(sections, 'cont')
+      )}
 
       {/* Rich Web Link Previews */}
       {note.link_previews.length > 0 && (
@@ -1605,6 +1995,20 @@ export const NoteMarkdownRenderer: React.FC<NoteMarkdownRendererProps> = React.m
         </div>
         );
       })()}
+      {editingCodeBlock && onUpdateCodeBlock && (
+        <React.Suspense fallback={null}>
+          <CodeBlockEditorModal
+            theme={theme}
+            initialLang={editingCodeBlock.lang}
+            initialCode={editingCodeBlock.code}
+            mode="edit"
+            onSave={(nextCode, nextLang) =>
+              onUpdateCodeBlock(editingCodeBlock.lineIndex, nextCode, nextLang)
+            }
+            onClose={() => setEditingCodeBlock(null)}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 });
